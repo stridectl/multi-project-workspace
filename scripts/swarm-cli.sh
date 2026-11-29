@@ -63,6 +63,7 @@ Commands:
   scan [args...]       Alias for scan-workflows ($0-token workspace workflow scan)
   study [args...]      Zero-token study: telemetry/lessons (or context pack with --query)
   plan [--json]        SP-009 dry-run execution plan over live board tasks + open cases
+  next [--json]        Show top 3 actionable next steps from live SP-009 queue ($0 tokens)
   build [--execute]    Run governed-cycle workflow (dry-run default; --execute to apply)
   doctor               Check guardrails: kill-switch, 5h ledger, overnight report, git cleanliness
   wakeup [since_sha]   Emit portable zero-LLM wakeup brief after a short/long break
@@ -104,6 +105,23 @@ case "$cmd" in
     esac
     ;;
   plan)           exec node "$MPW_DIR/scripts/swarm-schedule.mjs" --simulate "$@" ;;
+  next|--next)
+    exec node --input-type=module -e '
+      import { gatherLiveWork, projectSchedule } from "'"$MPW_DIR"'/scripts/swarm-schedule.mjs";
+      const asJson = process.argv.includes("--json");
+      const { tasks, cases } = await gatherLiveWork();
+      const plan = projectSchedule({ tasks, cases });
+      const top = plan.projected.slice(0, 3);
+      if (asJson) {
+        console.log(JSON.stringify({ ok: true, schema: "swarm.next/v1", counts: plan.counts, next: top }, null, 2));
+      } else {
+        console.log(`swarm next (${plan.counts.tasks} tasks, ${plan.counts.cases} cases):`);
+        for (const p of top) {
+          console.log(`  ${p.rank}. [${p.kind}] ${p.id} (${p.status}, score ${p.score}) — ${p.title}`);
+        }
+      }
+    ' "$@"
+    ;;
   build)          exec node "$MPW_DIR/scripts/swarm-workflow.mjs" run governed-cycle "$@" ;;
   retire)       exec node "$MPW_DIR/scripts/swarm-handoff.mjs" --retire "$@" ;;
   ask)          exec node "$MPW_DIR/scripts/swarm-ask.mjs" "$@" ;;
