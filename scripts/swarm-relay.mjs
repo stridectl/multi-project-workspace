@@ -56,6 +56,7 @@ import {
   DEFAULT_RING_STATE_DIR,
   advanceRingState,
   createRingState,
+  readRingState,
   writeRingState
 } from './swarm-ring-state.mjs'
 import { advanceGeminiApiRotation, alternateModelForPrimary } from './swarm-gemini-rotation.mjs'
@@ -212,21 +213,49 @@ export function parseOpencodeSessionId(stdoutText) {
 }
 
 /**
- * SESS-C-315: TTL-gated per-sibling session resume. A window may resume the
+ * SESS-C-315: copy sessionId/sessionOkAt from the previous run's persisted ring
+ * state into a fresh run-scoped ledger, but only where the persisted slot's CLI
+ * matches the new roster at the same positional slot key. Never throws.
+ */
+export function inheritPersistedSessions(ringState, persisted) {
+  try {
+    if (!ringState?.slots || !persisted?.slots) return ringState
+    for (const [key, slot] of Object.entries(ringState.slots)) {
+      const prev = persisted.slots[key]
+      if (prev?.sessionId && prev?.sessionOkAt && prev.cli && prev.cli === slot.cli) {
+        slot.sessionId = prev.sessionId
+        slot.sessionOkAt = prev.sessionOkAt
+      }
+    }
+  } catch { /* session inheritance is best-effort; a fresh ledger is always valid */ }
+  return ringState
+}
+
+/**
+ * SESS-C-315: per-sibling session resume gate. A window may resume the
  * sibling slot's stored CLI session only when ALL hold:
  *  - sibling is opencode (the only CLI we both create and resume this way),
  *  - the job is a mutating window (read-only discover/review always start a
  *    fresh session — no cross-window context bleed),
- *  - the slot carries a sessionId + last-ok timestamp,
- *  - the slot's pool TTL (cacheAdvisory.warmReturnWithinTtl) is still warm.
- * Otherwise null: fresh session.
+ *  - the slot carries a sessionId + last-ok timestamp no older than
+ *    RESUME_MAX_AGE_MS (conservative recency; resume is cheap — worst case it
+ *    behaves like a fresh call, so we do NOT require a known pool TTL; pools
+ *    with measured caching but unpublished TTLs, like opencode-tidepool-free,
+ *    still resume).
  */
-export function resolveResumeSessionId({ sibling, job = null, readOnly = false, slot = null, pool = null, model = null, nowIso = null } = {}) {
+export const RESUME_MAX_AGE_MS = 30 * 60 * 1000
+
+/** SESS-C-315: an unfinished ring ledger quiet longer than this is crash debris, superseded. */
+export const RING_STALE_MS = 5 * 60 * 1000
+
+export function resolveResumeSessionId({ sibling, job = null, readOnly = false, slot = null, nowIso = null } = {}) {
   if (sibling !== 'opencode') return null
   if (readOnly || job === 'review' || job === 'discover') return null
   if (!slot?.sessionId || !slot?.sessionOkAt) return null
-  const warm = cacheAdvisory({ pool, model, lastAttemptAt: slot.sessionOkAt, ...(nowIso ? { now: nowIso } : {}) })
-  return warm.warmReturnWithinTtl ? slot.sessionId : null
+  const okMs = Date.parse(slot.sessionOkAt)
+  if (!Number.isFinite(okMs)) return null
+  const nowMs = nowIso ? Date.parse(nowIso) : Date.now()
+  return (nowMs - okMs) < RESUME_MAX_AGE_MS ? slot.sessionId : null
 }
 
 /** Bounded, $0 pre-pack injected into the W4 prompt so a file-less CLI can still review. */
@@ -1181,6 +1210,22 @@ export async function runRelay(argv) {
   // The runId comes from the plan so ring state and artifact names share one stamp (#206).
   const runId = plan.runId
   let ringState = createRingState({ siblings: plan.siblings, mode: plan.mode, nowIso: startedAt, generation: 0, runId })
+  // SESS-C-315: the ledger stays run-scoped, but CLI session ids inherit from the
+  // last run's persisted ring state so warm sessions survive relay restarts —
+  // only when the persisted slot's CLI matches this run's roster position
+  // (slot keys are positional; a different roster must not inherit sessions).
+  const persistedRing = readRingState(opts.ringStateDir)
+  inheritPersistedSessions(ringState, persistedRing)
+  // A stale, unfinished ledger from a crashed/killed run would trip the CAS guard
+  // (different runId, higher disk generation). Supersede it: claim its generation
+  // so this run's writes win, but only when it has been quiet long enough that it
+  // cannot be a live concurrent writer. Finished ledgers never conflict.
+  if (persistedRing?.runId && persistedRing.runId !== runId && !persistedRing.finishedAt) {
+    const ageMs = Date.now() - Date.parse(persistedRing.updatedAt || '')
+    if (Number.isFinite(ageMs) && ageMs > RING_STALE_MS) {
+      ringState.generation = Math.max(Number(ringState.generation || 0), Number(persistedRing.generation || 0))
+    }
+  }
 
   const windows = []
   let stopReason = 'completed'
@@ -1306,13 +1351,10 @@ export async function runRelay(argv) {
       job: assignment.job,
       readOnly: readOnlyWindow,
       slot: ringState?.slots?.[assignment.siblingSlot] || null,
-      pool: choice.pool || null,
-      model: choice.model || null,
       nowIso: windowStartedAt
     })
     const { command, args } = buildSiblingCommand(choice.sibling, { prompt, model: choice.model, cwd, readOnly: readOnlyWindow, usageJson: usageJsonWindow, resumeSessionId })
     const attemptUsage = (sibling, res) => (sibling === 'opencode' ? parseOpencodeUsage(res?.stdout) : null)
-    if (resumeSessionId) entry.sessionReuse = { resumed: true, sessionId: resumeSessionId }
     // Defense in depth: a publish sibling that self-invokes `swarm checkpoint` is bound
     // to this round's ACCEPT artifact; on a REJECT window no path is exported.
     const roundVerdictPath = roundVerdictPaths.get(assignment.round) || null
@@ -1385,6 +1427,7 @@ export async function runRelay(argv) {
     }
     const entry = {
       window: assignment.window,
+      ...(resumeSessionId ? { sessionReuse: { resumed: true, sessionId: resumeSessionId } } : {}),
       round: assignment.round,
       job: assignment.job,
       sibling: choice.sibling,

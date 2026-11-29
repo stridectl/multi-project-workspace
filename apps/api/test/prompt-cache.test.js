@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { POOL_CACHE_PROFILES, cacheAdvisory } from '../../../scripts/prompt-cache-policy.mjs'
-import { buildSiblingPrompt, buildSiblingCommand, parseOpencodeUsage, parseOpencodeSessionId, resolveResumeSessionId } from '../../../scripts/swarm-relay.mjs'
+import { buildSiblingPrompt, buildSiblingCommand, parseOpencodeUsage, parseOpencodeSessionId, resolveResumeSessionId, inheritPersistedSessions } from '../../../scripts/swarm-relay.mjs'
 import { advanceRingState, createRingState } from '../../../scripts/swarm-ring-state.mjs'
 import { aggregateRelayTelemetry } from '../../../scripts/swarm-measure.mjs'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
@@ -149,26 +149,27 @@ test('SESS-C-315: ring state persists per-slot sessionId/sessionOkAt across adva
   assert.equal(state.slots.sibling1.sessionId, 'ses_abc')
 })
 
-test('SESS-C-315: resolveResumeSessionId gates on sibling, job, slot state, and pool TTL', () => {
+test('SESS-C-315: resolveResumeSessionId gates on sibling, job, slot state, and recency', () => {
   const slot = { sessionId: 'ses_abc', sessionOkAt: '2026-11-28T10:00:00.000Z' }
-  // Warm mutating window on a groq gpt-oss model: resume.
+  // Recent session on any pool (TTL knowledge not required — resume is cheap): resume.
   assert.equal(resolveResumeSessionId({
-    sibling: 'opencode', job: 'build', slot, pool: 'opencode-console-groq',
-    model: 'openai/gpt-oss-120b', nowIso: '2026-11-28T11:00:00.000Z'
+    sibling: 'opencode', job: 'build', slot, nowIso: '2026-11-28T10:20:00.000Z'
   }), 'ses_abc')
-  // Past the 2h sliding TTL: fresh.
+  // Works even for cacheUnknown pools with measured caching (the 84% case).
   assert.equal(resolveResumeSessionId({
-    sibling: 'opencode', job: 'build', slot, pool: 'opencode-console-groq',
-    model: 'openai/gpt-oss-120b', nowIso: '2026-11-28T13:00:00.000Z'
+    sibling: 'opencode', job: 'build', slot, nowIso: '2026-11-28T10:20:00.000Z'
+  }), 'ses_abc')
+  // Past the 30-minute recency window: fresh.
+  assert.equal(resolveResumeSessionId({
+    sibling: 'opencode', job: 'build', slot, nowIso: '2026-11-28T10:45:00.000Z'
   }), null)
   // Read-only jobs always fresh (no context bleed).
-  assert.equal(resolveResumeSessionId({ sibling: 'opencode', job: 'review', slot, pool: 'opencode-console-groq', model: 'openai/gpt-oss-120b' }), null)
-  assert.equal(resolveResumeSessionId({ sibling: 'opencode', job: 'discover', readOnly: true, slot, pool: 'opencode-console-groq', model: 'openai/gpt-oss-120b' }), null)
-  // Non-opencode siblings and empty slots: never resume.
-  assert.equal(resolveResumeSessionId({ sibling: 'hermes', job: 'build', slot, nowIso: '2026-11-28T10:30:00.000Z' }), null)
+  assert.equal(resolveResumeSessionId({ sibling: 'opencode', job: 'review', slot, nowIso: '2026-11-28T10:05:00.000Z' }), null)
+  assert.equal(resolveResumeSessionId({ sibling: 'opencode', job: 'discover', readOnly: true, slot, nowIso: '2026-11-28T10:05:00.000Z' }), null)
+  // Non-opencode siblings and empty/stale-shaped slots: never resume.
+  assert.equal(resolveResumeSessionId({ sibling: 'hermes', job: 'build', slot, nowIso: '2026-11-28T10:05:00.000Z' }), null)
   assert.equal(resolveResumeSessionId({ sibling: 'opencode', job: 'build', slot: null }), null)
-  // Unknown pool (cacheUnknown): no warm signal, never resume.
-  assert.equal(resolveResumeSessionId({ sibling: 'opencode', job: 'build', slot, pool: 'nous-hermes-free', nowIso: '2026-11-28T10:30:00.000Z' }), null)
+  assert.equal(resolveResumeSessionId({ sibling: 'opencode', job: 'build', slot: { sessionId: 'x', sessionOkAt: 'garbage' } }), null)
 })
 
 test('SESS-C-315: buildSiblingCommand appends -s <id> only when resuming', () => {
@@ -176,4 +177,22 @@ test('SESS-C-315: buildSiblingCommand appends -s <id> only when resuming', () =>
   assert.deepEqual(resume.args, ['run', '--standalone', '--model', 'opencode/deepseek-v4.1-flash-free', '--format', 'json', '-s', 'ses_abc', 'p'])
   const fresh = buildSiblingCommand('opencode', { prompt: 'p', usageJson: true })
   assert.equal(fresh.args.includes('-s'), false)
+})
+
+test('SESS-C-315: inheritPersistedSessions carries session ids only on matching CLI slots', () => {
+  let state = createRingState({ siblings: ['hermes', 'direct', 'gemini-api', 'opencode'], mode: 'pipeline', nowIso: '2026-11-29T03:00:00.000Z' })
+  const persisted = {
+    slots: {
+      sibling1: { cli: 'hermes', sessionId: 'ses_h', sessionOkAt: '2026-11-29T02:50:00.000Z' },
+      sibling4: { cli: 'opencode', sessionId: 'ses_o', sessionOkAt: '2026-11-29T02:39:17.040Z' },
+      // Roster drift: persisted sibling2 was opencode, new sibling2 is direct — must NOT inherit.
+      sibling2: { cli: 'opencode', sessionId: 'ses_stale', sessionOkAt: '2026-11-29T02:50:00.000Z' }
+    }
+  }
+  inheritPersistedSessions(state, persisted)
+  assert.equal(state.slots.sibling4.sessionId, 'ses_o')
+  assert.equal(state.slots.sibling1.sessionId, 'ses_h', 'matching CLI slots inherit (use is gated later by resolveResumeSessionId)')
+  assert.equal(state.slots.sibling2.sessionId, undefined, 'CLI mismatch blocks inheritance')
+  assert.equal(inheritPersistedSessions(null, persisted), null)
+  assert.equal(inheritPersistedSessions(state, null), state)
 })

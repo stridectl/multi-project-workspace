@@ -75,4 +75,5 @@ cp .env.example .env   # configure optional model/backend settings
 | [docs/agent-protocol.md](docs/agent-protocol.md) | Star-topology message matrix, leases, checkpoints, task-ops, script resolver, artifacts, and provider dispatch rules |
 | [docs/api-and-tracking.md](docs/api-and-tracking.md) | Complete HTTP API reference (Tasks, Worktrees, Tracking domains, Verify, AI routes, Python satellite) |
 | [docs/ai-backends-and-quotas.md](docs/ai-backends-and-quotas.md) | Local `llama-server` resource gates, OpenCode/AGY CLIs, serverless slots, Colab/Kaggle notebooks, `AI_QUOTA_PROFILES`, and `ai doctor` |
+| [docs/prompt-cache-workflow.md](docs/prompt-cache-workflow.md) | Prompt-cache workflow: usage harvest, session reuse, TTL policy, static-prefix prompts, and cached-token telemetry |
 | [docs/sensors.md](docs/sensors.md) | Deterministic gap detectors, improvement cycles, findings lifecycle, and thresholds |
