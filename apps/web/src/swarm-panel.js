@@ -14,24 +14,34 @@ export async function mountSwarmPanel(container, { client = createSwarmGuiClient
     const projected = Array.isArray(state.schedule?.projected) ? state.schedule.projected : []
     const counts = state.schedule?.counts || state.status?.counts || { tasks: 0, cases: 0 }
     const queueHtml = projected.length
-      ? `<ul>${projected.slice(0, 8).map((p) => `<li>[${p.kind}] <strong>${p.id}</strong> (${p.status}, ${p.score}) — ${p.title || ''}</li>`).join('')}</ul>`
+      ? `<ul class="swarm-queue">${projected
+          .slice(0, 8)
+          .map(
+            (p) =>
+              `<li><span class="swarm-kind swarm-kind-${p.kind}">${p.kind}</span> <strong>${p.id}</strong> <span class="swarm-status">(${p.status} · ${p.score})</span> <span class="swarm-title">${p.title || ''}</span></li>`
+          )
+          .join('')}</ul>`
       : ''
     container.innerHTML = `
       <section class="swarm-gui-panel" data-kill-switch="${ks}">
-        <header>
-          <strong>Swarm Control</strong>
-          <span class="swarm-badge">${ks}</span>
-          <button type="button" data-action="toggle-ks">${ks === 'ARMED' ? 'Resume' : 'Stop'}</button>
-          <button type="button" data-action="refresh">Refresh</button>
+        <header class="swarm-header">
+          <div class="swarm-header-left">
+            <strong class="swarm-heading">Swarm Control</strong>
+            <span class="swarm-badge">${ks}</span>
+            <span class="swarm-api-url">${client.baseUrl}</span>
+          </div>
+          <div class="swarm-header-actions">
+            <button type="button" class="swarm-btn swarm-btn-ks" data-action="toggle-ks">${ks === 'ARMED' ? 'Resume' : 'Stop'}</button>
+            <button type="button" class="swarm-btn" data-action="refresh">Refresh</button>
+          </div>
         </header>
-        <div class="swarm-meta">
-          <div>API: <code>${client.baseUrl}</code></div>
-          <div>Workflows (${state.workflows.length}): ${wfNames}</div>
-          <div>SP-009 Queue: ${counts.tasks ?? 0} task(s), ${counts.cases ?? 0} case(s) (${projected.length} ranked)</div>
-          ${queueHtml}
-          ${state.lastEvent ? `<div>Last SSE: <code>${state.lastEvent}</code></div>` : ''}
-          ${state.error ? `<div class="swarm-error">${state.error}</div>` : ''}
+        <div class="swarm-stats">
+          <span><strong>Workflows:</strong> ${state.workflows.length} (${wfNames})</span>
+          <span><strong>SP-009 Queue:</strong> ${counts.tasks ?? 0} task(s), ${counts.cases ?? 0} case(s)</span>
+          ${state.lastEvent ? `<span><strong>SSE:</strong> <code>${state.lastEvent}</code></span>` : ''}
         </div>
+        ${queueHtml}
+        ${state.error ? `<div class="swarm-error">${state.error}</div>` : ''}
       </section>
     `
     const toggleBtn = container.querySelector('[data-action="toggle-ks"]')
