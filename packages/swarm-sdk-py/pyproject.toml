@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "swarm-sdk"
+version = "0.1.0"
+description = "Zero-dependency Python SDK for swarm-api (HTTP+JSON+SSE) with offline CLI fallback"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["swarm_sdk*"]
