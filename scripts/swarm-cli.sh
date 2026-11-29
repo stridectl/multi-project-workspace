@@ -25,6 +25,7 @@ Commands:
   brief [args...]      One-call <=4KB executive brief (status + handoff + history grep)
   discover [args...]   Discover/Create prioritized tasks & multi-option cases
   case-solve [args...] Auto-resolve open cases (pauses on unrecoverable options)
+  schedule [args...]   Project SP-009 priority schedule (--simulate dry-run)
   review [args...]     Deterministic + $0 sibling diff review & test gate
   queue [args...]      Run 1 bounded queue tick (5h window cap enforced)
   run [args...]        Run Plan -> Build -> Review -> Publish cycle
@@ -64,6 +65,7 @@ case "$cmd" in
   brief)        exec node "$MPW_DIR/scripts/swarm-brief.mjs" "$@" ;;
   discover)     exec node "$MPW_DIR/scripts/swarm-discover.mjs" "$@" ;;
   case-solve)   exec node "$MPW_DIR/scripts/swarm-case-solve.mjs" "$@" ;;
+  schedule)     exec node "$MPW_DIR/scripts/swarm-schedule.mjs" "$@" ;;
   review)       exec node "$MPW_DIR/scripts/swarm-review.mjs" "$@" ;;
   queue)        exec node "$MPW_DIR/scripts/swarm-queue-run.mjs" "$@" ;;
   run)       exec node "$MPW_DIR/scripts/swarm-run.mjs" "$@" ;;

@@ -16,7 +16,10 @@
  * only gathers that data and renders it. Never throws per-item.
  */
 import { rankTasks, scoreTask } from '../apps/api/src/toolchain/dispatch/task-prioritizer.js'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 
 const CASE_STATUS_BOOST = Object.freeze({
   decision_ready: 45, // ready to decide+promote — mutation-imminent
@@ -149,7 +152,7 @@ async function gather() {
   // Open cases from the governance registry.
   let cases = []
   try {
-    const out = execFileSync('node', ['scripts/case-registry.mjs', 'list'], { encoding: 'utf8', timeout: 10000 })
+    const out = execFileSync(process.execPath, [resolve(SCRIPTS_DIR, 'case-registry.mjs'), 'list'], { encoding: 'utf8', timeout: 10000 })
     const rows = JSON.parse(out)
     cases = (Array.isArray(rows) ? rows : []).filter((c) => !['closed', 'rejected', 'deferred'].includes(c.status))
   } catch { /* registry read failure -> empty */ }

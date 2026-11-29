@@ -41,7 +41,10 @@ const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 export const WORKFLOW_ACTIONS = Object.freeze({
   discover: 'swarm-discover.mjs',
   'case-solve': 'swarm-case-solve.mjs',
+  schedule: 'swarm-schedule.mjs',
+  queue: 'swarm-queue-run.mjs',
   measure: 'swarm-measure.mjs',
+  improve: 'swarm-improve.mjs',
   relay: 'swarm-relay.mjs',
   lessons: 'swarm-lesson-sync.mjs',
   compact: 'swarm-compact.mjs',
@@ -67,6 +70,19 @@ export const BUILTIN_WORKFLOWS = Object.freeze([
     steps: [
       { id: 'solve', action: 'case-solve', args: ['--sandbox'], when: 'any' },
       { id: 'measure', action: 'measure', args: [], when: 'any', evidence: 'ledger' }
+    ]
+  },
+  {
+    schema: WORKFLOW_SCHEMA,
+    id: 'governed-cycle',
+    title: 'End-to-end governed cycle: discover -> simulate/solve -> schedule -> measure -> improve -> lessons',
+    steps: [
+      { id: 'discover', action: 'discover', args: ['--mode', 'discover'], when: 'any' },
+      { id: 'solve', action: 'case-solve', args: ['--sandbox'], when: 'any' },
+      { id: 'schedule', action: 'schedule', args: ['--simulate'], when: 'any' },
+      { id: 'measure', action: 'measure', args: [], when: 'any', evidence: 'ledger' },
+      { id: 'improve', action: 'improve', args: [], when: 'any' },
+      { id: 'lessons', action: 'lessons', args: [], when: 'any' }
     ]
   }
 ])
