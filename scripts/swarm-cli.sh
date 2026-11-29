@@ -224,13 +224,23 @@ case "$cmd" in
         try {
           const { DatabaseSync } = await import("node:sqlite");
           const db = new DatabaseSync(casesDb, { readOnly: true });
-          const dbCount = db.prepare("select count(*) n from case_registry_records where json_extract(payload_json, ?) = ? or json_extract(payload_json, ?) in ('open','investigating','discussing','decision_ready')").get("$.state", "open_case", "$.status").n;
+          const dbCount = db.prepare("select count(*) n from case_registry_records where json_extract(payload_json, ?) = ? or json_extract(payload_json, ?) in (?, ?, ?, ?)").get("$.state", "open_case", "$.status", "open", "investigating", "discussing", "decision_ready").n;
           cCount = Math.max(cCount, dbCount);
           db.close();
         } catch { /* keep legacy count */ }
       }
+      let boardCases = 0;
+      const boardDb = process.env.SWARM_BOARD_DB;
+      if (boardDb && fs.existsSync(boardDb)) {
+        try {
+          const { DatabaseSync } = await import("node:sqlite");
+          const bdb = new DatabaseSync(boardDb, { readOnly: true });
+          boardCases = bdb.prepare("select count(*) n from cases where status in (?, ?, ?, ?)").get("open", "investigating", "discussing", "decision_ready").n;
+          bdb.close();
+        } catch { /* board cases optional */ }
+      }
       const stop = fs.existsSync(path.join(root, "overnight/STOP_SWARM"));
-      console.log(`swarm: sessions=${reg.sessions.length} pools=${pools} live=${idle} queue=${qCount} cases=${cCount} killSwitch=${stop ? "ARMED" : "clear"}`);
+      console.log(`swarm: sessions=${reg.sessions.length} pools=${pools} live=${idle} queue=${qCount} cases=${cCount + boardCases} (state=${cCount}, board=${boardCases}) killSwitch=${stop ? "ARMED" : "clear"}`);
     '
     ;;
   env)
