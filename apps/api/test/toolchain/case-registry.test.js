@@ -74,3 +74,46 @@ test('#235: case-registry stores records in SQLite and fails closed on legacy .j
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('SWARM-C-005: promotion authority contract, finalized-case guard, orphaned findings, and id guard', async () => {
+  const { PROMOTION_AUTHORITY } = await import('../../src/toolchain/dispatch/case-registry.js')
+  assert.deepEqual(PROMOTION_AUTHORITY, { authority: 'db/cases.js', grants_execution_authority: false })
+
+  const dir = mkdtempSync(join(tmpdir(), 'case-reg-guard-'))
+  try {
+    assert.throws(() => writeCase(dir, { title: 'No ID' }), /case_record_id_required/)
+
+    const finalized = {
+      id: 'case-done',
+      state: 'closed',
+      options: [{ id: 'opt-a' }],
+      findings: { 'opt-a': { optionId: 'opt-a', ok: true, score: 100, sandboxType: 'temp' } }
+    }
+    assert.throws(
+      () => selectBestOptionAndPromote(finalized, { promote: () => ({ ok: true }) }),
+      /case_already_finalized:case-done:closed/
+    )
+
+    const orphaned = {
+      id: 'case-orphan',
+      state: 'open',
+      options: [{ id: 'opt-live' }],
+      findings: {
+        'opt-removed': { optionId: 'opt-removed', ok: true, score: 999, sandboxType: 'temp' },
+        'opt-live': { optionId: 'opt-live', ok: true, score: 50, sandboxType: 'temp' }
+      }
+    }
+    let capturedMeta = null
+    const winner = selectBestOptionAndPromote(orphaned, {
+      promote: (_rec, optId, meta) => {
+        capturedMeta = meta
+        return optId
+      }
+    })
+    assert.equal(winner, 'opt-live')
+    assert.equal(capturedMeta.authority, 'db/cases.js')
+    assert.equal(capturedMeta.grantsExecutionAuthority, false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

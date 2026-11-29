@@ -72,7 +72,17 @@ export function readCase(dir, id) {
   }
 }
 
+export const PROMOTION_AUTHORITY = Object.freeze({
+  authority: 'db/cases.js',
+  grants_execution_authority: false
+})
+
+const FINALIZED_CASE_STATES = new Set(['closed', 'promoted', 'rejected'])
+
 export function writeCase(dir, record) {
+  if (!record || typeof record.id !== 'string' || !record.id.trim()) {
+    throw new Error('case_record_id_required')
+  }
   const rootDir = dir ?? canonicalCasesDir()
   const { db, dbPath } = openCaseStore(rootDir)
   try {
@@ -130,8 +140,15 @@ export function recordOptionFinding(caseRecord, {
  * passing finding exists or no promoter is supplied.
  */
 export function selectBestOptionAndPromote(caseRecord, { promote = null } = {}) {
+  const state = String(caseRecord?.state || '').toLowerCase()
+  if (FINALIZED_CASE_STATES.has(state)) {
+    throw new Error(`case_already_finalized:${caseRecord?.id ?? 'unknown'}:${state}`)
+  }
+  const validOptionIds = Array.isArray(caseRecord?.options) && caseRecord.options.length > 0
+    ? new Set(caseRecord.options.map((o) => o?.id).filter(Boolean))
+    : null
   const passing = Object.values(caseRecord.findings || {})
-    .filter((f) => f && f.ok === true)
+    .filter((f) => f && f.ok === true && (!validOptionIds || validOptionIds.has(f.optionId)))
     .sort((a, b) => (b.score - a.score) || ((a.latencyMs ?? Infinity) - (b.latencyMs ?? Infinity)) || a.optionId.localeCompare(b.optionId))
 
   if (!passing.length) {
@@ -142,6 +159,8 @@ export function selectBestOptionAndPromote(caseRecord, { promote = null } = {}) 
   }
   const winner = passing[0]
   return promote(caseRecord, winner.optionId, {
+    authority: PROMOTION_AUTHORITY.authority,
+    grantsExecutionAuthority: PROMOTION_AUTHORITY.grants_execution_authority,
     reason: `best_sandbox_finding:score=${winner.score},sandbox=${winner.sandboxType}`
   })
 }
