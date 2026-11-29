@@ -13,11 +13,10 @@
  * Composition, not duplication: the case<->task pair delegates to
  * `./case-task-lifecycle.js` (SP-009), which remains the owner of those rules.
  *
- * Naming divergence (recorded, not resolved here): `schemas/work-item.schema.json`
- * already describes a Work Item as an assigned/authorized unit, and
- * `case-task-lifecycle.createWorkItem` uses the phrase "work item" for the
- * case|task object. This module uses "work-item" strictly for the scheduled
- * (slot-bound) tier described by that schema.
+ * Naming contract (SWARM-C-007): `schemas/work-item.schema.json` and this module
+ * reserve "work-item" strictly for the scheduled (slot-bound) tier.
+ * `case-task-lifecycle.createCaseOrTask` is the canonical factory for case|task
+ * objects (`createWorkItem` remains there only as a deprecated compatibility alias).
  *
  * This module is pure: no filesystem or database access.
  */

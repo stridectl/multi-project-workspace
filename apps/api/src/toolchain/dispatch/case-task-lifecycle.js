@@ -18,7 +18,12 @@ function normalizeOptions(options = []) {
       : { id: String(opt.id || `opt-${idx + 1}`), label: String(opt.label || opt.id || `opt-${idx + 1}`), ...opt }))
 }
 
-export function createWorkItem({ id, title, options = [], priority = 'P2', costTier = 'daily' }) {
+/**
+ * Canonical entry point for creating a `case` (> 1 options) or `task` (<= 1 option).
+ * Resolves the REG-LATTICE-001 naming collision: "work-item" is reserved for the
+ * scheduled, slot-bound tier (`schemas/work-item.schema.json` / `registry-lattice.js`).
+ */
+export function createCaseOrTask({ id, title, options = [], priority = 'P2', costTier = 'daily' }) {
   const normalized = normalizeOptions(options)
   if (normalized.length > 1) {
     return {
@@ -45,6 +50,12 @@ export function createWorkItem({ id, title, options = [], priority = 'P2', costT
     history: [{ event: 'created_as_task', optionCount: normalized.length, at: nowIso() }]
   }
 }
+
+/**
+ * @deprecated Use `createCaseOrTask`. Retained for backward compatibility;
+ * "work-item" is reserved for the scheduled slot-bound tier in `registry-lattice.js`.
+ */
+export const createWorkItem = createCaseOrTask
 
 export function promoteCaseToTask(item, optionId, { reason = null } = {}) {
   if (item?.kind !== 'case') {

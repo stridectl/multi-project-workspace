@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  createCaseOrTask,
   createWorkItem,
   promoteCaseToTask,
   demoteTaskToCase
@@ -46,4 +47,14 @@ test('case promotes to task on option selection and demotes back to case when ne
   assert.strictEqual(demoted.state, 'open_case')
   assert.strictEqual(demoted.options.length, 3)
   assert.strictEqual(demoted.selectedOption, null)
+})
+
+test('SWARM-C-007: createCaseOrTask is canonical and createWorkItem remains a backward-compatible alias', () => {
+  assert.strictEqual(createWorkItem, createCaseOrTask)
+  const task = createCaseOrTask({ id: 'ct-1', title: 'Single option', options: ['Do it'] })
+  assert.strictEqual(task.kind, 'task')
+  assert.strictEqual(task.state, 'queued')
+  const kase = createCaseOrTask({ id: 'ct-2', title: 'Two options', options: ['A', 'B'] })
+  assert.strictEqual(kase.kind, 'case')
+  assert.strictEqual(kase.state, 'open_case')
 })
