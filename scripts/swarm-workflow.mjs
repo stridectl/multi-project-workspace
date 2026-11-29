@@ -80,9 +80,9 @@ export const BUILTIN_WORKFLOWS = Object.freeze([
       { id: 'discover', action: 'discover', args: ['--mode', 'discover'], when: 'any' },
       { id: 'solve', action: 'case-solve', args: ['--sandbox'], when: 'any' },
       { id: 'schedule', action: 'schedule', args: ['--simulate'], when: 'any' },
-      { id: 'measure', action: 'measure', args: [], when: 'any', evidence: 'ledger' },
-      { id: 'improve', action: 'improve', args: [], when: 'any' },
-      { id: 'lessons', action: 'lessons', args: [], when: 'any' }
+      { id: 'measure', action: 'measure', args: ['--apply'], when: 'any', evidence: 'ledger' },
+      { id: 'improve', action: 'improve', args: ['--apply'], when: 'any' },
+      { id: 'lessons', action: 'lessons', args: ['--apply'], when: 'any' }
     ]
   }
 ])
