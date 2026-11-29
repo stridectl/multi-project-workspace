@@ -64,11 +64,18 @@ export function recordPoolCall(stateDir, {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   const lockPath = ledgerLockPath(stateDir)
   let lock = null
-  try {
-    lock = JSON.parse(readFileSync(lockPath, 'utf8'))
-  } catch { lock = null }
-
-  if (lock && String(lock.schema || '') !== 'orchestrator-lock/v1') lock = null
+  if (existsSync(lockPath)) {
+    try {
+      lock = JSON.parse(readFileSync(lockPath, 'utf8'))
+    } catch {
+      auditRejectedPoolCall(stateDir, 'corrupt_quota_ledger_lock', null, lease)
+      throw new Error('corrupt_quota_ledger_lock:quota-ledger')
+    }
+    if (!lock || typeof lock !== 'object' || String(lock.schema || '') !== 'orchestrator-lock/v1') {
+      auditRejectedPoolCall(stateDir, 'corrupt_quota_ledger_lock', null, lease)
+      throw new Error('corrupt_quota_ledger_lock:quota-ledger')
+    }
+  }
 
   if (lock) {
     if (!lease) {
@@ -85,6 +92,7 @@ export function recordPoolCall(stateDir, {
       throw new Error(`stale_lease_generation:${lock.generation}:${Number(lease.generation)}`)
     }
   } else if (lease) {
+    auditRejectedPoolCall(stateDir, 'lease_lost', null, lease)
     throw new Error('lease_lost:quota-ledger')
   }
 

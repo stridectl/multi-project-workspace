@@ -260,3 +260,50 @@ test('release remains idempotent for a resource lease', () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('recordPoolCall enforces CAS generation, rejects corrupt/lost locks, and audits rejections', async () => {
+  const { recordPoolCall, ledgerLockPath } = await import('../src/toolchain/dispatch/overnight-supervisor.js')
+  const dir = tempDir()
+  try {
+    // 1. Presenting a lease when no lock exists fails closed with lease_lost and audits it.
+    assert.throws(
+      () => recordPoolCall(dir, { quotaPool: 'agy-gemini', lease: { runId: 'ghost', generation: 1 } }),
+      /lease_lost:quota-ledger/
+    )
+
+    // 2. Corrupt lock file on disk fails closed instead of silently allowing an unleased write.
+    writeFileSync(ledgerLockPath(dir), '{not-valid-json', 'utf8')
+    assert.throws(
+      () => recordPoolCall(dir, { quotaPool: 'agy-gemini', unleasedOperator: true }),
+      /corrupt_quota_ledger_lock:quota-ledger/
+    )
+    rmSync(ledgerLockPath(dir), { force: true })
+
+    // 3. Active lock rejects stale generation and foreign runId, and accepts matching generation.
+    const taken = acquireOrchestratorLock({ stateDir: dir, runId: 'owner-1', resource: 'quota-ledger', pid: 71, killFn: killAlive })
+    assert.equal(taken.ok, true)
+    assert.throws(
+      () => recordPoolCall(dir, { quotaPool: 'agy-gemini', lease: { runId: 'owner-1', generation: taken.lock.generation + 1 } }),
+      /stale_lease_generation/
+    )
+    assert.throws(
+      () => recordPoolCall(dir, { quotaPool: 'agy-gemini', lease: { runId: 'foreign-2', generation: taken.lock.generation } }),
+      /orchestrator_lock_held:owner-1/
+    )
+    const okEntry = recordPoolCall(dir, { quotaPool: 'agy-gemini', lease: { runId: 'owner-1', generation: taken.lock.generation } })
+    assert.equal(okEntry.leaseRunId, 'owner-1')
+    assert.equal(okEntry.leaseGeneration, taken.lock.generation)
+
+    const auditLines = readFileSync(join(dir, 'lifecycle-transitions.jsonl'), 'utf8')
+      .trim().split('\n').map((l) => JSON.parse(l))
+    const reasons = auditLines.map((e) => e.reason)
+    assert.deepEqual(reasons, [
+      'lease_lost',
+      'corrupt_quota_ledger_lock',
+      'stale_lease_generation',
+      'orchestrator_lock_held'
+    ])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
