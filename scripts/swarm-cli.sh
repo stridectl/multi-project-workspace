@@ -208,13 +208,10 @@ case "$cmd" in
   notify)       exec node "$MPW_DIR/scripts/swarm-notify.mjs" "$@" ;;
   capabilities) exec node "$MPW_DIR/scripts/swarm-capabilities.mjs" "$@" ;;
   stop)
-    mkdir -p "$OVERNIGHT_DIR"
-    printf 'stopped_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STOP_FILE"
-    echo "swarm: kill-switch armed ($STOP_FILE)"
+    exec node "$MPW_DIR/scripts/swarm-lifecycle.mjs" stop "$@"
     ;;
   resume)
-    rm -f "$STOP_FILE"
-    echo "swarm: kill-switch cleared"
+    exec node "$MPW_DIR/scripts/swarm-lifecycle.mjs" resume "$@"
     ;;
   health)
     exec node "$MPW_DIR/scripts/swarm-health.mjs" "$@" ;;
