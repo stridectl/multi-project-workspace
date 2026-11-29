@@ -10,6 +10,9 @@ const [phase = 'preflight', ...args] = process.argv.slice(2);
 const options = {};
 for (let i = 0; i < args.length; i += 1) if (args[i].startsWith('--')) options[args[i].slice(2)] = args[i + 1] && !args[i + 1].startsWith('--') ? args[++i] : 'true';
 const errors = [], warnings = [];
+let workingTreeChanges = [];
+let workingTreeStatusValid = false;
+let descriptorSchemaValid = false;
 const fail = (message) => errors.push(message);
 const inside = (root, target) => { const rel = relative(root, target); return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)); };
 function canonicalRepo(input) {
@@ -43,7 +46,9 @@ try {
   descriptor = JSON.parse(readFileSync(descriptorPath, 'utf8'));
   const schemaPath = containedFile(ROOT, 'schemas/workspace-repo.schema.json', 'Descriptor schema');
   const schema = JSON.parse(readFileSync(schemaPath, 'utf8'));
-  errors.push(...validateSchema(descriptor, schema, '$descriptor'));
+  const schemaErrors = validateSchema(descriptor, schema, '$descriptor');
+  descriptorSchemaValid = schemaErrors.length === 0;
+  errors.push(...schemaErrors);
   const manifestPath = resolve(ROOT, 'workspace.manifest.json');
   if (existsSync(manifestPath)) {
     const canonicalManifest = containedFile(ROOT, 'workspace.manifest.json', 'Workspace manifest');
@@ -98,6 +103,22 @@ if (descriptor && repo) {
   const tracked = spawnSync('git', ['-C', repo, 'ls-files', '-z'], { encoding: 'utf8' });
   if (tracked.status !== 0) fail('Target is not a Git worktree.');
   const paths = tracked.stdout.split('\0').filter(Boolean);
+  const workingTree = spawnSync('git', ['-C', repo, 'status', '--porcelain=v1', '-z', '--untracked-files=all'], { encoding: 'utf8' });
+  workingTreeChanges = [];
+  if (workingTree.status !== 0) {
+    fail('Unable to inspect target Git working-tree state.');
+  } else {
+    workingTreeStatusValid = true;
+    const records = workingTree.stdout.split('\0').filter(Boolean);
+    for (let index = 0; index < records.length; index += 1) {
+      const record = records[index];
+      workingTreeChanges.push({ status: record.slice(0, 2), path: record.slice(3) });
+      if (/[RC]/.test(record.slice(0, 2))) index += 1;
+    }
+    if (workingTreeChanges.length) {
+      fail(`Target working tree must be clean before merge/split preflight; found ${workingTreeChanges.length} change(s).`);
+    }
+  }
   const hostPattern = /(?:[A-Za-z]:\\Users\\[^\s"'<>]+|\/home\/[^\s"'<>]+|\/Users\/[^\s"'<>]+)/;
   for (const path of new Set([...paths, ...(descriptor.portabilityFiles ?? [])])) {
     let absolute;
@@ -113,6 +134,6 @@ const head = repo ? spawnSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encodi
 const branch = repo ? spawnSync('git', ['-C', repo, 'branch', '--show-current'], { encoding: 'utf8' }).stdout.trim() : '';
 if (phase === 'postflight' && options.expectedCommit && options.expectedCommit !== head) fail(`Postflight HEAD mismatch: expected ${options.expectedCommit}, found ${head}`);
 if (!['preflight', 'postflight'].includes(phase)) fail('Phase must be preflight or postflight.');
-const report = { valid: errors.length === 0, phase, operation: options.operation ?? 'inspect-only', repo: descriptor?.repoId ?? null, branch, commitSha: head, prefix: options.prefix ?? null, checks: { manifestRegistration: manifest ? Boolean(manifest.repositories.find((item) => item.repoId === descriptor?.repoId)) : 'not-applicable', descriptorSchema: errors.length === 0, pathsContained: !errors.some((error) => /escapes|symbolic link/.test(error)), governance: descriptor?.governance?.status ?? 'unavailable', hostPathPortability: !errors.some((error) => error.startsWith('Host-specific')), frozenLockfile: descriptor?.dependencyInstall?.policy ?? 'unavailable', provenance: 'descriptive-only', subtreeMutationExecuted: false }, warnings, errors };
+const report = { valid: errors.length === 0, phase, operation: options.operation ?? 'inspect-only', repo: descriptor?.repoId ?? null, branch, commitSha: head, prefix: options.prefix ?? null, checks: { workingTreeClean: workingTreeStatusValid && workingTreeChanges.length === 0, workingTreeChanges, manifestRegistration: manifest ? Boolean(manifest.repositories.find((item) => item.repoId === descriptor?.repoId)) : 'not-applicable', descriptorSchema: descriptorSchemaValid, pathsContained: !errors.some((error) => /escapes|symbolic link/.test(error)), governance: descriptor?.governance?.status ?? 'unavailable', hostPathPortability: !errors.some((error) => error.startsWith('Host-specific')), frozenLockfile: descriptor?.dependencyInstall?.policy ?? 'unavailable', provenance: 'descriptive-only', subtreeMutationExecuted: false }, warnings, errors };
 console.log(JSON.stringify(report, null, 2));
 if (errors.length) process.exitCode = 1;

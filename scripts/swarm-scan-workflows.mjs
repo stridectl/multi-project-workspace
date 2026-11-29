@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 const SKIP_DIRS = new Set([
   'node_modules', '.git', 'dist', 'build', '.venv', 'venv', '__pycache__',
   'coverage', '.cache', '.next', '.nuxt', 'target', 'vendor', 'backups', '.backups',
-  '_relocation-backups', '_control'
+  '_relocation-backups', '_control', '_archived-top-level-repos'
 ])
 
 const SCRIPT_EXTS = new Set(['.sh', '.mjs', '.js', '.py', '.yml', '.yaml'])
