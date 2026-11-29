@@ -56,20 +56,18 @@ export const AGY_POOLS = {
   gemini: [
     'gemini-3.8-flash-medium',
     'gemini-4-hydrogen-medium',
-    'gemini-3.8-flash-high'
+    'gemini-3.8-flash-high',
+    'gemini-4-argon-medium',
+    'gemini-4-argon-high'
   ],
   'claude-gpt': [
     'claude-sonnet-5-5-medium',
     'claude-opus-5-5-medium',
     'gpt-oss-120b-medium'
-  ],
-  'gemini-4-argon': [
-    'gemini-4-argon-medium',
-    'gemini-4-argon-high'
   ]
 }
 
-export const AGY_POOL_ORDER = Object.freeze(['gemini', 'claude-gpt', 'gemini-4-argon'])
+export const AGY_POOL_ORDER = Object.freeze(['gemini', 'claude-gpt'])
 
 export const AGY_MODELS = AGY_POOL_ORDER.flatMap((pool) => AGY_POOLS[pool])
 
@@ -138,7 +136,7 @@ function parseOptions(argv) {
   if (backend === 'gemini-api' && model) {
     if (isProOnlyGeminiModel(model)) {
       throw new Error(
-        `Model "${model}" requires a paid tier and is blocked on the Free-tier gemini-api lane; use --backend agy --pool gemini-4-argon instead.`
+        `Model "${model}" requires a paid tier and is blocked on the Free-tier gemini-api lane; use --backend agy --pool gemini instead.`
       )
     }
     if (!GEMINI_API_MODELS.includes(model)) {

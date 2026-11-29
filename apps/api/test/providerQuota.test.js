@@ -361,7 +361,7 @@ test('buildSwarmRoster prefers configured free live pools over batch or unprofil
   assert.equal(roster.workers[0].model, 'colab-3b')
 })
 
-test('buildSwarmRoster separates AGY 3 weekly pools, prioritizes Tier 0 workers, and assigns Tier 1 reviewer', () => {
+test('buildSwarmRoster separates AGY 2 weekly pools, prioritizes Tier 0 workers, and assigns Tier 1 reviewer', () => {
   const clock = clockAt('2026-01-12T08:00:00Z') // Monday UTC
   const budget = createModelBudget({
     env: {
@@ -398,7 +398,7 @@ test('buildSwarmRoster separates AGY 3 weekly pools, prioritizes Tier 0 workers,
   assert.equal(modelProviderKey(gemHigh), 'agy:gemini')
   assert.equal(modelProviderKey(claude), 'agy:claude-gpt')
   assert.equal(modelProviderKey(gpt), 'agy:claude-gpt')
-  assert.equal(modelProviderKey(argon), 'agy:gemini-4-argon')
+  assert.equal(modelProviderKey(argon), 'agy:gemini') // argon shares the gemini pool
   assert.equal(modelProviderKey(resolveAgentModel(models, 'agy@google/gemini-3.8-flash-high')), 'agy:gemini')
   assert.equal(modelProviderKey(resolveAgentModel(models, 'agy@anthropic/claude-opus-4-1-high')), 'agy:claude-gpt')
 
@@ -426,7 +426,7 @@ test('buildSwarmRoster separates AGY 3 weekly pools, prioritizes Tier 0 workers,
   )
   assert.equal(roster.reviewer.groupKey, 'agy:claude-gpt')
 
-  // When workerCount=4, workers fan out across all 3 AGY weekly pools plus OpenCode without colliding.
+  // When workerCount=4, workers fan out across both AGY weekly pools plus OpenCode without colliding.
   const wideRoster = buildSwarmRoster({
     models,
     modelBudget: budget,
@@ -443,7 +443,7 @@ test('buildSwarmRoster separates AGY 3 weekly pools, prioritizes Tier 0 workers,
   })
   assert.deepEqual(
     wideRoster.workers.map((worker) => worker.groupKey).sort(),
-    ['agy:claude-gpt', 'agy:gemini', 'agy:gemini-4-argon', 'opencode:opencode/deepseek-v4.1-flash-free']
+    ['agy:claude-gpt', 'agy:gemini', 'agy:gemini', 'opencode:opencode/deepseek-v4.1-flash-free'] // argon is a 2nd model in the gemini pool
   )
 
   // Ahead-of-pace weekly pool steps back behind on-pace Tier 1 weekly pool.
@@ -521,7 +521,7 @@ test('buildSwarmRoster keeps on-pace Tier 0 AGY workers ahead of fresher Tier 1 
   assert.ok(!roster.workers.some((worker) => worker.groupKey === 'agy:gemini-4-argon'))
 })
 
-test('buildSwarmRoster prefers harvestable 5h session pools and demotes ahead-of-pace argon after syncPoolState', () => {
+test('buildSwarmRoster prefers harvestable 5h session pools after syncPoolState (argon shares gemini)', () => {
   const clock = clockAt('2026-11-14T06:35:00Z')
   const budget = createModelBudget({
     env: {
@@ -547,11 +547,6 @@ test('buildSwarmRoster prefers harvestable 5h session pools and demotes ahead-of
     weeklyRemainingPercent: 99.95,
     weeklyResetSeconds: (138 * 3600) + (36 * 60),
     sessionRemainingPercent: 100
-  })
-  budget.syncPoolState('agy', {
-    scope: 'gemini-4-argon-medium',
-    weeklyRemainingPercent: 57.19,
-    weeklyResetSeconds: (163 * 3600) + (10 * 60)
   })
 
   const models = [

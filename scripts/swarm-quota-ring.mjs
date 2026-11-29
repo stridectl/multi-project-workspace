@@ -52,7 +52,7 @@ export const DEFAULT_SIBLING_POOL = Object.freeze({
   agy: 'agy-gemini',
   // #317 audit: these roster siblings had no default-pool mapping, so relay
   // windows on them recorded pool:null and escaped quota accounting entirely.
-  'agy-argon': 'agy-argon',
+  'agy-argon': 'agy-gemini', // consolidated into agy-gemini 2026-11-29
   'agy-claude-gpt': 'agy-claude-gpt',
   colab: 'colab-free',
   kaggle: 'kaggle-free',
@@ -81,7 +81,6 @@ export const OPENCODE_POOLS = Object.freeze([
 export const POOL_POLICY = Object.freeze({
   'github-copilot': { cap5h: 1, limitKnown: true, conserve: false, dailyBudgetPct: 3, reservePct: 10 },
   'agy-gemini': { cap5h: 4, limitKnown: true, conserve: true },
-  'agy-argon': { cap5h: 4, limitKnown: true, conserve: true },
   'agy-claude-gpt': { cap5h: 4, limitKnown: true, conserve: true },
   'cloudflare-workers-ai': { cap5h: null, limitKnown: false },
   'vercel-ai-gateway': { cap5h: null, limitKnown: false },
@@ -135,7 +134,7 @@ export function readLiveSqliteQuota({ databasePath = null, env = process.env } =
     const mapTargetToPool = (target) => {
       const t = String(target || '')
       if (t.includes('claude')) return 'agy-claude-gpt'
-      if (t.includes('argon')) return 'agy-argon'
+      if (t.includes('argon')) return 'agy-gemini'
       if (t.startsWith('agy@') || t === 'agy') return 'agy-gemini'
       if (t.startsWith('gemini-api')) return 'gemini-api-key'
       if (t.startsWith('opencode')) return 'opencode-tidepool-free'
@@ -245,7 +244,7 @@ export const ENTITY_ROSTER = Object.freeze({
   'opencode-openrouter': { pool: 'opencode-console-openrouter', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
   'opencode-groq': { pool: 'opencode-console-groq', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
   agy: { pool: 'agy-gemini', roles: ['discover', 'case-solve', 'review'], canEdit: false },
-  'agy-argon': { pool: 'agy-argon', roles: ['discover', 'case-solve', 'review'], canEdit: false },
+  'agy-argon': { pool: 'agy-gemini', roles: ['discover', 'case-solve', 'review'], canEdit: false },
   'agy-claude-gpt': { pool: 'agy-claude-gpt', roles: ['discover', 'case-solve', 'review'], canEdit: false },
   copilot: { pool: 'github-copilot', roles: ['discover', 'case-solve', 'review'], canEdit: false },
   local: { pool: 'local-llama-cpp', roles: ['discover', 'case-solve', 'review'], canEdit: false },

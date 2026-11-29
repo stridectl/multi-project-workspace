@@ -33,21 +33,22 @@ test('buildRelayQuotaSummary counts eligible vs CONSERVE pools and emits a grepp
   assert.equal(summary.schema, 'relay-quota-summary/v1')
   assert.equal(summary.ok, true)
   assert.equal(summary.source, 'sqlite')
-  // agy-gemini/argon/claude-gpt are CONSERVE-excluded (not weekly-exhausted here).
+  // agy-gemini/claude-gpt are CONSERVE-excluded (not weekly-exhausted here).
   // #205 registered cline-free / mistral-vibe / codex-exec (+3), #240 added 5 OpenCode console/vercel pools (+5),
   // graphn lane added 'graphn-ai' (+1) -> 19 pools, 16 eligible.
   // #317 audit added 'colab-free'/'kaggle-free' policy entries (+2) -> 21 pools, 18 eligible.
-  assert.equal(summary.total, 21)
+  // agy-argon consolidated into agy-gemini (2026-11-29) -> 20 pools, 18 eligible.
+  assert.equal(summary.total, 20)
   assert.equal(summary.eligibleCount, 18)
-  assert.equal(summary.conserveCount, 3)
+  assert.equal(summary.conserveCount, 2)
   assert.equal(summary.totalCalls, 14)
-  assert.match(summary.headline, /^relay_quota: 18\/21 eligible pools \(14 calls\/5h\)$/)
+  assert.match(summary.headline, /^relay_quota: 18\/20 eligible pools \(14 calls\/5h\)$/)
   // Top lanes are eligible and sorted by weekly remaining desc.
   assert.equal(summary.top.length <= 4, true)
   assert.ok(summary.top.every((b) => b.eligible))
   assert.deepEqual(
     summary.pools.filter((p) => !p.eligible).map((p) => `${p.pool}:${p.reasonCode}`).sort(),
-    ['agy-argon:conserve', 'agy-claude-gpt:conserve', 'agy-gemini:conserve']
+    ['agy-claude-gpt:conserve', 'agy-gemini:conserve']
   )
 })
 

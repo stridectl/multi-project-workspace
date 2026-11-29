@@ -95,7 +95,7 @@ test('evaluateFiveHourCap enforces copilot=1/5h, agy=4/5h per pool, and uncapped
   assert.strictEqual(evaluateFiveHourCap({ quotaPool: 'github-copilot', callsInWindow: 0 }).admitted, true)
   assert.strictEqual(evaluateFiveHourCap({ quotaPool: 'github-copilot', callsInWindow: 1 }).admitted, false)
 
-  for (const agyPool of ['agy-gemini', 'agy-argon', 'agy-claude-gpt']) {
+  for (const agyPool of ['agy-gemini', 'agy-claude-gpt']) {
     assert.strictEqual(evaluateFiveHourCap({ quotaPool: agyPool, callsInWindow: 3 }).admitted, true)
     assert.strictEqual(evaluateFiveHourCap({ quotaPool: agyPool, callsInWindow: 4 }).admitted, false)
   }

@@ -126,7 +126,7 @@ function usageText() {
     '  --gemini-5h <0-100>           --gemini-5h-reset <duration>',
     '  --claude-gpt-weekly <0-100>   --claude-gpt-weekly-reset <duration>',
     '  --claude-gpt-5h <0-100>       --claude-gpt-5h-reset <duration>',
-    '  --argon-weekly <0-100>        --argon-weekly-reset <duration>',
+    '  --argon-weekly <0-100>        --argon-weekly-reset <duration>   (deprecated: alias of --gemini-*)',
     '  --argon-5h <0-100>            --argon-5h-reset <duration>',
     '  --reset-paid-pool             Reset gemini-api-paid prepay USD/token pool counters to 0',
     '  --paid-usd-spent <usd>        Set cumulative gemini-api-paid USD spend in SQLite',
@@ -268,9 +268,8 @@ export function hasExplicitConsoleGoogleConfig(env = process.env) {
 
 export function buildQuotaReport(budget, env = process.env) {
   const agyPools = [
-    summarizePool(budget, 'agy', AGY_POOL_DEFAULT_MODELS.gemini, 'AGY Gemini (Hydrogen / 3.8 Flash)'),
-    summarizePool(budget, 'agy', AGY_POOL_DEFAULT_MODELS['claude-gpt'], 'AGY Claude & GPT-OSS'),
-    summarizePool(budget, 'agy', AGY_POOL_DEFAULT_MODELS['gemini-4-argon'], 'AGY Gemini 4 Argon')
+    summarizePool(budget, 'agy', AGY_POOL_DEFAULT_MODELS.gemini, 'AGY Gemini (Hydrogen / 3.8 Flash / Argon)'),
+    summarizePool(budget, 'agy', AGY_POOL_DEFAULT_MODELS['claude-gpt'], 'AGY Claude & GPT-OSS')
   ]
   const configuredGeminiModels = typeof env.GEMINI_API_MODELS === 'string' && env.GEMINI_API_MODELS.trim()
     ? env.GEMINI_API_MODELS.split(',').map((entry) => entry.trim()).filter(Boolean)
@@ -490,6 +489,13 @@ function main() {
     })
 
     if (subcommand === 'sync') {
+      for (const suffix of ['weekly', 'weekly-reset', '5h', '5h-reset']) {
+        const old = options[`--argon-${suffix}`]
+        if (old !== undefined) {
+          console.error('--argon-* is deprecated: Argon shares the gemini pool; use --gemini-*')
+          if (options[`--gemini-${suffix}`] === undefined) options[`--gemini-${suffix}`] = old
+        }
+      }
       const syncSpecs = [
         {
           scope: AGY_POOL_DEFAULT_MODELS.gemini,
@@ -504,13 +510,6 @@ function main() {
           weeklyResetSeconds: parseDurationSeconds(options['--claude-gpt-weekly-reset']),
           sessionRemainingPercent: parsePercent(options['--claude-gpt-5h'], '--claude-gpt-5h'),
           sessionResetSeconds: parseDurationSeconds(options['--claude-gpt-5h-reset'])
-        },
-        {
-          scope: AGY_POOL_DEFAULT_MODELS['gemini-4-argon'],
-          weeklyRemainingPercent: parsePercent(options['--argon-weekly'], '--argon-weekly'),
-          weeklyResetSeconds: parseDurationSeconds(options['--argon-weekly-reset']),
-          sessionRemainingPercent: parsePercent(options['--argon-5h'], '--argon-5h'),
-          sessionResetSeconds: parseDurationSeconds(options['--argon-5h-reset'])
         }
       ]
       for (const spec of syncSpecs) {

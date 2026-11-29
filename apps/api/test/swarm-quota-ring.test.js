@@ -442,3 +442,7 @@ test('daysUntil + readMonthlyQuotaState: operator-reported figures load and proj
   }
   assert.equal(Object.keys(readMonthlyQuotaState('/nonexistent-root-xyz')).length, 0)
 })
+
+test('agy-argon sibling is consolidated into the agy-gemini pool', () => {
+  assert.equal(poolForSibling('agy-argon'), 'agy-gemini')
+})

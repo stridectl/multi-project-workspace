@@ -196,13 +196,12 @@ export function rankPoolsByPacing(pools, nowMs = Date.now(), opts = {}) {
 /**
  * Operator 5-hour rolling round-robin call caps:
  * - github-copilot: 1 call / 5h (protect monthly credits)
- * - agy-gemini / agy-argon / agy-claude-gpt: 4 calls / 5h each
+ * - agy-gemini (incl. Argon) / agy-claude-gpt: 4 calls / 5h each
  * - all other pools (local, daily CLIs, 8 opencode gateways, remote): uncapped (null)
  */
 export const DEFAULT_FIVE_HOUR_CAPS = Object.freeze({
   'github-copilot': 1,
   'agy-gemini': 4,
-  'agy-argon': 4,
   'agy-claude-gpt': 4
 })
 

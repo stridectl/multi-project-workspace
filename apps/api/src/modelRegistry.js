@@ -223,17 +223,16 @@ export const OPENCODE_PROVIDERS = Object.freeze([
 ])
 
 /**
- * Antigravity (`agy`) separates its weekly usage into 3 distinct quota pools:
+ * Antigravity (`agy`) separates its weekly usage into 2 distinct quota pools
+ * (Gemini 4 Argon was consolidated into `gemini` on 2026-11-29):
  *   1. `gemini`         - standard Gemini 3.x / 2.5 Flash & Pro / Hydrogen models
  *   2. `claude-gpt`     - Claude Sonnet/Opus and GPT/O-series models
- *   3. `gemini-4-argon` - Gemini 4 Argon reasoning models
  */
-export const AGY_QUOTA_POOLS = Object.freeze(['gemini', 'claude-gpt', 'gemini-4-argon'])
+export const AGY_QUOTA_POOLS = Object.freeze(['gemini', 'claude-gpt'])
 
 export const AGY_POOL_DEFAULT_MODELS = Object.freeze({
   gemini: 'gemini-3.8-flash-medium',
-  'claude-gpt': 'claude-sonnet-5-5-medium',
-  'gemini-4-argon': 'gemini-4-argon-medium'
+  'claude-gpt': 'claude-sonnet-5-5-medium'
 })
 
 export const GEMINI_API_FREE_TIER_MODELS = Object.freeze([
@@ -266,7 +265,8 @@ export function agyQuotaPoolForScope(scope) {
     || normalized.startsWith('gemini-4-argon')
     || normalized.includes('argon')
   ) {
-    return 'gemini-4-argon'
+    // Argon shares the gemini weekly/5h pool (consolidated 2026-11-29).
+    return 'gemini'
   }
   if (
     normalized === 'claude-gpt'

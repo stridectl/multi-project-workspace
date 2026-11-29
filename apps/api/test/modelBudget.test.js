@@ -552,26 +552,26 @@ test('provider/model scoped limiters isolate request and token usage across mode
   assert.equal(budget.snapshot('opencode', 'opencode/beam-free').used, 0)
 })
 
-test('antigravity (agy) shares weekly quotas and 429 cooldowns within each of its 3 pools', () => {
+test('antigravity (agy) shares weekly quotas and 429 cooldowns within each of its 2 pools', () => {
   assert.equal(agyQuotaPoolForScope('gemini-3.8-flash-medium'), 'gemini')
   assert.equal(agyQuotaPoolForScope('gemini-4-hydrogen-medium'), 'gemini')
   assert.equal(agyQuotaPoolForScope('claude-sonnet-5-5-medium'), 'claude-gpt')
   assert.equal(agyQuotaPoolForScope('gpt-oss-120b-medium'), 'claude-gpt')
-  assert.equal(agyQuotaPoolForScope('gemini-4-argon-high'), 'gemini-4-argon')
+  assert.equal(agyQuotaPoolForScope('gemini-4-argon-high'), 'gemini')
+  assert.equal(agyQuotaPoolForScope('agy@gemini-4-argon-high'), 'gemini')
   assert.equal(agyQuotaPoolForScope('agy@gemini-3.8-flash-medium'), 'gemini')
   assert.equal(agyQuotaPoolForScope('agy:claude-sonnet-5-5-medium'), 'claude-gpt')
   assert.equal(agyQuotaPoolForScope('google/gemini-3.8-flash-medium'), 'gemini')
   assert.equal(agyQuotaPoolForScope('anthropic/claude-sonnet-5-5-medium'), 'claude-gpt')
   assert.equal(agyQuotaPoolForScope('openai/o3-pro'), 'claude-gpt')
-  assert.equal(agyQuotaPoolForScope('google/gemini-4-argon-high'), 'gemini-4-argon')
+  assert.equal(agyQuotaPoolForScope('google/gemini-4-argon-high'), 'gemini')
   assert.equal(agyQuotaPoolForScope('not-a-model'), null)
 
   const clock = clockAt('2026-01-12T10:00:00Z') // Monday UTC
   const budget = createModelBudget({
     env: {
       AGY_AI_GEMINI_MAX_REQUESTS_PER_WEEK: '20',
-      AGY_AI_CLAUDE_GPT_MAX_REQUESTS_PER_WEEK: '5',
-      AGY_AI_ARGON_MAX_REQUESTS_PER_WEEK: '8'
+      AGY_AI_CLAUDE_GPT_MAX_REQUESTS_PER_WEEK: '5'
     },
     now: clock.now
   })
@@ -582,7 +582,7 @@ test('antigravity (agy) shares weekly quotas and 429 cooldowns within each of it
   assert.equal(budget.snapshot('agy', 'gpt-oss-120b-medium').used, 2)
   assert.equal(budget.snapshot('agy', 'gpt-oss-120b-medium').remaining, 3)
   assert.equal(budget.snapshot('agy', 'gemini-3.8-flash-medium').used, 0)
-  assert.equal(budget.snapshot('agy', 'gemini-4-argon-medium').used, 0)
+  assert.equal(budget.snapshot('agy', 'gemini-4-argon-medium').used, 0) // argon shares the gemini pool
 
   budget.settle(reservation.reservationId)
   budget.record('agy', 1, 'gpt-oss-120b-medium')
@@ -641,8 +641,7 @@ test('AGY dual 5-hour session and weekly limits keep harvestableSession and pers
     AGY_AI_GEMINI_MAX_REQUESTS_PER_5H: '45',
     AGY_AI_GEMINI_MAX_REQUESTS_PER_WEEK: '200',
     AGY_AI_CLAUDE_GPT_MAX_REQUESTS_PER_5H: '40',
-    AGY_AI_CLAUDE_GPT_MAX_REQUESTS_PER_WEEK: '200',
-    AGY_AI_ARGON_MAX_REQUESTS_PER_WEEK: '100'
+    AGY_AI_CLAUDE_GPT_MAX_REQUESTS_PER_WEEK: '200'
   }
 
   let db = createDatabase(dbPath)
@@ -661,11 +660,6 @@ test('AGY dual 5-hour session and weekly limits keep harvestableSession and pers
       weeklyResetSeconds: (138 * 3600) + (36 * 60),
       sessionRemainingPercent: 100
     })
-    budget.syncPoolState('agy', {
-      scope: 'gemini-4-argon-medium',
-      weeklyRemainingPercent: 57.19,
-      weeklyResetSeconds: (163 * 3600) + (10 * 60)
-    })
 
     const gemini = budget.headroom('agy', 'gemini-3.8-flash-medium')
     assert.equal(gemini.harvestableSession, true)
@@ -676,17 +670,17 @@ test('AGY dual 5-hour session and weekly limits keep harvestableSession and pers
     assert.equal(claude.harvestableSession, true)
     assert.equal(claude.pacing.aheadOfPace, false)
 
+    // Argon shares the gemini pool: identical synced state.
     const argon = budget.headroom('agy', 'gemini-4-argon-medium')
-    assert.equal(argon.pacing.aheadOfPace, true)
-    assert.ok(argon.pacing.usedFraction > 0.4)
-    assert.ok(argon.pacedHeadroom < argon.ratio)
+    assert.equal(argon.ratio, gemini.ratio)
+    assert.equal(argon.pacing.aheadOfPace, false)
 
     db.close()
     db = createDatabase(dbPath)
     const reloaded = createModelBudget({ repository: db, env, now: clock.now })
     const reloadedArgon = reloaded.headroom('agy', 'gemini-4-argon-medium')
-    assert.equal(reloadedArgon.pacing.aheadOfPace, true)
-    assert.equal(reloadedArgon.pacing.resetsInSeconds, (163 * 3600) + (10 * 60))
+    assert.equal(reloadedArgon.pacing.aheadOfPace, false)
+    assert.equal(reloadedArgon.pacing.resetsInSeconds, (163 * 3600) + (15 * 60))
 
     // Advancing 16m refreshes Gemini 5-hour session bucket while keeping weekly count intact.
     clock.advance(16 * MINUTE)

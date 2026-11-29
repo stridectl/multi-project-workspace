@@ -253,7 +253,7 @@ function describeModel(model, modelBudget, resourceMap = null) {
   const escalationOnly = Boolean(model.escalationOnly || model.provider === 'gemini-api-paid')
   const utilizationTier = escalationOnly
     ? 2
-    : (model.provider === 'agy' && (agyPool === 'claude-gpt' || agyPool === 'gemini-4-argon') ? 1 : 0)
+    : (model.provider === 'agy' && (agyPool === 'claude-gpt') ? 1 : 0)
   return {
     id: model.id,
     label: model.label,

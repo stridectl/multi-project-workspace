@@ -511,13 +511,6 @@ export function resolveQuotaProfiles({ env = process.env, profiles } = {}) {
       'AGY_AI_CLAUDE_GPT_MAX_TOKENS_PER_5H',
       'AGY_AI_CLAUDE_GPT_MAX_REQUESTS_PER_WEEK',
       'AGY_AI_CLAUDE_GPT_MAX_TOKENS_PER_WEEK'
-    ],
-    [
-      'agy@gemini-4-argon',
-      'AGY_AI_ARGON_MAX_REQUESTS_PER_5H',
-      'AGY_AI_ARGON_MAX_TOKENS_PER_5H',
-      'AGY_AI_ARGON_MAX_REQUESTS_PER_WEEK',
-      'AGY_AI_ARGON_MAX_TOKENS_PER_WEEK'
     ]
   ]) {
     if (result.has(poolId)) continue

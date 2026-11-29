@@ -1244,15 +1244,14 @@ test('parallel self-improvement runs by default, detects portability gaps, dedup
   assert.equal(disabledExecuted.selfImprovement.strategy, 'disabled')
 })
 
-test('swarm planSwarm and CLI distribute across AGY 3 weekly pools and rotate-model supports AGY pools', () => {
+test('swarm planSwarm and CLI distribute across AGY 2 weekly pools and rotate-model supports AGY pools', () => {
   const models = makeSampleModels().map((entry) => (
     entry.id === 'agy' ? { ...entry, billingCategory: 'free' } : entry
   ))
   const budget = createModelBudget({
     env: {
       AGY_AI_GEMINI_MAX_REQUESTS_PER_WEEK: '50',
-      AGY_AI_CLAUDE_GPT_MAX_REQUESTS_PER_WEEK: '20',
-      AGY_AI_ARGON_MAX_REQUESTS_PER_WEEK: '20'
+      AGY_AI_CLAUDE_GPT_MAX_REQUESTS_PER_WEEK: '20'
     },
     now: () => Date.parse('2026-11-13T12:00:00Z')
   })
@@ -1268,7 +1267,7 @@ test('swarm planSwarm and CLI distribute across AGY 3 weekly pools and rotate-mo
   const agyDomains = new Set(agyWorkers.map((agent) => agent.groupKey))
   assert.ok(agyDomains.has('agy:gemini'))
   assert.ok(agyDomains.has('agy:claude-gpt'))
-  assert.ok(agyDomains.has('agy:gemini-4-argon'))
+  assert.ok(!agyDomains.has('agy:gemini-4-argon')) // argon consolidated into agy:gemini
 
   const cliPlan = spawnSync(process.execPath, [
     join(ROOT, 'scripts', 'ai-swarm.mjs'),
