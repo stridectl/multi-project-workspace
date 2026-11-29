@@ -144,18 +144,52 @@ export async function gatherLiveWork({ env = process.env } = {}) {
     const { createDatabase } = await import('../apps/api/src/database.js')
     const db = createDatabase()
     try {
-      tasks = db.listTasks({ status: 'in_progress' }).map((t) => ({ id: t.id, title: t.title, status: t.status, priority: t.priority }))
+      const active = [
+        ...db.listTasks({ status: 'in_progress' }),
+        ...db.listTasks({ status: 'todo' })
+      ]
+      tasks = active.map((t) => ({ id: t.id, title: t.title, status: t.status, priority: t.priority }))
     } finally {
       db.close()
     }
   } catch { /* board read failure -> empty; projection still valid for cases */ }
-  // Open cases from the governance registry.
+  // Open cases from the governance registry (board DB) + state cases.sqlite (deduped).
   let cases = []
+  const seenCaseIds = new Set()
   try {
     const out = execFileSync(process.execPath, [resolve(SCRIPTS_DIR, 'case-registry.mjs'), 'list'], { env, encoding: 'utf8', timeout: 10000 })
     const rows = JSON.parse(out)
-    cases = (Array.isArray(rows) ? rows : []).filter((c) => !['closed', 'rejected', 'deferred'].includes(c.status))
+    for (const c of Array.isArray(rows) ? rows : []) {
+      if (!['closed', 'rejected', 'deferred'].includes(c.status) && c.case_id && !seenCaseIds.has(c.case_id)) {
+        seenCaseIds.add(c.case_id)
+        cases.push(c)
+      }
+    }
   } catch { /* registry read failure -> empty */ }
+  try {
+    const { existsSync } = await import('node:fs')
+    const { join } = await import('node:path')
+    const { homedir } = await import('node:os')
+    const stateDir = env.SWARM_STATE_DIR || join(homedir(), '.local/state/curl-ai-bridge')
+    const stateCasesDb = join(stateDir, 'queue/cases/cases.sqlite')
+    if (existsSync(stateCasesDb)) {
+      const { DatabaseSync } = await import('node:sqlite')
+      const sdb = new DatabaseSync(stateCasesDb, { readOnly: true })
+      try {
+        const sRows = sdb.prepare('select payload_json from case_registry_records where json_extract(payload_json, ?) = ? or json_extract(payload_json, ?) in (?, ?, ?, ?)').all('$.state', 'open_case', '$.status', 'open', 'investigating', 'discussing', 'decision_ready')
+        for (const r of sRows) {
+          const p = JSON.parse(r.payload_json)
+          const cid = p.case_id || p.id
+          if (cid && !seenCaseIds.has(cid)) {
+            seenCaseIds.add(cid)
+            cases.push({ case_id: cid, title: p.title || cid, status: p.status || 'open' })
+          }
+        }
+      } finally {
+        sdb.close()
+      }
+    }
+  } catch { /* state cases.sqlite optional */ }
   return { tasks, cases }
 }
 
