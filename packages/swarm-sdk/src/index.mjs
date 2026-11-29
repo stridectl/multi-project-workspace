@@ -5,6 +5,7 @@
  */
 export { resolveEnv, ok, err } from './env.mjs'
 export { buildOpenApiSpec } from './openapi.mjs'
+export { createSwarmServer } from './server.mjs'
 export { statePaths, resolveStateRoot } from '../../../scripts/swarm-state-paths.mjs'
 export { projectSchedule, caseToWorkItem, taskToWorkItem } from '../../../scripts/swarm-schedule.mjs'
 export { listWorkflows, loadWorkflow, validateWorkflow, buildWorkflowPlan, runWorkflow, BUILTIN_WORKFLOWS } from '../../../scripts/swarm-workflow.mjs'

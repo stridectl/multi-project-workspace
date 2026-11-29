@@ -57,6 +57,7 @@ Commands:
   workflow [args]      Reusable workflow registry: list / run declarative workflows
   status               Show registry, queue, cases, and kill-switch status (--json supported)
   env [--json]         Show canonical resolved swarm environment contract
+  serve [--port 4100]  Start swarm-api HTTP/JSON + SSE server (OpenAPI 3.1)
   doctor               Check guardrails: kill-switch, 5h ledger, overnight report, git cleanliness
   wakeup [since_sha]   Emit portable zero-LLM wakeup brief after a short/long break
   capabilities         Emit canonical D5 capability-manifest/v1.0 JSON
@@ -233,6 +234,26 @@ case "$cmd" in
       if (process.argv[3] === "--json") console.log(JSON.stringify(out, null, 2));
       else for (const [k, v] of Object.entries(out)) console.log(`${k}=${v}`);
     ' "$SWARM_CLI_DIR" "$STOP_FILE" "${1:-}"
+    ;;
+  serve)
+    PORT="${SWARM_API_PORT:-4100}"
+    HOST="${SWARM_API_HOST:-127.0.0.1}"
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --port) PORT="$2"; shift 2 ;;
+        --host) HOST="$2"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    exec node --input-type=module -e '
+      import { createSwarmServer } from "'"$MPW_DIR"'/packages/swarm-sdk/src/server.mjs";
+      const port = Number(process.argv[1]);
+      const host = process.argv[2];
+      const { server } = createSwarmServer();
+      server.listen(port, host, () => {
+        console.log(`swarm-api listening on http://${host}:${port}/api/swarm (openapi: /api/swarm/openapi.json)`);
+      });
+    ' "$PORT" "$HOST"
     ;;
   doctor)
     "$0" status
