@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-MPW_DIR="${MPW_DIR:-$HOME/Code/multi-project-workspace}"
 # Resolve this script's own physical directory through symlinks (e.g. ~/.local/bin/swarm -> entry/swarm -> scripts/swarm-cli.sh).
 SWARM_CLI_SOURCE="$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")"
 SWARM_CLI_DIR="$(CDPATH= cd -- "$(dirname -- "$SWARM_CLI_SOURCE")" && pwd -P)"
+MPW_DIR="${MPW_DIR:-$(dirname -- "$SWARM_CLI_DIR")}"
 # SWARM-PORTABLE-001: one env contract for every state path. SWARM_STATE_DIR wins so a
 # clone/container/CI runner never writes into the developer's real state tree.
 STATE_ROOT="${SWARM_STATE_DIR:-${SWARM_STATE_ROOT:-$HOME/.local/state/curl-ai-bridge}}"
 export MPW_DIR
 export SWARM_STATE_DIR="$STATE_ROOT"
+# Keep CLI stdout/stderr clean and JSON-safe (suppress Node 22 SQLite ExperimentalWarning).
+case " ${NODE_OPTIONS:-} " in
+  *" --no-warnings=ExperimentalWarning "*) ;;
+  *) export NODE_OPTIONS="${NODE_OPTIONS:+${NODE_OPTIONS} }--no-warnings=ExperimentalWarning" ;;
+esac
 OVERNIGHT_DIR="$STATE_ROOT/overnight"
 STOP_FILE="$OVERNIGHT_DIR/STOP_SWARM"
 
@@ -46,7 +51,8 @@ Commands:
   resume               Clear kill-switch (STOP_SWARM)
   measure [args]       Measure phase: decision-outcome ledger + relay telemetry aggregation
   workflow [args]      Reusable workflow registry: list / run declarative workflows
-  status               Show registry, queue, cases, and kill-switch status
+  status               Show registry, queue, cases, and kill-switch status (--json supported)
+  env [--json]         Show canonical resolved swarm environment contract
   doctor               Check guardrails: kill-switch, 5h ledger, overnight report, git cleanliness
   wakeup [since_sha]   Emit portable zero-LLM wakeup brief after a short/long break
   capabilities         Emit canonical D5 capability-manifest/v1.0 JSON
@@ -196,13 +202,29 @@ case "$cmd" in
         try {
           const { DatabaseSync } = await import("node:sqlite");
           const db = new DatabaseSync(casesDb, { readOnly: true });
-          cCount = db.prepare("select count(*) n from case_registry_records where json_extract(payload_json, ?) = ?").get("$.state", "open_case").n;
+          const dbCount = db.prepare("select count(*) n from case_registry_records where json_extract(payload_json, ?) = ? or json_extract(payload_json, ?) in ('open','investigating','discussing','decision_ready')").get("$.state", "open_case", "$.status").n;
+          cCount = Math.max(cCount, dbCount);
           db.close();
         } catch { /* keep legacy count */ }
       }
       const stop = fs.existsSync(path.join(root, "overnight/STOP_SWARM"));
       console.log(`swarm: sessions=${reg.sessions.length} pools=${pools} live=${idle} queue=${qCount} cases=${cCount} killSwitch=${stop ? "ARMED" : "clear"}`);
     '
+    ;;
+  env)
+    node --input-type=module -e '
+      import fs from "node:fs";
+      const out = {
+        MPW_DIR: process.env.MPW_DIR,
+        SWARM_STATE_DIR: process.env.SWARM_STATE_DIR,
+        SWARM_CLI_DIR: process.argv[1],
+        NODE_VERSION: process.version,
+        NODE_OPTIONS: process.env.NODE_OPTIONS || "",
+        killSwitch: fs.existsSync(process.argv[2]) ? "ARMED" : "clear"
+      };
+      if (process.argv[3] === "--json") console.log(JSON.stringify(out, null, 2));
+      else for (const [k, v] of Object.entries(out)) console.log(`${k}=${v}`);
+    ' "$SWARM_CLI_DIR" "$STOP_FILE" "${1:-}"
     ;;
   doctor)
     "$0" status
