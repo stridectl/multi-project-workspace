@@ -134,13 +134,17 @@ function parseArgs(argv) {
 async function gather() {
   const { execFileSync } = await import('node:child_process')
   // Board tasks (in_progress = actionable queue for the next execution windows).
+  // Read through the live board module so priority values survive (the CLI's
+  // text list drops them); #323 made those values the scheduler's real input.
   let tasks = []
   try {
-    const out = execFileSync('./workspace', ['task', 'list', '--status', 'in_progress'], { encoding: 'utf8', timeout: 10000 })
-    tasks = out.split(/\r?\n/)
-      .map((l) => l.trim().match(/^#(\d+)\s+\[in_progress\]\s+(.+)$/))
-      .filter(Boolean)
-      .map((m) => ({ id: Number(m[1]), title: m[2], status: 'in_progress' }))
+    const { createDatabase } = await import('../apps/api/src/database.js')
+    const db = createDatabase()
+    try {
+      tasks = db.listTasks({ status: 'in_progress' }).map((t) => ({ id: t.id, title: t.title, status: t.status, priority: t.priority }))
+    } finally {
+      db.close()
+    }
   } catch { /* board read failure -> empty; projection still valid for cases */ }
   // Open cases from the governance registry.
   let cases = []
