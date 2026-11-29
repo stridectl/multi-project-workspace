@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
+import { createSwarmServer } from '../packages/swarm-sdk/src/server.mjs'
 
 const DEFAULT_API_URL = 'http://127.0.0.1:4100/api/swarm'
 
@@ -67,12 +68,28 @@ async function main() {
     const i = argv.indexOf(name)
     return i >= 0 && i + 1 < argv.length ? argv[i + 1] : fb
   }
-  const baseUrl = normalizeBaseUrl(flag('--url'))
+  const explicitUrl = flag('--url')
+  let baseUrl = normalizeBaseUrl(explicitUrl)
   const once = argv.includes('--once')
   const intervalMs = Math.max(500, Number(flag('--interval', '3000')) || 3000)
 
+  // OpenCode-style standalone mode: if no --url was passed and default server isn't reachable,
+  // auto-start an embedded ephemeral swarm-api server and shut it down cleanly on exit.
+  let embeddedServer = null
+  if (!explicitUrl) {
+    try {
+      await fetch(`${baseUrl}/status`, { signal: AbortSignal.timeout(800) })
+    } catch {
+      const created = createSwarmServer()
+      embeddedServer = created.server
+      await new Promise((r) => embeddedServer.listen(0, '127.0.0.1', r))
+      const { port } = embeddedServer.address()
+      baseUrl = `http://127.0.0.1:${port}/api/swarm`
+    }
+  }
+
   let lastEvent = null
-  let notice = null
+  let notice = embeddedServer ? 'Standalone mode (embedded swarm-api)' : null
   let latestSnap = null
 
   const draw = async () => {
@@ -81,13 +98,21 @@ async function main() {
       if (!once && process.stdout.isTTY) process.stdout.write('\x1b[2J\x1b[H')
       process.stdout.write(renderDashboard(latestSnap, { lastEvent, message: notice }) + '\n')
     } catch (e) {
-      process.stderr.write(`swarm-tui: ${e.message}\n`)
-      if (once) process.exit(1)
+      process.stderr.write(
+        `swarm-tui: cannot reach swarm-api at ${baseUrl} (${e.message}). Start it with 'swarm serve' or run 'swarm tui' standalone.\n`
+      )
+      if (once) {
+        if (embeddedServer) embeddedServer.close()
+        process.exit(1)
+      }
     }
   }
 
   await draw()
-  if (once) return
+  if (once) {
+    if (embeddedServer) embeddedServer.close()
+    return
+  }
 
   const timer = setInterval(draw, intervalMs)
 
@@ -124,6 +149,7 @@ async function main() {
   const cleanup = () => {
     clearInterval(timer)
     abortCtrl.abort()
+    if (embeddedServer) embeddedServer.close()
     if (process.stdin.isTTY) process.stdin.setRawMode(false)
     process.exit(0)
   }
