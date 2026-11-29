@@ -329,7 +329,9 @@ test('SWARM-BACKOFF-RING-001 unified roster and build capability filtering', () 
   for (const e of ['hermes', 'direct', 'direct-vercel', 'gemini-api', 'cline', 'vibe', 'codex', 'opencode', 'opencode-vercel', 'opencode-google', 'opencode-nvidia', 'opencode-openrouter', 'opencode-groq', 'agy', 'agy-argon', 'agy-claude-gpt', 'copilot', 'local', 'colab', 'kaggle']) {
     assert.ok(ALL_ENTITIES.includes(e), `${e} missing roster`)
   }
-  assert.equal(ENTITY_ROSTER['opencode-vercel'].pool, 'vercel-ai-gateway')
+  // #317 audit: opencode-vercel has its own dedicated rotation pool (was
+  // aliased to the shared direct-vercel gateway, hiding its separate quota).
+  assert.equal(ENTITY_ROSTER['opencode-vercel'].pool, 'opencode-vercel-ai-gateway')
   assert.equal(ENTITY_ROSTER['direct-vercel'].pool, 'vercel-ai-gateway')
   assert.equal(new Set(FILE_EDITING_ENTITIES).has('cline'), true)
   assert.equal(new Set(FILE_EDITING_ENTITIES).has('agy'), false)
@@ -374,4 +376,29 @@ test('direct-graphn is a registered roster entity with its own uncapped graphn-a
   assert.equal(poolForSibling('direct-graphn'), 'graphn-ai')
   const budget = loadPoolBudgets({ quotaStatus: null })
   assert.ok('graphn-ai' in budget)
+})
+
+// #317 pool-registry audit: every roster sibling resolves to a pool, every
+// roster/rotation pool has a POOL_POLICY entry, and the monthly-quota pools
+// (translation evidence 2026-11-29) are annotated with quotaWindow 'month'
+// instead of assuming daily/weekly semantics. Guards against silent drift.
+test('pool registry is internally consistent: roster <-> DEFAULT_SIBLING_POOL <-> POOL_POLICY', () => {
+  for (const [sibling, entry] of Object.entries(ENTITY_ROSTER)) {
+    assert.ok(entry.pool, `roster sibling ${sibling} has no pool`)
+    assert.equal(poolForSibling(sibling), entry.pool, `roster sibling ${sibling} missing from DEFAULT_SIBLING_POOL`)
+    assert.ok(POOL_POLICY[entry.pool], `roster pool ${entry.pool} missing from POOL_POLICY`)
+  }
+  for (const pool of OPENCODE_POOLS) {
+    assert.ok(POOL_POLICY[pool], `rotation pool ${pool} missing from POOL_POLICY`)
+  }
+})
+
+test('monthly-quota pools are annotated with quotaWindow month (opencode-tidepool-free, mistral-vibe)', () => {
+  assert.equal(POOL_POLICY['opencode-tidepool-free'].quotaWindow, 'month')
+  assert.equal(POOL_POLICY['mistral-vibe'].quotaWindow, 'month')
+  assert.equal(POOL_POLICY['github-copilot'].quotaWindow, undefined) // cap5h:1 already encodes its 5h pacing
+  // budgets projection still admits them by default (no invented numeric cap)
+  const budgets = loadPoolBudgets({})
+  assert.equal(budgets['opencode-tidepool-free'].admitted, true)
+  assert.equal(budgets['mistral-vibe'].admitted, true)
 })

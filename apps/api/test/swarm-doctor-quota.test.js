@@ -36,11 +36,12 @@ test('buildRelayQuotaSummary counts eligible vs CONSERVE pools and emits a grepp
   // agy-gemini/argon/claude-gpt are CONSERVE-excluded (not weekly-exhausted here).
   // #205 registered cline-free / mistral-vibe / codex-exec (+3), #240 added 5 OpenCode console/vercel pools (+5),
   // graphn lane added 'graphn-ai' (+1) -> 19 pools, 16 eligible.
-  assert.equal(summary.total, 19)
-  assert.equal(summary.eligibleCount, 16)
+  // #317 audit added 'colab-free'/'kaggle-free' policy entries (+2) -> 21 pools, 18 eligible.
+  assert.equal(summary.total, 21)
+  assert.equal(summary.eligibleCount, 18)
   assert.equal(summary.conserveCount, 3)
   assert.equal(summary.totalCalls, 14)
-  assert.match(summary.headline, /^relay_quota: 16\/19 eligible pools \(14 calls\/5h\)$/)
+  assert.match(summary.headline, /^relay_quota: 18\/21 eligible pools \(14 calls\/5h\)$/)
   // Top lanes are eligible and sorted by weekly remaining desc.
   assert.equal(summary.top.length <= 4, true)
   assert.ok(summary.top.every((b) => b.eligible))

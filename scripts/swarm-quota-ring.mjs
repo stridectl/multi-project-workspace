@@ -47,6 +47,12 @@ export const DEFAULT_SIBLING_POOL = Object.freeze({
   'opencode-groq': 'opencode-console-groq',
   'opencode-vercel': 'opencode-vercel-ai-gateway',
   agy: 'agy-gemini',
+  // #317 audit: these roster siblings had no default-pool mapping, so relay
+  // windows on them recorded pool:null and escaped quota accounting entirely.
+  'agy-argon': 'agy-argon',
+  'agy-claude-gpt': 'agy-claude-gpt',
+  colab: 'colab-free',
+  kaggle: 'kaggle-free',
   copilot: 'github-copilot',
   local: 'local-llama-cpp',
   guest: 'github-copilot',
@@ -78,7 +84,12 @@ export const POOL_POLICY = Object.freeze({
   'vercel-ai-gateway': { cap5h: null, limitKnown: false },
   'graphn-ai': { cap5h: null, limitKnown: false },
   'gemini-api-key': { cap5h: null, limitKnown: true, dailyLimit: 50 },
-  'opencode-tidepool-free': { cap5h: null, limitKnown: true, dailyLimit: 100 },
+  // #317 audit: opencode-tidepool-free (served by console-opencode) and
+  // mistral-vibe behave like github-copilot — MONTHLY quotas, not daily —
+  // per the live translation evidence (2026-11-29 operator session). Numeric
+  // caps are NOT invented here; quotaWindow records the real reset window so
+  // downstream consumers stop assuming daily/weekly semantics.
+  'opencode-tidepool-free': { cap5h: null, limitKnown: true, quotaWindow: 'month', dailyLimit: 100 },
   'opencode-console-google': { cap5h: null, limitKnown: true, dailyLimit: 100 },
   'opencode-console-nvidia': { cap5h: null, limitKnown: false },
   'opencode-console-openrouter': { cap5h: null, limitKnown: false },
@@ -89,8 +100,13 @@ export const POOL_POLICY = Object.freeze({
   // Added in #205 after live headless validation (sibling-validation matrix, 2026-11-24):
   // each CLI's own provider quota is not surfaced by our tooling, so no artificial cap.
   'cline-free': { cap5h: null, limitKnown: false },
-  'mistral-vibe': { cap5h: null, limitKnown: false },
-  'codex-exec': { cap5h: null, limitKnown: false }
+  'mistral-vibe': { cap5h: null, limitKnown: true, quotaWindow: 'month' },
+  'codex-exec': { cap5h: null, limitKnown: false },
+  // #317 audit: remote-GPU roster pools had no policy entry at all — every
+  // loadPoolBudgets projection silently omitted them. Cost is bounded by the
+  // cold-start rule (minBatchTasks/minPromptTokens), not a call cap.
+  'colab-free': { cap5h: null, limitKnown: false },
+  'kaggle-free': { cap5h: null, limitKnown: false }
 })
 
 /**
@@ -218,7 +234,9 @@ export const ENTITY_ROSTER = Object.freeze({
   vibe: { pool: 'mistral-vibe', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
   codex: { pool: 'codex-exec', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
   opencode: { pool: 'opencode-tidepool-free', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
-  'opencode-vercel': { pool: 'vercel-ai-gateway', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
+  // #317 audit: this sibling's dedicated rotation pool (was vercel-ai-gateway,
+  // aliasing it with direct-vercel and hiding its separate quota).
+  'opencode-vercel': { pool: 'opencode-vercel-ai-gateway', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
   'opencode-google': { pool: 'opencode-console-google', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
   'opencode-nvidia': { pool: 'opencode-console-nvidia', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
   'opencode-openrouter': { pool: 'opencode-console-openrouter', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
