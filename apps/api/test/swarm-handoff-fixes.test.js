@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { resolveExecutionCwd } from '../../../scripts/swarm-queue-run.mjs'
 
 const ROOT = resolve(new URL('../../..', import.meta.url).pathname)
 const SWARM_RUN = join(ROOT, 'scripts', 'swarm-run.mjs')
@@ -65,6 +66,22 @@ test('swarm-overnight accepts --repository and forwards it cleanly in dry-run', 
     assert.equal(res.status, 0, res.stderr)
     const out = JSON.parse(res.stdout)
     assert.equal(out.ok, true)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('resolveExecutionCwd forwards absolute paths and paths with spaces, while preserving plain slugs', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-cwd-test-'))
+  try {
+    const spaced = join(dir, 'repo with spaces')
+    mkdirSync(spaced, { recursive: true })
+
+    assert.equal(resolveExecutionCwd(dir), dir)
+    assert.equal(resolveExecutionCwd(spaced), spaced)
+    assert.equal(resolveExecutionCwd('multi-project-workspace'), null)
+    assert.equal(resolveExecutionCwd(join(dir, 'does-not-exist')), null)
+    assert.equal(resolveExecutionCwd(undefined), null)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

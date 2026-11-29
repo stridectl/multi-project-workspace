@@ -9,7 +9,7 @@
  * Publish is gated by default: unattended swarm-overnight never passes --allow-publish.
  * Explicit operator/parent runs may pass --allow-publish once checkpointed + reviewed + green CI.
  */
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, statSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { statePaths } from './swarm-state-paths.mjs'
@@ -78,6 +78,23 @@ export function buildFailureTelemetry(outcome) {
   return { failureClass, ...(stderrTail ? { stderrTail } : {}) }
 }
 
+/**
+ * Resolve execution `--cwd` when `--repository` names an existing directory path
+ * (including absolute paths and paths with spaces). Plain repository slugs such as
+ * "multi-project-workspace" return null so existing behavior is preserved.
+ */
+export function resolveExecutionCwd(repository) {
+  if (typeof repository !== 'string' || !repository.trim()) return null
+  const looksLikePath = repository.startsWith('/') || repository.startsWith('./') || repository.startsWith('../') || repository.includes('/')
+  if (!looksLikePath) return null
+  const resolved = resolve(repository)
+  try {
+    return existsSync(resolved) && statSync(resolved).isDirectory() ? resolved : null
+  } catch {
+    return null
+  }
+}
+
 // SOLVE-005: runId of the orchestrator lease this runner holds (set in main, null
 // when inherited or dry-run); spawned wrappers inherit it instead of re-acquiring.
 let activeOrchestratorLeaseRunId = null
@@ -93,11 +110,14 @@ function runJob({ job, task, ctx }) {
       return resolvePromise({ status: 'done', result: { verdict: String(verdict.verdict).toUpperCase(), reason: verdict.reason ?? null, reviewedAt: verdict.reviewedAt ?? null } })
     }
 
+    const repoArg = opts.repository || 'multi-project-workspace'
+    const execCwd = resolveExecutionCwd(opts.repository)
     const args = [
       wrapper,
       '--session-policy', 'pinned',
       '--work-item', task.taskId,
-      '--repository', opts.repository || 'multi-project-workspace',
+      '--repository', repoArg,
+      ...(execCwd ? ['--cwd', execCwd] : []),
       '--state-dir', opts['state-dir'] || queueDir,
       '--json'
     ]
