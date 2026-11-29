@@ -60,6 +60,10 @@ Commands:
   serve [--port 4100]  Start swarm-api HTTP/JSON + SSE server (OpenAPI 3.1)
   tui [--url <url>]    Attach thin terminal dashboard to swarm-api (HTTP+SSE)
   scan-workflows       Zero-token scripted scan of SWARM_WORKSPACE_ROOT for portable workflows
+  scan [args...]       Alias for scan-workflows ($0-token workspace workflow scan)
+  study [args...]      Zero-token study: telemetry/lessons (or context pack with --query)
+  plan [--json]        SP-009 dry-run execution plan over live board tasks + open cases
+  build [--execute]    Run governed-cycle workflow (dry-run default; --execute to apply)
   doctor               Check guardrails: kill-switch, 5h ledger, overnight report, git cleanliness
   wakeup [since_sha]   Emit portable zero-LLM wakeup brief after a short/long break
   capabilities         Emit canonical D5 capability-manifest/v1.0 JSON
@@ -92,6 +96,15 @@ case "$cmd" in
   handoff)      exec node "$MPW_DIR/scripts/swarm-handoff.mjs" "$@" ;;
   tui)          exec node "$MPW_DIR/scripts/swarm-tui.mjs" "$@" ;;
   scan-workflows) exec node "$MPW_DIR/scripts/swarm-scan-workflows.mjs" "$@" ;;
+  scan)           exec node "$MPW_DIR/scripts/swarm-scan-workflows.mjs" "$@" ;;
+  study)
+    case " $* " in
+      *" --query "*) exec node "$MPW_DIR/scripts/swarm-context-pack.mjs" "$@" ;;
+      *)             exec node "$MPW_DIR/scripts/swarm-improve.mjs" "$@" ;;
+    esac
+    ;;
+  plan)           exec node "$MPW_DIR/scripts/swarm-schedule.mjs" --simulate "$@" ;;
+  build)          exec node "$MPW_DIR/scripts/swarm-workflow.mjs" run governed-cycle "$@" ;;
   retire)       exec node "$MPW_DIR/scripts/swarm-handoff.mjs" --retire "$@" ;;
   ask)          exec node "$MPW_DIR/scripts/swarm-ask.mjs" "$@" ;;
   undo)
