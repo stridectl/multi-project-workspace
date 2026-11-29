@@ -1,0 +1,177 @@
+#!/usr/bin/env node
+/**
+ * SCHED-C-321 increment 1: dry-run mutation scheduler.
+ *
+ * Projects the swarm's work queue (board tasks + open cases) through the live
+ * SP-009 prioritizer and the pool quota state, printing the ordered plan a
+ * relay/overnight run would execute — WITHOUT executing anything. This is the
+ * deterministic "what would the swarm do next" answer, readable before any
+ * mutation is admitted.
+ *
+ * Useful ideas reused (not ported): SP-009 rankTasks (live module, same logic
+ * the overnight loop uses), POOL_POLICY cost/limit facts, the case registry's
+ * decision-ready ladder. Nothing is copied from archived repos.
+ *
+ * Pure core: projectSchedule() takes plain data and returns the plan; the CLI
+ * only gathers that data and renders it. Never throws per-item.
+ */
+import { rankTasks, scoreTask } from '../apps/api/src/toolchain/dispatch/task-prioritizer.js'
+import { resolve } from 'node:path'
+
+const CASE_STATUS_BOOST = Object.freeze({
+  decision_ready: 45, // ready to decide+promote — mutation-imminent
+  discussing: 20,
+  investigating: 10,
+  open: 5
+})
+
+/** Convert a case-registry row into a prioritizer-shaped work item. */
+export function caseToWorkItem(caseRow) {
+  if (!caseRow || !caseRow.case_id) return null
+  const status = String(caseRow.status || 'open')
+  const boost = CASE_STATUS_BOOST[status] ?? 0
+  return {
+    kind: 'case',
+    id: caseRow.case_id,
+    title: caseRow.title || caseRow.case_id,
+    status,
+    // Cases score above same-tier tasks when they are decision-ready: they
+    // already carry validated options and evidence, so mutation cost is lowest.
+    priority: boost >= 45 ? 'P1' : 'P2',
+    blocker: false,
+    unblocksCount: 0,
+    replanCount: 0,
+    costTier: 'daily',
+    pinned: { compositeKey: `case:${caseRow.case_id}` },
+    _caseBoost: boost
+  }
+}
+
+/** Convert a board task row into a prioritizer-shaped work item. */
+export function taskToWorkItem(taskRow) {
+  if (!taskRow || taskRow.id == null) return null
+  // Board priority values: urgent/high/medium/low -> SP-009 P-tiers.
+  const pMap = { urgent: 'P0', high: 'P1', medium: 'P2', low: 'P3' }
+  return {
+    kind: 'task',
+    id: `#${taskRow.id}`,
+    title: taskRow.title || `#${taskRow.id}`,
+    status: taskRow.status || 'in_progress',
+    priority: pMap[String(taskRow.priority || '').toLowerCase()] || 'P2',
+    blocker: false,
+    unblocksCount: 0,
+    replanCount: Number(taskRow.replan_count || 0) || 0,
+    costTier: 'daily',
+    pinned: { compositeKey: `task:${taskRow.id}` }
+  }
+}
+
+/**
+ * Build the ordered execution plan. `tasks` and `cases` are raw rows;
+ * `poolBudgets` is { pool: { weeklyRemainingPct, conserve } }; items whose
+ * pinned pool is near its known limit get a bottleneck annotation (and a
+ * demotion, since they cannot actually run next).
+ */
+export function projectSchedule({ tasks = [], cases = [], poolBudgets = {}, lastUsedByPool = {} } = {}) {
+  const items = [
+    ...(Array.isArray(tasks) ? tasks.map(taskToWorkItem) : []),
+    ...(Array.isArray(cases) ? cases.map(caseToWorkItem) : [])
+  ].filter(Boolean)
+
+  const poolOf = (item) => {
+    if (item.kind === 'case') return 'gemini-api-key' // case ladder runs through the case/solve pool
+    return null
+  }
+
+  const annotated = items.map((item) => {
+    const pool = poolOf(item)
+    const budget = pool ? poolBudgets[pool] : null
+    const bottleneck = Boolean(budget && budget.limitKnown && Number(budget.weeklyRemainingPct ?? 100) < 10)
+    return { ...item, pool, bottleneck }
+  })
+
+  // Bottlenecked items cannot be admitted next — demote below the actionable set
+  // while keeping their order among themselves (rankTasks is the base ordering).
+  const ranked = rankTasks(annotated.map(({ bottleneck, ...rest }) => ({ ...rest, blocker: rest.blocker || bottleneck })), { lastUsedByPool })
+  const byId = new Map(annotated.map((i) => [i.pinned.compositeKey, i]))
+  const plan = ranked.map((item, idx) => {
+    const full = byId.get(item.pinned.compositeKey) || item
+    return {
+      rank: idx + 1,
+      kind: full.kind,
+      id: full.id,
+      title: full.title,
+      status: full.status,
+      score: Math.round(Number(scoreTask({ ...full, blocker: full.blocker || full.bottleneck })) * 100) / 100,
+      pool: full.pool,
+      bottleneck: full.bottleneck || false
+    }
+  })
+
+  const bottlenecks = {}
+  for (const [pool, b] of Object.entries(poolBudgets)) {
+    if (b?.limitKnown && Number(b.weeklyRemainingPct ?? 100) < 10) bottlenecks[pool] = { weeklyRemainingPct: b.weeklyRemainingPct }
+  }
+  return {
+    projected: plan,
+    counts: { tasks: Array.isArray(tasks) ? tasks.length : 0, cases: Array.isArray(cases) ? cases.length : 0, bottlenecked: plan.filter((p) => p.bottleneck).length },
+    bottlenecks,
+    mode: 'simulate'
+  }
+}
+
+function parseArgs(argv) {
+  const opts = { json: false }
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === '--json') opts.json = true
+    else if (a === '--simulate') opts.simulate = true
+    else if (a === '--help' || a === '-h') opts.help = true
+  }
+  return opts
+}
+
+async function gather() {
+  const { execFileSync } = await import('node:child_process')
+  // Board tasks (in_progress = actionable queue for the next execution windows).
+  let tasks = []
+  try {
+    const out = execFileSync('./workspace', ['task', 'list', '--status', 'in_progress'], { encoding: 'utf8', timeout: 10000 })
+    tasks = out.split(/\r?\n/)
+      .map((l) => l.trim().match(/^#(\d+)\s+\[in_progress\]\s+(.+)$/))
+      .filter(Boolean)
+      .map((m) => ({ id: Number(m[1]), title: m[2], status: 'in_progress' }))
+  } catch { /* board read failure -> empty; projection still valid for cases */ }
+  // Open cases from the governance registry.
+  let cases = []
+  try {
+    const out = execFileSync('node', ['scripts/case-registry.mjs', 'list'], { encoding: 'utf8', timeout: 10000 })
+    const rows = JSON.parse(out)
+    cases = (Array.isArray(rows) ? rows : []).filter((c) => !['closed', 'rejected', 'deferred'].includes(c.status))
+  } catch { /* registry read failure -> empty */ }
+  return { tasks, cases }
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2))
+  if (opts.help || !opts.simulate) {
+    process.stdout.write('Usage: swarm schedule --simulate [--json]\n\n  Dry-run projection: board tasks + open cases through the SP-009 prioritizer.\n  Prints the ordered plan the next execution windows would follow. No mutation.\n')
+    process.exit(opts.help ? 0 : 1)
+  }
+  const { tasks, cases } = await gather()
+  const plan = projectSchedule({ tasks, cases })
+  if (opts.json) {
+    process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`)
+  } else {
+    process.stdout.write(`swarm schedule (simulate): ${plan.counts.tasks} tasks + ${plan.counts.cases} cases, ${plan.counts.bottlenecked} bottlenecked\n`)
+    for (const p of plan.projected) {
+      process.stdout.write(`${String(p.rank).padStart(2)}. [${p.kind}] ${p.id} (${p.status}, score ${p.score})${p.pool ? ` pool=${p.pool}` : ''}${p.bottleneck ? ' BOTTLENECK' : ''} — ${p.title.slice(0, 80)}\n`)
+    }
+    if (Object.keys(plan.bottlenecks).length) {
+      process.stdout.write(`bottlenecks: ${JSON.stringify(plan.bottlenecks)}\n`)
+    }
+  }
+}
+
+const isMain = process.argv[1] && process.argv[1].endsWith('swarm-schedule.mjs') && process.argv.includes('--simulate')
+if (isMain) await main()
