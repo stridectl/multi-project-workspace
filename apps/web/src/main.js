@@ -1449,3 +1449,10 @@ folderList.addEventListener('click', (event) => {
   if (!event.target.matches('button[data-action="cancel-folder-edit"]')) return
   event.target.closest('.folder-edit-form')?.remove()
 })
+
+const swarmGuiRoot = document.getElementById('swarm-gui-root')
+if (swarmGuiRoot) {
+  import('./swarm-panel.js')
+    .then(({ mountSwarmPanel }) => mountSwarmPanel(swarmGuiRoot))
+    .catch(() => {})
+}
