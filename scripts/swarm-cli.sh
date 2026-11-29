@@ -5,10 +5,14 @@ set -euo pipefail
 SWARM_CLI_SOURCE="$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")"
 SWARM_CLI_DIR="$(CDPATH= cd -- "$(dirname -- "$SWARM_CLI_SOURCE")" && pwd -P)"
 MPW_DIR="${MPW_DIR:-$(dirname -- "$SWARM_CLI_DIR")}"
+SWARM_WORKSPACE_ROOT="${SWARM_WORKSPACE_ROOT:-$(dirname -- "$MPW_DIR")}"
 # SWARM-PORTABLE-001: one env contract for every state path. SWARM_STATE_DIR wins so a
 # clone/container/CI runner never writes into the developer's real state tree.
 STATE_ROOT="${SWARM_STATE_DIR:-${SWARM_STATE_ROOT:-$HOME/.local/state/curl-ai-bridge}}"
-export MPW_DIR
+SWARM_BOARD_DB="${SWARM_BOARD_DB:-$MPW_DIR/apps/api/data/workspace.sqlite}"
+SWARM_WINDOW_SEC="${SWARM_WINDOW_SEC:-300}"
+SWARM_HORIZON_MS="${SWARM_HORIZON_MS:-18000000}"
+export MPW_DIR SWARM_WORKSPACE_ROOT SWARM_BOARD_DB SWARM_WINDOW_SEC SWARM_HORIZON_MS
 export SWARM_STATE_DIR="$STATE_ROOT"
 # Keep CLI stdout/stderr clean and JSON-safe (suppress Node 22 SQLite ExperimentalWarning).
 case " ${NODE_OPTIONS:-} " in
@@ -216,8 +220,12 @@ case "$cmd" in
       import fs from "node:fs";
       const out = {
         MPW_DIR: process.env.MPW_DIR,
+        SWARM_WORKSPACE_ROOT: process.env.SWARM_WORKSPACE_ROOT,
         SWARM_STATE_DIR: process.env.SWARM_STATE_DIR,
+        SWARM_BOARD_DB: process.env.SWARM_BOARD_DB,
         SWARM_CLI_DIR: process.argv[1],
+        SWARM_WINDOW_SEC: Number(process.env.SWARM_WINDOW_SEC),
+        SWARM_HORIZON_MS: Number(process.env.SWARM_HORIZON_MS),
         NODE_VERSION: process.version,
         NODE_OPTIONS: process.env.NODE_OPTIONS || "",
         killSwitch: fs.existsSync(process.argv[2]) ? "ARMED" : "clear"
@@ -302,7 +310,7 @@ case "$cmd" in
       }
       // #320: the board sqlite (workspace.sqlite) is the canonical task store —
       // queue/active JSONs under-report, so surface live board rows here too.
-      const boardDb = path.join(process.env.HOME, "Code/multi-project-workspace/apps/api/data/workspace.sqlite");
+      const boardDb = process.env.SWARM_BOARD_DB || path.join(process.env.MPW_DIR, "apps/api/data/workspace.sqlite");
       if (fs.existsSync(boardDb)) {
         try {
           const { DatabaseSync } = await import("node:sqlite");
@@ -366,7 +374,7 @@ case "$cmd" in
           const shaMatch = hText.match(/^- head_sha:\s*(\S+)/m);
           const hSha = shaMatch ? shaMatch[1] : null;
           let headSha = null;
-          try { headSha = require("child_process").execFileSync("git", ["-C", process.env.MPW_DIR || path.join(home, "Code/multi-project-workspace"), "rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim(); } catch {}
+          try { headSha = require("child_process").execFileSync("git", ["-C", process.env.MPW_DIR, "rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim(); } catch {}
           const staleNote = hSha && headSha && hSha !== headSha ? ` [handoff_stale: ${hSha} != HEAD ${headSha}]` : "";
           console.log(`latest_handoff: ${latestH.f} (${new Date(latestH.mtimeMs).toISOString().slice(0,19)}Z)${staleNote} -> run "swarm handoff --read"`);
         }
