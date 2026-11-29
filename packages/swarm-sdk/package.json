@@ -1,0 +1,12 @@
+{
+  "name": "@swarm/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Canonical Node SDK and OpenAPI 3.1 contract for swarm-cli, swarm-api, swarm-tui, swarm-gui, and Python SDK",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./env": "./src/env.mjs",
+    "./openapi": "./src/openapi.mjs"
+  }
+}

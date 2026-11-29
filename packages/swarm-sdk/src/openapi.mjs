@@ -1,0 +1,79 @@
+/**
+ * OpenAPI 3.1 contract for swarm-api (OpenCode-style server + thin clients/SDKs).
+ * Single source of truth for cURL docs, Node/Python SDKs, TUI, and GUI.
+ */
+export function buildOpenApiSpec({ serverUrl = 'http://127.0.0.1:4100/api/swarm' } = {}) {
+  const envelopeRef = { $ref: '#/components/schemas/Envelope' }
+  const jsonOk = (description) => ({
+    200: { description, content: { 'application/json': { schema: envelopeRef } } }
+  })
+  return {
+    openapi: '3.1.0',
+    info: {
+      title: 'Swarm API',
+      version: '0.1.0',
+      description: 'Unified HTTP/JSON + SSE API for swarm-cli, swarm-tui, swarm-gui, cURL, and Node/Python SDKs.'
+    },
+    servers: [{ url: serverUrl }],
+    paths: {
+      '/openapi.json': { get: { operationId: 'getOpenApi', summary: 'OpenAPI 3.1 specification', responses: jsonOk('OpenAPI spec') } },
+      '/env': { get: { operationId: 'getEnv', summary: 'Resolved SWARM_* environment contract', responses: jsonOk('Environment contract') } },
+      '/status': { get: { operationId: 'getStatus', summary: 'Swarm registry, queue, cases, and kill-switch status', responses: jsonOk('Swarm status') } },
+      '/wakeup': { get: { operationId: 'getWakeup', summary: 'Zero-LLM wakeup brief', responses: jsonOk('Wakeup brief') } },
+      '/schedule': {
+        get: {
+          operationId: 'getSchedule',
+          summary: 'SP-009 priority schedule projection (--simulate)',
+          parameters: [{ name: 'simulate', in: 'query', schema: { type: 'boolean', default: true } }],
+          responses: jsonOk('Projected schedule')
+        }
+      },
+      '/workflows': { get: { operationId: 'listWorkflows', summary: 'List registered portable workflows', responses: jsonOk('Workflow list') } },
+      '/workflows/{id}/run': {
+        post: {
+          operationId: 'runWorkflow',
+          summary: 'Dry-run or execute a portable workflow (operator-gated on non-recoverable mutations)',
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: {
+            content: {
+              'application/json': {
+                schema: { type: 'object', properties: { execute: { type: 'boolean', default: false } } }
+              }
+            }
+          },
+          responses: jsonOk('Workflow run result')
+        }
+      },
+      '/stop': { post: { operationId: 'armKillSwitch', summary: 'Arm graceful kill-switch (STOP_SWARM)', responses: jsonOk('Kill-switch armed') } },
+      '/resume': { post: { operationId: 'clearKillSwitch', summary: 'Clear kill-switch (STOP_SWARM)', responses: jsonOk('Kill-switch cleared') } },
+      '/events': {
+        get: {
+          operationId: 'streamEvents',
+          summary: 'Server-Sent Events (SSE) stream for live relay, queue, and case updates',
+          responses: { 200: { description: 'SSE event stream', content: { 'text/event-stream': { schema: { type: 'string' } } } } }
+        }
+      }
+    },
+    components: {
+      schemas: {
+        Envelope: {
+          type: 'object',
+          required: ['ok', 'schema'],
+          properties: {
+            ok: { type: 'boolean' },
+            schema: { type: 'string', example: 'swarm.status/v1' },
+            data: {},
+            error: {
+              type: 'object',
+              properties: {
+                code: { type: 'string' },
+                message: { type: 'string' },
+                recoverable: { type: 'boolean' }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
