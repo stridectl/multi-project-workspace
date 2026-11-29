@@ -134,7 +134,7 @@ function parseArgs(argv) {
   return opts
 }
 
-async function gather() {
+export async function gatherLiveWork({ env = process.env } = {}) {
   const { execFileSync } = await import('node:child_process')
   // Board tasks (in_progress = actionable queue for the next execution windows).
   // Read through the live board module so priority values survive (the CLI's
@@ -152,7 +152,7 @@ async function gather() {
   // Open cases from the governance registry.
   let cases = []
   try {
-    const out = execFileSync(process.execPath, [resolve(SCRIPTS_DIR, 'case-registry.mjs'), 'list'], { encoding: 'utf8', timeout: 10000 })
+    const out = execFileSync(process.execPath, [resolve(SCRIPTS_DIR, 'case-registry.mjs'), 'list'], { env, encoding: 'utf8', timeout: 10000 })
     const rows = JSON.parse(out)
     cases = (Array.isArray(rows) ? rows : []).filter((c) => !['closed', 'rejected', 'deferred'].includes(c.status))
   } catch { /* registry read failure -> empty */ }
@@ -165,7 +165,7 @@ async function main() {
     process.stdout.write('Usage: swarm schedule --simulate [--json]\n\n  Dry-run projection: board tasks + open cases through the SP-009 prioritizer.\n  Prints the ordered plan the next execution windows would follow. No mutation.\n')
     process.exit(opts.help ? 0 : 1)
   }
-  const { tasks, cases } = await gather()
+  const { tasks, cases } = await gatherLiveWork()
   const plan = projectSchedule({ tasks, cases })
   if (opts.json) {
     process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`)

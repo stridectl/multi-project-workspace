@@ -41,13 +41,18 @@ export function renderDashboard(snap, { lastEvent = null, message = null } = {})
   const ks = snap.status.killSwitch || 'unknown'
   const ksBadge = ks === 'ARMED' ? '[ARMED]' : '[clear]'
   const wfList = snap.workflows.map((w) => w.id || w).join(', ') || '(none)'
-  const schedItems = Array.isArray(snap.schedule.items) ? snap.schedule.items.length : 0
+  const projected = Array.isArray(snap.schedule.projected) ? snap.schedule.projected : []
+  const counts = snap.schedule.counts || snap.status.counts || { tasks: 0, cases: 0 }
+  const topLines = projected.slice(0, 5).map(
+    (p) => `  ${p.rank}. [${p.kind}] ${p.id} (${p.status}, score ${p.score}) — ${String(p.title || '').slice(0, 60)}`
+  )
   const lines = [
     `=== SWARM TUI ===  ${snap.baseUrl}  (${snap.fetchedAt.slice(11, 19)}Z)`,
     `Kill-Switch : ${ksBadge}   |  State Dir: ${snap.status.stateDir || snap.env.SWARM_STATE_DIR || '-'}`,
     `Window / Hor: ${snap.env.SWARM_WINDOW_SEC ?? '-'}s / ${snap.env.SWARM_HORIZON_MS ?? '-'}ms`,
     `Workflows   : ${snap.workflows.length} (${wfList})`,
-    `SP-009 Plan : ${schedItems} scheduled item(s)`,
+    `SP-009 Queue: ${counts.tasks ?? 0} task(s), ${counts.cases ?? 0} case(s) (${projected.length} ranked)`,
+    ...topLines,
     lastEvent ? `Last Event  : ${lastEvent}` : null,
     message ? `Notice      : ${message}` : null,
     '------------------------------------------------------------------------',

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { resolveEnv, ok, err } from './env.mjs'
 import { buildOpenApiSpec } from './openapi.mjs'
 import { listWorkflows, loadWorkflow, runWorkflow } from '../../../scripts/swarm-workflow.mjs'
-import { projectSchedule } from '../../../scripts/swarm-schedule.mjs'
+import { projectSchedule, gatherLiveWork } from '../../../scripts/swarm-schedule.mjs'
 
 const CORS_HEADERS = {
   'access-control-allow-origin': '*',
@@ -70,15 +70,18 @@ export function createSwarmServer({ env = process.env, basePath = '/api/swarm' }
       }
 
       if (method === 'GET' && pathname === '/status') {
+        const { tasks, cases } = await gatherLiveWork({ env })
         return sendJson(res, 200, ok('status', {
           killSwitch: resolved.killSwitch,
           stateDir: resolved.SWARM_STATE_DIR,
-          workflows: listWorkflows({ env }).length
+          workflows: listWorkflows({ env }).length,
+          counts: { tasks: tasks.length, cases: cases.length }
         }))
       }
 
       if (method === 'GET' && pathname === '/schedule') {
-        const plan = projectSchedule({ tasks: [], cases: [] })
+        const { tasks, cases } = await gatherLiveWork({ env })
+        const plan = projectSchedule({ tasks, cases })
         return sendJson(res, 200, ok('schedule', plan))
       }
 

@@ -11,7 +11,11 @@ export async function mountSwarmPanel(container, { client = createSwarmGuiClient
     if (!container) return
     const ks = state.status?.killSwitch || 'unknown'
     const wfNames = state.workflows.map((w) => w.id || w).join(', ') || '(none)'
-    const schedCount = Array.isArray(state.schedule?.items) ? state.schedule.items.length : 0
+    const projected = Array.isArray(state.schedule?.projected) ? state.schedule.projected : []
+    const counts = state.schedule?.counts || state.status?.counts || { tasks: 0, cases: 0 }
+    const queueHtml = projected.length
+      ? `<ul>${projected.slice(0, 8).map((p) => `<li>[${p.kind}] <strong>${p.id}</strong> (${p.status}, ${p.score}) — ${p.title || ''}</li>`).join('')}</ul>`
+      : ''
     container.innerHTML = `
       <section class="swarm-gui-panel" data-kill-switch="${ks}">
         <header>
@@ -23,7 +27,8 @@ export async function mountSwarmPanel(container, { client = createSwarmGuiClient
         <div class="swarm-meta">
           <div>API: <code>${client.baseUrl}</code></div>
           <div>Workflows (${state.workflows.length}): ${wfNames}</div>
-          <div>SP-009 Schedule Items: ${schedCount}</div>
+          <div>SP-009 Queue: ${counts.tasks ?? 0} task(s), ${counts.cases ?? 0} case(s) (${projected.length} ranked)</div>
+          ${queueHtml}
           ${state.lastEvent ? `<div>Last SSE: <code>${state.lastEvent}</code></div>` : ''}
           ${state.error ? `<div class="swarm-error">${state.error}</div>` : ''}
         </div>
