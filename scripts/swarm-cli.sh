@@ -213,6 +213,9 @@ case "$cmd" in
   resume)
     exec node "$MPW_DIR/scripts/swarm-lifecycle.mjs" resume "$@"
     ;;
+  relocate)
+    exec node "$MPW_DIR/scripts/swarm-relocate.mjs" "$@"
+    ;;
   health)
     exec node "$MPW_DIR/scripts/swarm-health.mjs" "$@" ;;
   measure)      exec node "$MPW_DIR/scripts/swarm-measure.mjs" "$@" ;;
