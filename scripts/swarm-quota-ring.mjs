@@ -12,6 +12,9 @@
  * window, and why".
  */
 import { evaluateMonthlyDailyBudget } from '../apps/api/src/toolchain/dispatch/burn-rate-pacer.js'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { resolveStateRoot } from './swarm-state-paths.mjs'
 import { createDatabase } from '../apps/api/src/database.js'
 import { createModelBudget } from '../apps/api/src/modelBudget.js'
 import { createModelRegistry, modelQuotaProfiles } from '../apps/api/src/modelRegistry.js'
@@ -323,6 +326,62 @@ export function evaluateCopilotMonthly({
     mode: budget.mode,
     targetFloorPct: budget.targetFloorPct,
     reason: budget.admitted ? 'within_monthly_budget' : 'monthly_budget_floor'
+  }
+}
+
+/**
+ * MONTHLY_QUOTA_POOLS: pools on a calendar-month quota with an operator-reported
+ * remainingPct and reset date (LES-TERM-VOCAB anti-split-brain: one canonical
+ * state file feeds every consumer — no per-session ad hoc figures).
+ * Path: <stateRoot>/quota/monthly-quotas.json
+ *   { "github-copilot": { "remainingPct": 18, "resetsAt": "2026-12-01", ... }, ... }
+ */
+export const MONTHLY_QUOTA_POOLS = Object.freeze(['github-copilot', 'mistral-vibe', 'opencode-tidepool-free'])
+
+export function evaluateMonthlyPool({
+  quotaPool = 'github-copilot',
+  remainingPct = null,
+  daysRemaining = null,
+  dailyBudgetPct = 3,
+  reservePct = 10
+} = {}) {
+  const budget = evaluateMonthlyDailyBudget({
+    quotaPool,
+    remainingPct,
+    daysRemaining: daysRemaining ?? 15,
+    dailyBudgetPct,
+    reservePct,
+    callsIn5hWindow: 0
+  })
+  return {
+    quotaPool,
+    admitted: Boolean(budget.admitted),
+    mode: budget.mode,
+    remainingPct: budget.remainingPct ?? null,
+    targetFloorPct: budget.targetFloorPct,
+    reason: budget.admitted ? 'within_monthly_budget' : 'monthly_budget_floor'
+  }
+}
+
+/** Days from `now` until an ISO date (YYYY-MM-DD); floors at 0. */
+export function daysUntil(isoDate, nowMs = Date.now()) {
+  const t = Date.parse(`${isoDate}T00:00:00Z`)
+  if (!Number.isFinite(t)) return null
+  return Math.max(0, Math.ceil((t - nowMs) / 86_400_000))
+}
+
+/**
+ * Read the operator-reported monthly quota state (read-only, fail-open).
+ * Returns { pool: { remainingPct, resetsAt, observedAt } } or {} when absent/corrupt.
+ */
+export function readMonthlyQuotaState(stateRoot = null) {
+  try {
+    const root = stateRoot || resolveStateRoot()
+    const p = join(root, 'quota', 'monthly-quotas.json')
+    if (!existsSync(p)) return {}
+    return JSON.parse(readFileSync(p, 'utf8'))
+  } catch {
+    return {}
   }
 }
 

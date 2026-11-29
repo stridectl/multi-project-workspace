@@ -402,3 +402,43 @@ test('monthly-quota pools are annotated with quotaWindow month (opencode-tidepoo
   assert.equal(budgets['opencode-tidepool-free'].admitted, true)
   assert.equal(budgets['mistral-vibe'].admitted, true)
 })
+
+test('evaluateMonthlyPool generalizes the monthly pacer beyond copilot (mistral-vibe wired like copilot)', async () => {
+  const { evaluateMonthlyPool, MONTHLY_QUOTA_POOLS } = await import('../../../scripts/swarm-quota-ring.mjs')
+  // Same pacer semantics as evaluateCopilotMonthly, parameterized by pool.
+  const vibe = evaluateMonthlyPool({ quotaPool: 'mistral-vibe', remainingPct: 19, daysRemaining: 2 })
+  assert.equal(vibe.admitted, true, '19% remain, 2 days to reset: admitted (floor 16)')
+  assert.equal(vibe.targetFloorPct, 16)
+  const copilot = evaluateMonthlyPool({ quotaPool: 'github-copilot', remainingPct: 18, daysRemaining: 2 })
+  assert.equal(copilot.admitted, true)
+  assert.equal(copilot.targetFloorPct, 16)
+  // A depleted pool near reset is held back.
+  const low = evaluateMonthlyPool({ quotaPool: 'mistral-vibe', remainingPct: 11, daysRemaining: 2 })
+  assert.equal(low.admitted, false)
+  assert.equal(low.reason, 'monthly_budget_floor')
+  // Missing remainingPct falls back to the 5h-cap mode, never throws.
+  const unknown = evaluateMonthlyPool({ quotaPool: 'mistral-vibe', remainingPct: null })
+  assert.equal(unknown.admitted, true)
+  assert.equal(unknown.mode, 'fallback_5h_cap')
+  // mistral-vibe is a first-class monthly pool member.
+  assert.ok(MONTHLY_QUOTA_POOLS.includes('mistral-vibe'))
+  assert.ok(MONTHLY_QUOTA_POOLS.includes('github-copilot'))
+})
+
+test('daysUntil + readMonthlyQuotaState: operator-reported figures load and project', async () => {
+  const { daysUntil } = await import('../../../scripts/swarm-quota-ring.mjs')
+  // 2026-11-29 -> 2026-12-01 is 2 days.
+  assert.equal(daysUntil('2026-12-01', Date.parse('2026-11-29T12:00:00Z')), 2)
+  assert.equal(daysUntil('2026-11-29', Date.parse('2026-11-29T12:00:00Z')), 0)
+  assert.equal(daysUntil('2020-01-01', Date.parse('2026-11-29T12:00:00Z')), 0)
+  assert.equal(daysUntil('not-a-date'), null)
+  // Live state file (operator report 2026-11-29): copilot 18%, vibe 19%, reset 2026-12-01.
+  const { readMonthlyQuotaState, evaluateMonthlyPool } = await import('../../../scripts/swarm-quota-ring.mjs')
+  const state = readMonthlyQuotaState()
+  for (const pool of Object.keys(state)) {
+    const q = state[pool]
+    const r = evaluateMonthlyPool({ quotaPool: pool, remainingPct: q.remainingPct, daysRemaining: daysUntil(q.resetsAt) })
+    assert.equal(typeof r.admitted, 'boolean', `${pool} projects to a boolean admission`)
+  }
+  assert.equal(Object.keys(readMonthlyQuotaState('/nonexistent-root-xyz')).length, 0)
+})
