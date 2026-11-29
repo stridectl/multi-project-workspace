@@ -6,9 +6,16 @@ import { buildOpenApiSpec } from './openapi.mjs'
 import { listWorkflows, loadWorkflow, runWorkflow } from '../../../scripts/swarm-workflow.mjs'
 import { projectSchedule } from '../../../scripts/swarm-schedule.mjs'
 
+const CORS_HEADERS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET, POST, OPTIONS',
+  'access-control-allow-headers': 'content-type, accept'
+}
+
 function sendJson(res, statusCode, payload) {
   const body = JSON.stringify(payload)
   res.writeHead(statusCode, {
+    ...CORS_HEADERS,
     'content-type': 'application/json; charset=utf-8',
     'content-length': Buffer.byteLength(body)
   })
@@ -45,6 +52,11 @@ export function createSwarmServer({ env = process.env, basePath = '/api/swarm' }
       ? (url.pathname.slice(basePath.length) || '/')
       : url.pathname
     const method = (req.method || 'GET').toUpperCase()
+    if (method === 'OPTIONS') {
+      res.writeHead(204, CORS_HEADERS)
+      res.end()
+      return
+    }
     const resolved = resolveEnv(env)
 
     try {
@@ -106,6 +118,7 @@ export function createSwarmServer({ env = process.env, basePath = '/api/swarm' }
 
       if (method === 'GET' && pathname === '/events') {
         res.writeHead(200, {
+          ...CORS_HEADERS,
           'content-type': 'text/event-stream; charset=utf-8',
           'cache-control': 'no-cache',
           connection: 'keep-alive'
