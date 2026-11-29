@@ -276,6 +276,19 @@ case "$cmd" in
           db.close();
         } catch { /* fall back to legacy loose files */ }
       }
+      // #320: the board sqlite (workspace.sqlite) is the canonical task store —
+      // queue/active JSONs under-report, so surface live board rows here too.
+      const boardDb = path.join(process.env.HOME, "Code/multi-project-workspace/apps/api/data/workspace.sqlite");
+      if (fs.existsSync(boardDb)) {
+        try {
+          const { DatabaseSync } = await import("node:sqlite");
+          const db = new DatabaseSync(boardDb, { readOnly: true });
+          const rows = db.prepare("select id, status, priority, title from tasks where status in (?, ?) order by id desc limit 10").all("open", "in_progress");
+          console.log("board_tasks_total:", db.prepare("select count(*) as n from tasks where status in (?, ?)").get("open", "in_progress").n);
+          console.log("board_tasks:", rows.map(r => `#${r.id}(${r.priority || "none"},${r.status})`).join(", ") || "none");
+          db.close();
+        } catch { /* board db unreadable — keep going */ }
+      }
       console.log("active_tasks:", q.map(t => `${t.taskId}(${t.priority || "P2"},${t.state})`).join(", ") || "none");
       console.log("open_cases:", c.map(x => `${x.id}(${(x.options||[]).length} opts)`).join(", ") || "none");
       // SOLVE-005: measure-phase summary (decision outcomes + failed-evidence reopens).
