@@ -59,6 +59,7 @@ Commands:
   env [--json]         Show canonical resolved swarm environment contract
   serve [--port 4100]  Start swarm-api HTTP/JSON + SSE server (OpenAPI 3.1)
   tui [--url <url>]    Attach thin terminal dashboard to swarm-api (HTTP+SSE)
+  scan-workflows       Zero-token scripted scan of SWARM_WORKSPACE_ROOT for portable workflows
   doctor               Check guardrails: kill-switch, 5h ledger, overnight report, git cleanliness
   wakeup [since_sha]   Emit portable zero-LLM wakeup brief after a short/long break
   capabilities         Emit canonical D5 capability-manifest/v1.0 JSON
@@ -90,6 +91,7 @@ case "$cmd" in
   backup)       exec node "$MPW_DIR/scripts/swarm-backup.mjs" "$@" ;;
   handoff)      exec node "$MPW_DIR/scripts/swarm-handoff.mjs" "$@" ;;
   tui)          exec node "$MPW_DIR/scripts/swarm-tui.mjs" "$@" ;;
+  scan-workflows) exec node "$MPW_DIR/scripts/swarm-scan-workflows.mjs" "$@" ;;
   retire)       exec node "$MPW_DIR/scripts/swarm-handoff.mjs" --retire "$@" ;;
   ask)          exec node "$MPW_DIR/scripts/swarm-ask.mjs" "$@" ;;
   undo)
