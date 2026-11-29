@@ -27,6 +27,7 @@ import {
   shouldHarvestTimeoutArtifact
 } from '../apps/api/src/toolchain/dispatch/job-queue.js'
 import { evaluateFiveHourCap } from '../apps/api/src/toolchain/dispatch/burn-rate-pacer.js'
+import { scoreTask } from '../apps/api/src/toolchain/dispatch/task-prioritizer.js'
 import { createLeaseStore } from '../apps/api/src/toolchain/dispatch/lease-store.js'
 import { acquireOrchestratorLock, releaseOrchestratorLock } from './swarm-orchestrator-lock.mjs'
 import { classifyFailure, classifyFailureTail } from './swarm-relay.mjs'
@@ -34,7 +35,7 @@ import { entrypointAuthorizationGate } from '../apps/api/src/toolchain/dispatch/
 
 const argv = process.argv.slice(2)
 const opts = {}
-const boolFlags = new Set(['json', 'dry-run', 'allow-publish', 'once'])
+const boolFlags = new Set(['json', 'dry-run', 'allow-publish', 'once', 'execute'])
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i]
   if (!a.startsWith('--')) continue
@@ -289,6 +290,43 @@ async function main() {
     prompt: opts.prompt || task.title || ''
   }
 
+  // SCHED-C-321 increment 3: simulation-gated admission for declared mutation
+  // plans. A task that carries mutationPlan {steps, testCmd} must pass the
+  // increment-2 sandbox simulation before its live mutating build job runs;
+  // a failed/timeout simulation is fail-closed (job skipped as deferred_sim_fail,
+  // the real tree is never touched). Tasks without a declared plan admit as
+  // before. SP-009 score order is already the selection path (selectNextTask).
+  // Live-marker is the runner's own convention: absence of --dry-run means the
+  // job will really run (overnight's queue-runner child passes neither flag).
+  let simTelemetry = {}
+  if (job.type === 'build' && task.mutationPlan && !opts['dry-run']) {
+    const { simulateTaskPlan } = await import('./task-plan-sandbox.mjs')
+    const repoDir = resolve(opts.repository || process.cwd())
+    const sim = simulateTaskPlan({
+      steps: Array.isArray(task.mutationPlan.steps) ? task.mutationPlan.steps : [],
+      testCmd: task.mutationPlan.testCmd,
+      repoDir,
+      timeoutMs: Number(task.mutationPlan.timeoutMs) || 120000
+    })
+    simTelemetry = { simOk: sim.ok, simScore: sim.score, simLatencyMs: sim.latencyMs, simNotes: sim.notes }
+    if (!sim.ok) {
+      const now = new Date().toISOString()
+      const next = completeJob(task, job.id, {
+        status: 'skipped',
+        result: { ...simTelemetry, simulation: 'task-plan-archive' },
+        reason: `deferred_sim_fail:${sim.notes}`,
+        state: task.state
+      })
+      writeTask(queueDir, next, { expectedRevision: task.queue?.revision ?? null })
+      if (opts.json) {
+        process.stdout.write(`${JSON.stringify({ tick: 'job', taskId: task.taskId, job: job.id, type: job.type, status: 'skipped', reason: `deferred_sim_fail:${sim.notes}`, ...simTelemetry, state: next.state, revision: next.queue.revision }, null, 2)}\n`)
+      } else {
+        process.stdout.write(`${task.taskId} ${job.type} -> skipped (deferred_sim_fail:${sim.notes}) [${next.state}]\n`)
+      }
+      return process.exit(0)
+    }
+  }
+
   const jobStartedAtMs = Date.now()
   let outcome
   try {
@@ -330,7 +368,7 @@ async function main() {
   const written = writeTask(queueDir, next, { expectedRevision: task.queue?.revision ?? null })
 
   if (opts.json) {
-    process.stdout.write(`${JSON.stringify({ tick: 'job', taskId: task.taskId, job: job.id, type: job.type, status: outcome.status, reason: outcome.reason, ...failureTelemetry, state: written.state, revision: written.queue.revision }, null, 2)}\n`)
+    process.stdout.write(`${JSON.stringify({ tick: 'job', taskId: task.taskId, job: job.id, type: job.type, status: outcome.status, reason: outcome.reason, priority: task.priority || null, sp009Score: Math.round(Number(scoreTask(task)) * 100) / 100, ...failureTelemetry, ...simTelemetry, state: written.state, revision: written.queue.revision }, null, 2)}\n`)
   } else {
     process.stdout.write(`${task.taskId} ${job.type} -> ${outcome.status}${outcome.reason ? ` (${outcome.reason})` : ''} [${written.state}]\n`)
   }

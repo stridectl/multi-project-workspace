@@ -97,7 +97,8 @@ export function createTask(dir, {
   unblocksCount = 0,
   costTier = 'daily',
   maxReplans = 2,
-  replanCount = 0
+  replanCount = 0,
+  mutationPlan = null
 }) {
   if (!VALID_STATES.has(state)) throw new Error(`queue_state_invalid:${state}`)
   const task = {
@@ -110,6 +111,10 @@ export function createTask(dir, {
     maxReplans: Number(maxReplans) ?? 2,
     replanCount: Number(replanCount) || 0,
     pinned: pinned && pinned.sessionId ? pinned : null,
+    // SCHED-C-321 increment 3: optional declared mutation plan {steps, testCmd,
+    // timeoutMs} — when present, the queue-runner simulates it before admitting
+    // the live mutating build job (fail-closed on sim failure).
+    mutationPlan: mutationPlan && Array.isArray(mutationPlan.steps) ? mutationPlan : null,
     jobs: jobs.map((j, i) => ({
       id: j.id ?? `j${i + 1}`,
       type: j.type,
