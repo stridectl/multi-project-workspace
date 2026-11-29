@@ -61,6 +61,7 @@ Commands:
   tui [--url <url>]    Attach thin terminal dashboard to swarm-api (HTTP+SSE)
   scan-workflows       Zero-token scripted scan of SWARM_WORKSPACE_ROOT for portable workflows
   scan [args...]       Alias for scan-workflows ($0-token workspace workflow scan)
+  preflight "<query>"  Zero-token pre-implementation redundancy scan + canonical translation layer
   study [args...]      Zero-token study: telemetry/lessons (or context pack with --query)
   plan [--json]        SP-009 dry-run execution plan over live board tasks + open cases
   next [--json]        Show top 3 actionable next steps from live SP-009 queue ($0 tokens)
@@ -98,6 +99,7 @@ case "$cmd" in
   tui)          exec node "$MPW_DIR/scripts/swarm-tui.mjs" "$@" ;;
   scan-workflows) exec node "$MPW_DIR/scripts/swarm-scan-workflows.mjs" "$@" ;;
   scan)           exec node "$MPW_DIR/scripts/swarm-scan-workflows.mjs" "$@" ;;
+  preflight)      exec node "$MPW_DIR/scripts/swarm-preflight.mjs" "$@" ;;
   study)
     case " $* " in
       *" --query "*) exec node "$MPW_DIR/scripts/swarm-context-pack.mjs" "$@" ;;
