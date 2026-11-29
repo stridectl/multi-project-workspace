@@ -28,7 +28,7 @@ import { parseIsoStrict } from '../apps/api/src/toolchain/dispatch/portability.j
 
 const argv = process.argv.slice(2)
 const opts = {}
-const boolFlags = new Set(['json', 'execute', 'dry-run', 'allow-publish', 'force-retry'])
+const boolFlags = new Set(['json', 'execute', 'dry-run', 'allow-publish', 'force-retry', 'plan-only'])
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i]
   if (!a.startsWith('--')) continue
@@ -279,7 +279,8 @@ async function main() {
   let pinned = null
   let consecutiveRejections = 0
 
-  for (const gateDef of GATES) {
+  const activeGates = opts['plan-only'] ? GATES.filter((g) => g.key === 'plan') : GATES
+  for (const gateDef of activeGates) {
     const cli = opts[`${gateDef.key}-cli`]
     const model = opts[`${gateDef.key}-model`]
     const prompt = opts[`${gateDef.key}-prompt`]

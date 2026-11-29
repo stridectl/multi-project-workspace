@@ -80,6 +80,7 @@ const opts = {
   lessonSync: true,
   autoCompact: true,
   selfImprove: true,
+  repository: null,
   execute: false,
   json: false
 }
@@ -93,6 +94,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--full-cycle') { opts.fullCycle = true; opts.autoDiscover = true }
   else if (a === '--lesson-sync') opts.lessonSync = true
   else if (a === '--no-lesson-sync') opts.lessonSync = false
+  else if (a === '--repository') opts.repository = argv[++i]
   else if (a === '--auto-compact') opts.autoCompact = true
   else if (a === '--no-auto-compact') opts.autoCompact = false
   else if (a === '--self-improve') opts.selfImprove = true
@@ -273,7 +275,15 @@ while (true) {
   const queueRunner = resolve(new URL('./swarm-queue-run.mjs', import.meta.url).pathname)
   const res = spawnSync(
     process.execPath,
-    [queueRunner, '--queue-dir', opts.queueDir, '--registry', opts.registry, '--quota-pool', pool, '--calls-in-window', String(capCheck.callsInWindow), '--json'],
+    [
+      queueRunner,
+      '--queue-dir', opts.queueDir,
+      '--registry', opts.registry,
+      ...(opts.repository ? ['--repository', opts.repository] : []),
+      '--quota-pool', pool,
+      '--calls-in-window', String(capCheck.callsInWindow),
+      '--json'
+    ],
     { cwd: resolve(new URL('..', import.meta.url).pathname), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300_000, env: { ...process.env, SWARM_ORCHESTRATOR_LEASE_PARENT: overnightLeaseRunId } }
   )
   const ok = res.status === 0

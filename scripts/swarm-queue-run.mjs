@@ -103,7 +103,7 @@ function runJob({ job, task, ctx }) {
     ]
     if (opts.registry) args.push('--registry', resolve(opts.registry))
     if (job.type === 'plan') {
-      args.push('--plan-cli', ctx.cli, '--plan-model', ctx.model, '--plan-prompt', ctx.prompt || `plan ${task.taskId}`)
+      args.push('--plan-only', '--plan-cli', ctx.cli, '--plan-model', ctx.model, '--plan-prompt', ctx.prompt || `plan ${task.taskId}`)
       if (ctx.provider) args.push('--plan-provider', ctx.provider)
     } else if (job.type === 'build') {
       args.push('--build-cli', ctx.cli, '--build-model', ctx.model, '--build-prompt', ctx.prompt || `build ${task.taskId}`)
