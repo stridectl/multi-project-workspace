@@ -275,3 +275,42 @@ test('#217 unregistered project slug fails closed without creating a task', () =
     finally { read.close() }
   } finally { f.close() }
 })
+
+test('#217 cross-project idempotency key reuse fails closed without leaking another project task', () => {
+  const f = multiProjectFixture({ generation: 9 })
+  try {
+    const sharedKey = 'shared-idempotency-key-cross-project'
+    const first = run(f, 'register', task({ project: 'curl-ai-bridge', title: 'CAB task' }), [
+      '--project', 'curl-ai-bridge',
+      '--expected-generation', '9',
+      '--authorization-ref', 'operator-chat-provenance:cross-project-1',
+      '--idempotency-key', sharedKey
+    ])
+    assert.equal(first.status, 0, first.stderr)
+
+    const second = run(f, 'register', task({ project: 'multi-project-workspace', title: 'MPW task' }), [
+      '--project', 'multi-project-workspace',
+      '--expected-generation', '9',
+      '--authorization-ref', 'operator-chat-provenance:cross-project-2',
+      '--idempotency-key', sharedKey
+    ])
+    assert.equal(second.status, 2)
+    assert.match(second.stderr, /task_bootstrap_idempotency_project_mismatch:curl-ai-bridge/)
+
+    const read = new Database(f.databasePath, { readonly: true, fileMustExist: true })
+    try { assert.equal(read.prepare('SELECT count(*) AS count FROM tasks').get().count, 1) }
+    finally { read.close() }
+  } finally { f.close() }
+})
+
+test('#217 SWARM_PROJECT env var resolves project for status and register', () => {
+  const f = multiProjectFixture({ generation: 9 })
+  try {
+    const statusRes = spawnSync(process.execPath, [CLI, 'status', '--database', f.databasePath], {
+      env: { ...process.env, SWARM_PROJECT: 'multi-project-workspace' },
+      encoding: 'utf8'
+    })
+    assert.equal(statusRes.status, 0, statusRes.stderr)
+    assert.equal(JSON.parse(statusRes.stdout).projectId, 'multi-project-workspace')
+  } finally { f.close() }
+})

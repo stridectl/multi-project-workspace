@@ -117,9 +117,12 @@ export function createCurrentGenerationTaskBootstrapStore(connection, { clock = 
     }
 
     const existingEvent = connection.prepare(
-      'SELECT event_id, task_id, fencing_generation FROM project_writer_bootstrap_events WHERE idempotency_key = ?'
+      'SELECT event_id, project_id, task_id, fencing_generation FROM project_writer_bootstrap_events WHERE idempotency_key = ?'
     ).get(idempotencyKey)
     if (existingEvent) {
+      if (existingEvent.project_id !== project) {
+        throw new Error(`task_bootstrap_idempotency_project_mismatch:${existingEvent.project_id}`)
+      }
       return {
         taskId: existingEvent.task_id,
         projectId: project,
