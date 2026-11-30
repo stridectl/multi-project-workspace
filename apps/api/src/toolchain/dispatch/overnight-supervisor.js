@@ -350,20 +350,122 @@ export function resolveTaskQuotaPool(task, {
 }
 
 /**
+ * Shared swarm dispatch context-minimization policy (`context_policy: mode: task_scoped`).
+ * Workers receive a task capsule + authoritative artifact references rather than full
+ * conversation history, while always preserving authorization, provenance, and safety invariants.
+ */
+export const DEFAULT_CONTEXT_POLICY = Object.freeze({
+  mode: 'task_scoped',
+  include: Object.freeze([
+    'task_identity',
+    'objective',
+    'acceptance_criteria',
+    'relevant_constraints',
+    'dependencies',
+    'current_blockers',
+    'authoritative_artifact_references',
+    'recent_relevant_events'
+  ]),
+  exclude: Object.freeze([
+    'unrelated_message_history',
+    'duplicate_tool_outputs',
+    'completed_unrelated_tasks',
+    'obsolete_context'
+  ]),
+  preserve: Object.freeze([
+    'authorization_boundaries',
+    'provenance',
+    'unresolved_decisions',
+    'safety_constraints'
+  ]),
+  session: Object.freeze({
+    prefer_fresh: true,
+    restore_from_task_capsule: true
+  })
+})
+
+/**
+ * Build a concise, task-scoped dispatch capsule for any swarm worker.
+ * Preserves authorization boundaries, safety constraints, provenance, and artifact references
+ * while excluding unrelated conversation history.
+ */
+export function buildTaskCapsule(taskId, {
+  jobType = 'plan',
+  scope = '',
+  task = null,
+  planArtifactPath = null,
+  extraConstraints = []
+} = {}) {
+  const objective = String(scope || task?.title || task?.objective || `${jobType} ${taskId}`).trim()
+  const lines = [
+    `[CONTEXT_POLICY: mode=${DEFAULT_CONTEXT_POLICY.mode} | prefer_fresh=true | restore_from_task_capsule=true]`,
+    `Task Identity: ${taskId} (job=${jobType}${task?.state ? `, state=${task.state}` : ''})`,
+    `Objective: ${objective}`
+  ]
+
+  const acceptance = Array.isArray(task?.acceptanceCriteria) ? task.acceptanceCriteria : []
+  if (acceptance.length > 0) {
+    lines.push(`Acceptance Criteria: ${acceptance.join('; ')}`)
+  }
+
+  const refs = []
+  if (planArtifactPath) refs.push(`plan_artifact=${planArtifactPath}`)
+  if (task?.repository) refs.push(`repository=${task.repository}`)
+  if (Array.isArray(task?.references)) refs.push(...task.references)
+  if (refs.length > 0) {
+    lines.push(`Authoritative Artifact References (read on demand; do not assume omitted files): ${refs.join(', ')}`)
+  }
+
+  const deps = Array.isArray(task?.dependencies) ? task.dependencies : []
+  if (deps.length > 0) lines.push(`Dependencies: ${deps.join(', ')}`)
+
+  const blockers = Array.isArray(task?.blockers) ? task.blockers : []
+  if (blockers.length > 0) lines.push(`Current Blockers: ${blockers.join('; ')}`)
+
+  const constraints = [
+    'Preserve authorization boundaries and safety constraints (no unapproved destructive/irreversible mutations, no paid/unverified pool escalation, no unapproved publish).',
+    'Preserve task provenance; rely on authoritative artifacts rather than unrelated chat history.',
+    ...extraConstraints
+  ]
+  lines.push(`Preserved Invariants: ${constraints.join(' ')}`)
+  return lines.join('\n')
+}
+
+/**
  * Format a read-only planning prompt for `plan` jobs so planners never attempt
  * file edits, shell commands, git mutations, queue changes, or publication.
  */
-export function formatPlanPrompt(taskId, taskScope) {
+export function formatPlanPrompt(taskId, taskScope, capsuleOpts = {}) {
   const scope = String(taskScope || `plan ${taskId}`).trim()
+  const capsule = buildTaskCapsule(taskId, { ...capsuleOpts, jobType: 'plan', scope })
   return [
     `READ-ONLY PLANNING MODE for ${taskId}.`,
     'You are in a strictly read-only planning stage. Do NOT edit or create files, do NOT run shell commands, do NOT mutate git or queue state, and do NOT publish anything.',
+    '',
+    capsule,
+    '',
     'Produce a concise written plan covering:',
     '1. Architecture & source inspection summary',
     '2. Proposed implementation plan',
     '3. Affected files & interfaces',
     '4. Safety invariants & failure modes',
     '5. Test strategy & acceptance criteria',
+    '',
+    `Task scope: ${scope}`
+  ].join('\n')
+}
+
+/**
+ * Format a task-scoped build prompt for `build` jobs with preserved authorization/safety
+ * invariants and authoritative artifact references.
+ */
+export function formatBuildPrompt(taskId, taskScope, capsuleOpts = {}) {
+  const scope = String(taskScope || `build ${taskId}`).trim()
+  const capsule = buildTaskCapsule(taskId, { ...capsuleOpts, jobType: 'build', scope })
+  return [
+    `TASK-SCOPED BUILD MODE for ${taskId}.`,
+    '',
+    capsule,
     '',
     `Task scope: ${scope}`
   ].join('\n')
@@ -440,12 +542,42 @@ export function spawnWithGroupTimeout(command, args, {
 }
 
 /**
+ * Inspect structured JSON stdout from `swarm-run` for gate-level execution failures
+ * (e.g., `errorClass: "execution_failed"`, `verdict: "REJECT"`, or non-zero exit status)
+ * so partial preamble output is never persisted as a valid plan artifact.
+ */
+export function detectPlanExecutionFailure(rawStdout) {
+  const raw = String(rawStdout || '').trim()
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw)
+    const gate = Array.isArray(parsed?.gates) ? parsed.gates[0] : null
+    const errorClass = gate?.errorClass || parsed?.errorClass || null
+    if (errorClass) return `error_class:${errorClass}`
+    const verdict = String(gate?.verdict || parsed?.verdict || '').toUpperCase()
+    if (verdict === 'REJECT') {
+      const vr = gate?.verdictReason || parsed?.verdictReason || 'rejected'
+      return `verdict_reject:${vr}`
+    }
+    if (typeof gate?.execution?.status === 'number' && gate.execution.status !== 0) {
+      return `gate_exit_${gate.execution.status}`
+    }
+    if (parsed?.ok === false) return 'run_not_ok'
+    return null
+  } catch {
+    return null
+  }
+}
+
+/**
  * Extract the planner's actual written plan text from raw `swarm-run` stdout.
+ * Returns empty string if the structured JSON payload indicates execution failure.
  * Falls back to raw stdout if it is plain text rather than JSON.
  */
 export function extractPlanText(rawStdout) {
   const raw = String(rawStdout || '').trim()
   if (!raw) return ''
+  if (detectPlanExecutionFailure(raw)) return ''
   try {
     const parsed = JSON.parse(raw)
     const gate = Array.isArray(parsed?.gates) ? parsed.gates[0] : null
@@ -468,12 +600,16 @@ export function extractPlanText(rawStdout) {
 /**
  * Atomically persist a non-empty plan artifact under `<queueDir>/plans/<taskId>-plan.md`
  * with 0700 dir / 0600 file permissions, verifying existence, non-empty size, and SHA-256.
- * Fails closed without overwriting an existing valid artifact if the new content is empty.
+ * Fails closed without overwriting an existing valid artifact if the run failed or output is empty.
  */
 export function persistPlanArtifact({ queueDir, taskId, rawStdout }) {
   const safeTaskId = String(taskId || '').trim()
   if (!safeTaskId || !/^[a-zA-Z0-9._-]+$/.test(safeTaskId)) {
     return { ok: false, reason: `invalid_task_id:${safeTaskId}` }
+  }
+  const execFailure = detectPlanExecutionFailure(rawStdout)
+  if (execFailure) {
+    return { ok: false, reason: `plan_execution_failed:${execFailure}` }
   }
   const planText = extractPlanText(rawStdout)
   if (!planText) {

@@ -200,8 +200,17 @@ export function transitionToReplan(task, { reason = null, source = 'worker_rejec
 }
 
 /** Priority-first, pool-LRU deterministic selection (SP-009). */
-export function selectNextTask(tasks, { lastUsedByPool = {} } = {}) {
-  const actionable = tasks.filter((t) => !TERMINAL_STATES.has(t.state) && nextPendingJob(t))
+const REVIEW_STATES = new Set(['review_plan', 'awaiting_review'])
+
+export function selectNextTask(tasks, { lastUsedByPool = {}, includeReview = false } = {}) {
+  const actionable = tasks.filter((t) => {
+    if (TERMINAL_STATES.has(t.state)) return false
+    const job = nextPendingJob(t)
+    if (!job) return false
+    // SWARM-HOL-001: tasks awaiting operator review are non-dispatchable unless a verdict is being applied.
+    if (!includeReview && (REVIEW_STATES.has(t.state) || job.type === 'review')) return false
+    return true
+  })
   if (!actionable.length) return null
   return rankTasks(actionable, { lastUsedByPool })[0]
 }

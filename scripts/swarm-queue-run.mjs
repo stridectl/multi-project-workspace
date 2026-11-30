@@ -27,7 +27,7 @@ import {
   shouldHarvestTimeoutArtifact
 } from '../apps/api/src/toolchain/dispatch/job-queue.js'
 import { evaluateFiveHourCap } from '../apps/api/src/toolchain/dispatch/burn-rate-pacer.js'
-import { formatPlanPrompt, persistPlanArtifact } from '../apps/api/src/toolchain/dispatch/overnight-supervisor.js'
+import { formatPlanPrompt, formatBuildPrompt, persistPlanArtifact } from '../apps/api/src/toolchain/dispatch/overnight-supervisor.js'
 import { scoreTask } from '../apps/api/src/toolchain/dispatch/task-prioritizer.js'
 import { createLeaseStore } from '../apps/api/src/toolchain/dispatch/lease-store.js'
 import { acquireOrchestratorLock, releaseOrchestratorLock } from './swarm-orchestrator-lock.mjs'
@@ -124,10 +124,11 @@ function runJob({ job, task, ctx }) {
     ]
     if (opts.registry) args.push('--registry', resolve(opts.registry))
     if (job.type === 'plan') {
-      args.push('--plan-only', '--plan-cli', ctx.cli, '--plan-model', ctx.model, '--plan-prompt', formatPlanPrompt(task.taskId, ctx.prompt))
+      args.push('--plan-only', '--plan-cli', ctx.cli, '--plan-model', ctx.model, '--plan-prompt', formatPlanPrompt(task.taskId, ctx.prompt, { task }))
       if (ctx.provider) args.push('--plan-provider', ctx.provider)
     } else if (job.type === 'build') {
-      args.push('--build-cli', ctx.cli, '--build-model', ctx.model, '--build-prompt', ctx.prompt || `build ${task.taskId}`)
+      const planJob = Array.isArray(task.jobs) ? task.jobs.find((j) => j.type === 'plan' && j.result?.planArtifactPath) : null
+      args.push('--build-cli', ctx.cli, '--build-model', ctx.model, '--build-prompt', formatBuildPrompt(task.taskId, ctx.prompt, { task, planArtifactPath: planJob?.result?.planArtifactPath || null }))
       if (ctx.provider) args.push('--build-provider', ctx.provider)
     } else if (job.type === 'publish') {
       if (!opts['allow-publish']) {
@@ -220,7 +221,7 @@ async function main() {
       lastUsedByPool[pool] = Math.max(lastUsedByPool[pool] || 0, t.queue?.revision || 0)
     }
   }
-  const task = selectNextTask(tasks, { lastUsedByPool })
+  const task = selectNextTask(tasks, { lastUsedByPool, includeReview: Boolean(opts['verdict-file']) })
   if (!task) {
     if (opts.json) process.stdout.write(`${JSON.stringify({ tick: 'idle', stats: queueStats(queueDir) }, null, 2)}\n`)
     else process.stdout.write('queue: idle\n')
