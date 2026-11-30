@@ -1,0 +1,130 @@
+import { createHash } from 'node:crypto'
+
+/**
+ * RFC 8785 JCS-compatible canonical JSON serializer for CIR-001 records and manifests.
+ */
+export function jcs(val) {
+  if (val === null || typeof val !== 'object') return JSON.stringify(val)
+  if (Array.isArray(val)) return '[' + val.map(jcs).join(',') + ']'
+  const keys = Object.keys(val).sort()
+  return '{' + keys.map((k) => JSON.stringify(k) + ':' + jcs(val[k])).join(',') + '}'
+}
+
+export function sha256Hex(str) {
+  return createHash('sha256').update(str, 'utf8').digest('hex')
+}
+
+export function computeRecordSha256(rec) {
+  const copy = { ...rec }
+  delete copy.recordSha256
+  return sha256Hex(jcs(copy))
+}
+
+/**
+ * D2-R1: Complete hash-chain validation (genesis, contiguous version, link, and JCS hash).
+ */
+export function validateHashChain(records) {
+  const sorted = [...records].sort((a, b) => a.version - b.version)
+  if (sorted.length === 0 || sorted[0].version !== 1) return { ok: false, error: 'ERR_MISSING_GENESIS' }
+  for (let i = 0; i < sorted.length; i++) {
+    const r = sorted[i]
+    if (computeRecordSha256(r) !== r.recordSha256) return { ok: false, error: 'ERR_HASH_MISMATCH' }
+    if (r.version === 1 && (r.previousVersionHash !== null || r.supersedesId !== null)) {
+      return { ok: false, error: 'ERR_INVALID_GENESIS' }
+    }
+    if (r.version > 1) {
+      const prev = sorted[i - 1]
+      if (r.version === prev.version) return { ok: false, error: 'ERR_DUPLICATE_VERSION' }
+      if (r.version !== prev.version + 1) return { ok: false, error: 'ERR_MISSING_VERSION' }
+      if (r.previousVersionHash !== prev.recordSha256) return { ok: false, error: 'ERR_BROKEN_CHAIN' }
+      if (r.supersedesId !== r.id) return { ok: false, error: 'ERR_INVALID_SUPERSEDES' }
+    }
+  }
+  return { ok: true, head: sorted[sorted.length - 1] }
+}
+
+/**
+ * D2 §4.1: Portable Unicode NFKC + case-folding + White_Space collapse.
+ */
+export function normalizeAlias(s) {
+  if (typeof s !== 'string' || /[\uD800-\uDFFF]/.test(s)) throw new Error('ERR_INVALID_UNICODE')
+  return s.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * D3 F11: Duplicate-free exact-permutation RenderProfile invariant.
+ */
+export function validateRenderProfile(profile) {
+  const opt = profile?.optionalSections || []
+  const prio = profile?.optionalSectionPriority || []
+  if (new Set(opt).size !== opt.length || new Set(prio).size !== prio.length) {
+    return { ok: false, error: 'ERR_INVALID_RENDER_PROFILE:duplicate_sections' }
+  }
+  if (opt.length !== prio.length || ![...opt].sort().every((v, i) => v === [...prio].sort()[i])) {
+    return { ok: false, error: 'ERR_INVALID_RENDER_PROFILE:priority_permutation_mismatch' }
+  }
+  return { ok: true }
+}
+
+/**
+ * D3 F12: explicitExclusions[] must never suppress mandatory constraints, blocking ambiguities, or open conflicts.
+ */
+export function validateExclusions(exclusions, mandatoryRefs) {
+  const mandatoryKeys = new Set(mandatoryRefs.map((r) => `${r.kind}:${r.id}:${r.version ?? 'null'}`))
+  for (const ex of exclusions) {
+    if (mandatoryKeys.has(`${ex.kind}:${ex.id}:${ex.version ?? 'null'}`)) {
+      return { ok: false, error: 'ERR_CONSTRAINT_COVERAGE_FAILED:forbidden_exclusion' }
+    }
+  }
+  return { ok: true }
+}
+
+/**
+ * D3 §6: Emit an immutable PromptRenderArtifact from validated inputs.
+ */
+export function buildPromptRenderArtifact({
+  translationRef,
+  adapterRef,
+  recipientRole,
+  renderProfileRef,
+  taskContextSnapshotRef = null,
+  renderedSegments,
+  omittedOptionalSections = [],
+  explicitExclusions = [],
+  coverageRefs
+}) {
+  const promptText = renderedSegments.map((s) => s.text).join('\n\n')
+  const promptSha256 = sha256Hex(promptText)
+  const promptByteLength = Buffer.byteLength(promptText, 'utf8')
+  const renderManifestSha256 = sha256Hex(jcs({
+    translationRef,
+    adapterRef,
+    recipientRole,
+    renderProfileRef,
+    taskContextSnapshotRef,
+    renderedSegments,
+    omittedOptionalSections,
+    explicitExclusions,
+    coverageRefs,
+    promptSha256
+  }))
+  const renderArtifactId = `RENDER-${translationRef.id}-v${translationRef.version}-${renderManifestSha256.slice(0, 12)}`
+  const base = {
+    schemaVersion: 'cir/v1.1-render',
+    renderArtifactId,
+    translationRef,
+    adapterRef,
+    renderProfileRef,
+    taskContextSnapshotRef,
+    recipientRole,
+    renderedSegments,
+    omittedOptionalSections,
+    explicitExclusions,
+    coverageRefs,
+    promptText,
+    promptSha256,
+    promptByteLength,
+    renderManifestSha256
+  }
+  return { ...base, renderArtifactSha256: sha256Hex(jcs(base)) }
+}
