@@ -10,6 +10,7 @@ import {
   countPoolCallsInWindow,
   checkPoolFiveHourAdmission,
   evaluateOvernightGuard,
+  evaluateChildExit,
   killSwitchPath,
   FIVE_HOURS_MS
 } from '../../src/toolchain/dispatch/overnight-supervisor.js'
@@ -94,4 +95,20 @@ test('swarm-overnight.mjs supports --auto-discover and --lesson-sync in --dry-ru
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('evaluateChildExit treats exit-0 children with ok:false or deferred/failed status as failures', () => {
+  // exit 0, healthy child JSON
+  assert.deepStrictEqual(evaluateChildExit({ status: 0, stdout: JSON.stringify({ tick: 'job', status: 'done' }) }), { ok: true, childJson: { tick: 'job', status: 'done' } })
+  // exit 0 but child reports ok:false
+  assert.strictEqual(evaluateChildExit({ status: 0, stdout: JSON.stringify({ ok: false, error: 'x' }) }).ok, false)
+  // exit 0 but child reports deferred status
+  assert.strictEqual(evaluateChildExit({ status: 0, stdout: JSON.stringify({ tick: 'job', status: 'deferred' }) }).ok, false)
+  // exit 0 but child reports failed status
+  assert.strictEqual(evaluateChildExit({ status: 0, stdout: JSON.stringify({ tick: 'job', status: 'failed' }) }).ok, false)
+  // non-zero exit stays a failure
+  assert.strictEqual(evaluateChildExit({ status: 1, stdout: JSON.stringify({ tick: 'job', status: 'done' }) }).ok, false)
+  // unparseable stdout falls back to exit-code-only evaluation
+  assert.deepStrictEqual(evaluateChildExit({ status: 0, stdout: 'not json' }), { ok: true, childJson: null })
+  assert.strictEqual(evaluateChildExit({ status: 3, stdout: '' }).ok, false)
 })

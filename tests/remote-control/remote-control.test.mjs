@@ -239,3 +239,32 @@ test('poll execute applies pause and resume, and conflicting modes are rejected'
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('poll execute exits 1 when an authorize_j3 dispatch is refused (bad sha256)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rc-j3-refused-'))
+  const stateDir = join(dir, 'state')
+  try {
+    const art = join(dir, 'artifact.txt')
+    writeFileSync(art, 'hello')
+    const j3 = mk({ id: 'j3-bad', type: 'authorize_j3', payload: { target: art, sha256: 'b'.repeat(64), scope: 's' } })
+    const ctrlPath = join(dir, 'control.json')
+    writeFileSync(ctrlPath, JSON.stringify({ directives: [j3] }))
+    const allowlistPath = join(dir, 'allowlist.json')
+    writeFileSync(allowlistPath, JSON.stringify({ phone: { publicKey: publicKey.export({ type: 'spki', format: 'pem' }) } }))
+
+    const executed = spawnSync(process.execPath, [
+      join(process.cwd(), 'scripts', 'remote-control-poll.mjs'),
+      '--control-file', ctrlPath, '--allowlist-file', allowlistPath,
+      '--execute', '--state-dir', stateDir, '--drain', '0', '--json',
+      '--now', '2026-01-01T12:00:00Z'
+    ], { encoding: 'utf8' })
+    assert.equal(executed.status, 1)
+    const out = JSON.parse(executed.stdout)
+    assert.equal(out.ok, false)
+    assert.equal(out.dispatched.length, 1)
+    assert.equal(out.dispatched[0].status, 'refused')
+    assert.equal(out.dispatched[0].reason, 'sha256_mismatch')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

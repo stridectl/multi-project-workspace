@@ -92,11 +92,14 @@ export function runRemoteControlPoll(argv = process.argv.slice(2), deps = {}) {
     out.dispatched = []
   }
 
+  const hasDispatchFailure = out.dispatched.some((r) => r.status === 'failed' || r.status === 'refused')
+  out.ok = !parsed.degraded && !hasDispatchFailure
+
   if (opts.json) process.stdout.write(`${JSON.stringify(out, null, 2)}\n`)
   else process.stdout.write(
     `remote-control-poll: mode=${out.mode} ok=${out.ok} directives=${out.directivesFound} accepted=${out.accepted.length} rejected=${out.rejected.length}\n`
   )
-  return { exitCode: parsed.degraded ? 1 : 0, out }
+  return { exitCode: out.ok ? 0 : 1, out }
 }
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)

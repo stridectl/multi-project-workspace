@@ -551,6 +551,22 @@ export function spawnWithGroupTimeout(command, args, {
 }
 
 /**
+ * A zero exit status from the queue runner does not always mean the tick
+ * succeeded: the child may exit 0 while reporting ok:false or a
+ * deferred/failed status in its --json stdout. Treat those as failures so
+ * consecutiveFailures still increments toward the circuit breaker.
+ */
+export function evaluateChildExit(res) {
+  let childJson = null
+  try { childJson = JSON.parse(res.stdout) } catch { childJson = null }
+  let ok = res.status === 0
+  if (ok && childJson && (childJson.ok === false || childJson.status === 'deferred' || childJson.status === 'failed')) {
+    ok = false
+  }
+  return { ok, childJson }
+}
+
+/**
  * Inspect structured JSON stdout from `swarm-run` for gate-level execution failures
  * (e.g., `errorClass: "execution_failed"`, `verdict: "REJECT"`, or non-zero exit status)
  * so partial preamble output is never persisted as a valid plan artifact.

@@ -20,6 +20,7 @@ import { evaluateResourceGate } from '../apps/api/src/toolchain/dispatch/resourc
 import { readQueue, selectNextTask, queueStats } from '../apps/api/src/toolchain/dispatch/job-queue.js'
 import {
   evaluateOvernightGuard,
+  evaluateChildExit,
   checkPoolFiveHourAdmission,
   recordPoolCall,
   resolveTaskQuotaPool,
@@ -314,7 +315,7 @@ while (true) {
       env: { ...process.env, SWARM_ORCHESTRATOR_LEASE_PARENT: overnightLeaseRunId }
     }
   )
-  const ok = res.status === 0
+  const { ok, childJson } = evaluateChildExit(res)
   // Heartbeat at the write boundary, then record and release.
   renewOrchestratorLock({
     stateDir: opts.stateDir, runId: ledgerRunId, generation: ledgerLease.lock.generation,
@@ -326,7 +327,10 @@ while (true) {
     stateDir: opts.stateDir, runId: ledgerRunId, generation: ledgerLease.lock.generation,
     pid: ledgerLease.lock.pid, resource: 'quota-ledger'
   })
-  ticks.push({ tick: ticks.length + 1, taskId: nextTask.taskId, pool, ...routingEvidence, status: ok ? 'ok' : 'failed', exitCode: res.status })
+  const childStatus = ok
+    ? 'ok'
+    : (typeof childJson?.status === 'string' ? childJson.status : 'failed')
+  ticks.push({ tick: ticks.length + 1, taskId: nextTask.taskId, pool, ...routingEvidence, status: childStatus, exitCode: res.status })
   consecutiveFailures = ok ? 0 : consecutiveFailures + 1
 }
 
