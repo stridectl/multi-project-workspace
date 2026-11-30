@@ -33,4 +33,46 @@ describe('swarm-gui client & panel', () => {
     expect(container.textContent).toContain('governed-cycle')
     handle.destroy()
   })
+
+  it('renders last-tick, timer, dropbox health, j1/j2/j3 badges with SHA-256, and gated verdict controls', async () => {
+    const fetchMock = vi.fn(async (url, init) => {
+      const json = async () => {
+        if (url.endsWith('/status')) return { ok: true, data: { killSwitch: 'clear' } }
+        if (url.endsWith('/env')) return { ok: true, data: {} }
+        if (url.endsWith('/schedule')) return { ok: true, data: { items: [] } }
+        if (url.endsWith('/workflows')) return { ok: true, data: [] }
+        if (url.endsWith('/status/last-tick')) return { ok: true, data: { text: '[20:00 IST] done' } }
+        if (url.endsWith('/schedule/timer')) return { ok: true, data: { nextRun: '20:15 IST' } }
+        if (url.endsWith('/health/dropbox')) return { ok: false, error: { message: 'daemon_offline' } }
+        if (url.endsWith('/queue/active')) {
+          return {
+            ok: true,
+            data: {
+              tasks: [{
+                taskId: 'SWARM-WEB-DASHBOARD-001',
+                state: 'review_plan',
+                planSha256: 'cb9ec000f77141ac',
+                jobs: [{ id: 'j1', status: 'done' }, { id: 'j2', status: 'pending' }, { id: 'j3', status: 'pending' }]
+              }]
+            }
+          }
+        }
+        return { ok: true, data: {} }
+      }
+      if (url.endsWith('/health/dropbox')) return { ok: false, status: 503, json }
+      return { ok: true, status: 200, json }
+    })
+
+    const client = createSwarmGuiClient({ baseUrl: 'http://127.0.0.1:4100', fetchImpl: fetchMock, EventSourceImpl: null })
+    const container = document.createElement('div')
+    const handle = await mountSwarmPanel(container, { client })
+
+    expect(container.textContent).toContain('[20:00 IST] done')
+    expect(container.textContent).toContain('20:15 IST')
+    expect(container.textContent).toContain('daemon_offline')
+    expect(container.textContent).toContain('j1:done')
+    expect(container.textContent).toContain('sha256:cb9ec000f77141ac')
+    expect(container.querySelectorAll('.swarm-btn-verdict').length).toBe(2)
+    handle.destroy()
+  })
 })

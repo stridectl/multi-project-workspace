@@ -14,6 +14,13 @@ export function normalizeSwarmApiUrl(rawUrl) {
 }
 
 export function createSwarmGuiClient({
+  // New API methods for web dashboard enhancements
+  // getLastTickStatus: fetches the content of last-tick-status.txt
+  // getTimerInfo: fetches next run time of the systemd timer controlling the swarm
+  // getDropboxHealth: fetches health status of dropbox.service
+  // getQueueInfo: fetches active queue badges and plan SHA for j1, j2, j3
+  // setVerdict: sends a verdict action to the server
+
   baseUrl = DEFAULT_SWARM_API_URL,
   fetchImpl = globalThis.fetch,
   EventSourceImpl = globalThis.EventSource
@@ -49,6 +56,12 @@ export function createSwarmGuiClient({
       request('POST', `/workflows/${encodeURIComponent(id)}/run`, { execute: Boolean(execute) }),
     stop: () => request('POST', '/stop'),
     resume: () => request('POST', '/resume'),
+    getLastTickStatus: () => request('GET', '/status/last-tick'),
+    getTimerInfo: () => request('GET', '/schedule/timer'),
+    getDropboxHealth: () => request('GET', '/health/dropbox'),
+    getQueueInfo: () => request('GET', '/queue/active'),
+    setVerdict: (taskId, verdict, reason = '') =>
+      request('POST', `/queue/${encodeURIComponent(taskId)}/verdict`, { verdict, reason }),
     subscribeEvents(onEvent) {
       if (!EventSourceImpl) return () => {}
       const es = new EventSourceImpl(`${root}/events`)
