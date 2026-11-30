@@ -4,6 +4,45 @@ import { terminateTree } from './process-tree.js'
 import { classifyOutcome } from './outcome-classifier.js'
 import { parseIsoStrict } from './portability.js'
 
+const MAX_CAPTURED_OUTPUT_CHARS = 4000
+
+/** Redact credentials and sensitive token/key patterns before surfacing child output. */
+export function redactSensitiveOutput(text) {
+  if (typeof text !== 'string' || !text) return ''
+  return text
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[REDACTED]')
+    .replace(/\b(sk-[A-Za-z0-9_-]{8,}|gsk_[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{16,}|ghp_[A-Za-z0-9]{16,})\b/g, '[REDACTED]')
+    .replace(/([A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD)[A-Z0-9_]*\s*=\s*)([^\s'"]+)/gi, '$1[REDACTED]')
+}
+
+/**
+ * Classify a child CLI failure into a structured observability category.
+ * Returns null for successful executions.
+ */
+export function classifyDispatchError({ exitCode, timedOut = false, stderr = '', stdout = '' } = {}) {
+  if (!timedOut && exitCode === 0) return null
+  if (timedOut || exitCode === 124) return 'timeout'
+  const combined = `${stderr}\n${stdout}`.toLowerCase()
+  if (/quota exceeded|exceeded your current quota|insufficient_quota|billing details/.test(combined)) {
+    return 'quota_exhausted'
+  }
+  if (/\b429\b|rate.?limit|tokens per minute|\btpm\b|too many requests|retry in \d/.test(combined)) {
+    return 'rate_limit'
+  }
+  if (/\b401\b|\b403\b|unauthorized|invalid api key|not authenticated|login required|authentication failed/.test(combined)) {
+    return 'auth_error'
+  }
+  if (/timed out|timeout/.test(combined)) {
+    return 'timeout'
+  }
+  return 'execution_failed'
+}
+
+function boundOutput(text, maxChars = MAX_CAPTURED_OUTPUT_CHARS) {
+  const redacted = redactSensitiveOutput(String(text || ''))
+  return redacted.length > maxChars ? redacted.slice(-maxChars) : redacted
+}
+
 /**
  * Bounded Executor for toolchain dispatch.
  * Enforces resource gates, lease exclusivity, and single-flight run records.
@@ -160,10 +199,18 @@ export async function runDispatch({
     })
 
     const processPromise = new Promise((resolve) => {
-      let stderrTail = ''
-      child.stderr?.on('data', (chunk) => { stderrTail += chunk })
+      let stdoutRaw = ''
+      let stderrRaw = ''
+      child.stdout?.on('data', (chunk) => { stdoutRaw += chunk })
+      child.stderr?.on('data', (chunk) => { stderrRaw += chunk })
       child.on('close', (code, signal) => {
-        resolve({ exitCode: code, signal, stderrTail: stderrTail.slice(-2000) })
+        resolve({
+          exitCode: code,
+          signal,
+          stdout: boundOutput(stdoutRaw),
+          stderr: boundOutput(stderrRaw),
+          stderrTail: boundOutput(stderrRaw, 2000)
+        })
       })
     })
 
@@ -175,7 +222,7 @@ export async function runDispatch({
         terminateTree({ child, platform: process.platform, signal: 'SIGTERM' })
         await new Promise(r => setTimeout(r, killGraceMs))
         terminateTree({ child, platform: process.platform, signal: 'SIGKILL' })
-        result = { timedOut: true, exitCode: 124, stderrTail: '' }
+        result = { timedOut: true, exitCode: 124, stdout: '', stderr: '', stderrTail: '' }
       } else {
         throw err
       }
@@ -203,7 +250,21 @@ export async function runDispatch({
     const finalOutcome = classified.outcome === 'timed_out' ? 'timed_out' : (classified.outcome === 'failed' ? 'failed' : 'succeeded')
     store.finalizeRun(runHandle, finalOutcome)
 
-    return record(finalOutcome, { exitCode: result.exitCode, signal: result.signal, durationMs: now() - startTime })
+    const errorClass = classifyDispatchError({
+      exitCode: result.exitCode,
+      timedOut: Boolean(result.timedOut),
+      stderr: result.stderr,
+      stdout: result.stdout
+    })
+
+    return record(finalOutcome, {
+      exitCode: result.exitCode,
+      signal: result.signal,
+      durationMs: now() - startTime,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      ...(errorClass ? { errorClass, reason: errorClass } : {})
+    })
 
   } catch (err) {
     if (runHandle) store.finalizeRun(runHandle, 'failed')
