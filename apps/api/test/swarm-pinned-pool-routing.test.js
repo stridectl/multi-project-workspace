@@ -1,6 +1,10 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { resolveTaskQuotaPool, formatPlanPrompt, spawnWithGroupTimeout } from '../src/toolchain/dispatch/overnight-supervisor.js'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { resolveTaskQuotaPool, formatPlanPrompt, spawnWithGroupTimeout, persistPlanArtifact } from '../src/toolchain/dispatch/overnight-supervisor.js'
 
 const SAMPLE_REGISTRY = {
   sessions: [
@@ -161,5 +165,55 @@ describe('Planning-job prompt contract & process-group timeout cleanup', () => {
     let alive = true
     try { process.kill(grandchildPid, 0) } catch { alive = false }
     assert.equal(alive, false, 'grandchild process must not survive process-group timeout')
+  })
+})
+
+describe('Plan-artifact persistence', () => {
+  it('persists full untruncated >8KB plan output atomically with 0600 permissions and verified SHA-256', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'swarm-plan-art-'))
+    try {
+      const longPlan = `# Implementation Plan\n${'Section detail line.\n'.repeat(500)}`
+      const rawStdout = JSON.stringify({
+        schemaVersion: 'swarm-run/v1',
+        gates: [{ gate: 'plan', execution: { stdout: longPlan } }]
+      })
+      const res = persistPlanArtifact({ queueDir: dir, taskId: 'STRIDECTL-SESSION-PRUNE-001', rawStdout })
+      assert.equal(res.ok, true)
+      assert.equal(res.path, join(dir, 'plans', 'STRIDECTL-SESSION-PRUNE-001-plan.md'))
+      const disk = readFileSync(res.path, 'utf8')
+      assert.ok(disk.length > 8000)
+      assert.equal(res.byteCount, Buffer.byteLength(disk, 'utf8'))
+      assert.equal(res.sha256, createHash('sha256').update(disk).digest('hex'))
+      assert.equal(statSync(res.path).mode & 0o777, 0o600)
+
+      // Empty retry must fail closed AND preserve the existing valid artifact
+      const emptyRes = persistPlanArtifact({
+        queueDir: dir,
+        taskId: 'STRIDECTL-SESSION-PRUNE-001',
+        rawStdout: JSON.stringify({ gates: [{ execution: { stdout: '   ' } }] })
+      })
+      assert.equal(emptyRes.ok, false)
+      assert.equal(emptyRes.reason, 'empty_plan_output')
+      assert.equal(readFileSync(res.path, 'utf8'), disk)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('fails closed on invalid taskId or unwritable queueDir', () => {
+    const badId = persistPlanArtifact({ queueDir: '/tmp', taskId: '../escape', rawStdout: 'plan' })
+    assert.equal(badId.ok, false)
+    assert.match(badId.reason, /invalid_task_id/)
+
+    const dir = mkdtempSync(join(tmpdir(), 'swarm-plan-file-'))
+    try {
+      const fileAsDir = join(dir, 'not-a-dir')
+      writeFileSync(fileAsDir, 'x')
+      const badDir = persistPlanArtifact({ queueDir: fileAsDir, taskId: 'T-1', rawStdout: 'plan' })
+      assert.equal(badDir.ok, false)
+      assert.match(badDir.reason, /plan_artifact_write_failed/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

@@ -9,9 +9,9 @@
  *   circuit breaker (`maxConsecutiveFailures`).
  * - Atomic overnight summary report writer.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { evaluateFiveHourCap } from './burn-rate-pacer.js'
 
@@ -403,6 +403,72 @@ export function spawnWithGroupTimeout(command, args, {
     })
     child.on('close', (code, signal) => finish(code, signal))
   })
+}
+
+/**
+ * Extract the planner's actual written plan text from raw `swarm-run` stdout.
+ * Falls back to raw stdout if it is plain text rather than JSON.
+ */
+export function extractPlanText(rawStdout) {
+  const raw = String(rawStdout || '').trim()
+  if (!raw) return ''
+  try {
+    const parsed = JSON.parse(raw)
+    const gate = Array.isArray(parsed?.gates) ? parsed.gates[0] : null
+    const candidates = [
+      gate?.execution?.stdout,
+      gate?.result?.stdout,
+      gate?.stdout,
+      parsed?.planOutput,
+      parsed?.stdout
+    ]
+    for (const c of candidates) {
+      if (typeof c === 'string' && c.trim().length > 0) return c.trim()
+    }
+    return ''
+  } catch {
+    return raw
+  }
+}
+
+/**
+ * Atomically persist a non-empty plan artifact under `<queueDir>/plans/<taskId>-plan.md`
+ * with 0700 dir / 0600 file permissions, verifying existence, non-empty size, and SHA-256.
+ * Fails closed without overwriting an existing valid artifact if the new content is empty.
+ */
+export function persistPlanArtifact({ queueDir, taskId, rawStdout }) {
+  const safeTaskId = String(taskId || '').trim()
+  if (!safeTaskId || !/^[a-zA-Z0-9._-]+$/.test(safeTaskId)) {
+    return { ok: false, reason: `invalid_task_id:${safeTaskId}` }
+  }
+  const planText = extractPlanText(rawStdout)
+  if (!planText) {
+    return { ok: false, reason: 'empty_plan_output' }
+  }
+  const plansDir = join(queueDir, 'plans')
+  const targetPath = join(plansDir, `${safeTaskId}-plan.md`)
+  const tmpPath = `${targetPath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`
+  const payload = `${planText}\n`
+  try {
+    mkdirSync(plansDir, { recursive: true, mode: 0o700 })
+    writeFileSync(tmpPath, payload, { encoding: 'utf8', mode: 0o600 })
+    renameSync(tmpPath, targetPath)
+    const st = statSync(targetPath)
+    if (!st.isFile() || st.size === 0) {
+      return { ok: false, reason: 'persisted_plan_artifact_empty' }
+    }
+    const persisted = readFileSync(targetPath)
+    const sha256 = createHash('sha256').update(persisted).digest('hex')
+    return {
+      ok: true,
+      path: targetPath,
+      byteCount: persisted.byteLength,
+      sha256
+    }
+  } catch (err) {
+    try { if (existsSync(tmpPath)) unlinkSync(tmpPath) } catch {}
+    return { ok: false, reason: `plan_artifact_write_failed:${err?.message || String(err)}` }
+  }
 }
 
 export function writeOvernightReport(stateDir, report) {

@@ -27,7 +27,7 @@ import {
   shouldHarvestTimeoutArtifact
 } from '../apps/api/src/toolchain/dispatch/job-queue.js'
 import { evaluateFiveHourCap } from '../apps/api/src/toolchain/dispatch/burn-rate-pacer.js'
-import { formatPlanPrompt } from '../apps/api/src/toolchain/dispatch/overnight-supervisor.js'
+import { formatPlanPrompt, persistPlanArtifact } from '../apps/api/src/toolchain/dispatch/overnight-supervisor.js'
 import { scoreTask } from '../apps/api/src/toolchain/dispatch/task-prioritizer.js'
 import { createLeaseStore } from '../apps/api/src/toolchain/dispatch/lease-store.js'
 import { acquireOrchestratorLock, releaseOrchestratorLock } from './swarm-orchestrator-lock.mjs'
@@ -160,7 +160,23 @@ function runJob({ job, task, ctx }) {
       if (settled) return
       settled = true
       clearTimeout(timer)
-      resolvePromise({ status, result: { stdout: stdout.slice(-4000), stderr: stderr.slice(-2000) }, reason })
+      const resultObj = { stdout: stdout.slice(-4000), stderr: stderr.slice(-2000) }
+      let finalStatus = status
+      let finalReason = reason
+      if (job.type === 'plan' && status === 'done' && !opts['dry-run']) {
+        const persisted = persistPlanArtifact({ queueDir, taskId: task.taskId, rawStdout: stdout })
+        if (!persisted.ok) {
+          finalStatus = 'failed'
+          finalReason = `plan_artifact_persistence_failed:${persisted.reason}`
+        } else {
+          resultObj.planArtifact = {
+            path: persisted.path,
+            byteCount: persisted.byteCount,
+            sha256: persisted.sha256
+          }
+        }
+      }
+      resolvePromise({ status: finalStatus, result: resultObj, reason: finalReason })
     }
     const timer = setTimeout(() => {
       timedOut = true
