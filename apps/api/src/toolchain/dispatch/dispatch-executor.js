@@ -106,7 +106,9 @@ export async function runDispatch({
       sessionId: plan.sessionId,
       resume: plan.action === 'reuse_session',
       prompt: plan.prompt,
-      cwd: plan.cwd
+      cwd: plan.cwd,
+      role: plan.role ?? null,
+      agent: plan.agent ?? null
     })
     if (!cmd.ok) return record('blocked', { reason: cmd.reason })
 
@@ -163,7 +165,9 @@ export async function runDispatch({
       sessionId: plan.sessionId,
       resume: plan.action === 'reuse_session',
       prompt: plan.prompt,
-      cwd: plan.cwd
+      cwd: plan.cwd,
+      role: plan.role ?? null,
+      agent: plan.agent ?? null
     })
     if (!cmd.ok) throw new Error(`cli_command_build_failed: ${cmd.reason}`)
 

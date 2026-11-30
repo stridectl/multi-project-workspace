@@ -58,6 +58,7 @@ test('runDispatch preserves bounded, redacted stdout/stderr and errorClass on fa
       schemaVersion: 'v1.1',
       cliArtifactBoundary: { mergeNativeArtifacts: false },
       action: 'create_session',
+      role: 'planner',
       cli: 'opencode',
       model: 'console-google/gemma-4-31b-it',
       provider: 'console-google',

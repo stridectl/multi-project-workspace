@@ -48,6 +48,35 @@ import { applyCompactPrefix, evaluateSessionCompaction } from './session-compact
 
 const fail = (reason) => ({ ok: false, reason })
 
+const ALLOWED_OPENCODE_AGENTS = new Set(['plan', 'build'])
+
+/**
+ * Enforce explicit OpenCode agent isolation:
+ * - Explicit `agent` must be `'plan'` or `'build'`.
+ * - Otherwise `role` maps planner/reviewer roles -> `'plan'` and builder/worker roles -> `'build'`.
+ * - Missing or invalid agent/role fails closed; never silently defaults to `'build'`.
+ */
+export function resolveOpencodeAgent({ agent = null, role = null } = {}) {
+  if (agent !== null && agent !== undefined && String(agent).trim() !== '') {
+    const norm = String(agent).trim().toLowerCase()
+    if (!ALLOWED_OPENCODE_AGENTS.has(norm)) {
+      return { ok: false, reason: `opencode_invalid_agent:${norm}` }
+    }
+    return { ok: true, agent: norm }
+  }
+  if (role !== null && role !== undefined && String(role).trim() !== '') {
+    const r = String(role).trim().toLowerCase()
+    if (r === 'plan' || r === 'planner' || r.startsWith('planner') || r === 'reviewer' || r.startsWith('reviewer')) {
+      return { ok: true, agent: 'plan' }
+    }
+    if (r === 'build' || r === 'builder' || r.startsWith('builder') || r === 'worker' || r.startsWith('worker')) {
+      return { ok: true, agent: 'build' }
+    }
+    return { ok: false, reason: `opencode_invalid_agent:${r}` }
+  }
+  return { ok: false, reason: 'opencode_agent_required' }
+}
+
 export function buildCliCommand({
   cli,
   model,
@@ -56,6 +85,8 @@ export function buildCliCommand({
   resume = false,
   prompt,
   cwd,
+  role = null,
+  agent = null,
   autoCompact = true,
   transcriptPath = null,
   compactThresholds = undefined
@@ -87,11 +118,13 @@ export function buildCliCommand({
       argv = ['--print', effectivePrompt, '--model', model, ...(effectiveResume ? ['--conversation', sessionId] : [])]
       break
     case 'opencode': {
+      const resolvedAgent = resolveOpencodeAgent({ agent, role })
+      if (!resolvedAgent.ok) return fail(resolvedAgent.reason)
       const modelSpec = provider
         ? (model.startsWith(`${provider}/`) ? model : `${provider}/${model}`)
         : (model.includes('/') ? model : null)
       if (!modelSpec) return fail('opencode_requires_provider_for_model')
-      argv = ['--standalone', 'run', '--model', modelSpec, ...(effectiveResume ? ['--session', sessionId] : []), effectivePrompt]
+      argv = ['--standalone', 'run', '--agent', resolvedAgent.agent, '--model', modelSpec, ...(effectiveResume ? ['--session', sessionId] : []), effectivePrompt]
       break
     }
     case 'cline':
