@@ -537,3 +537,66 @@ export function resolveById(id, records, { version = null, preferVerified = fals
   }
   return { ok: true, record: active[0], fallbackToUnverified: false }
 }
+
+/**
+ * D3 §4: Deterministic role-projection into an immutable PromptRenderArtifact.
+ * Fails closed on missing taskContext for local_dev/sibling, invalid RenderProfile, or forbidden exclusions.
+ */
+export function projectTranslationForRole(role, {
+  translationRef,
+  adapterRef,
+  renderProfile,
+  taskContextSnapshotRef = null,
+  interpretation,
+  intents = [],
+  reasons = [],
+  explicitExclusions = []
+}) {
+  if ((role === 'local_dev' || role === 'sibling') && !taskContextSnapshotRef) {
+    return { ok: false, error: 'ERR_TASK_CONTEXT_REQUIRED' }
+  }
+  const profCheck = validateRenderProfile(renderProfile)
+  if (!profCheck.ok) return profCheck
+
+  const mandatoryRefs = []
+  for (const intent of intents) {
+    const constraints = Array.isArray(intent.constraints) ? intent.constraints : []
+    constraints.forEach((_, idx) => {
+      mandatoryRefs.push({ kind: 'intent', id: intent.id, version: intent.version, recordSha256: intent.recordSha256, fieldPath: `constraints[${idx}]` })
+    })
+  }
+  const exCheck = validateExclusions(explicitExclusions, mandatoryRefs)
+  if (!exCheck.ok) return exCheck
+
+  const renderedSegments = [
+    {
+      segmentId: `${role}-intent-1`,
+      order: 1,
+      sectionKey: 'intent',
+      contentClass: 'semantic_data',
+      sourceRefs: mandatoryRefs.map(({ kind, id, version, recordSha256 }) => ({ kind, id, version, recordSha256 })),
+      required: true,
+      text: `Role=${role} | Interpretation=${interpretation.id}@v${interpretation.version} | Constraints=${mandatoryRefs.length}`
+    }
+  ]
+
+  const artifact = buildPromptRenderArtifact({
+    translationRef,
+    adapterRef,
+    recipientRole: role,
+    renderProfileRef: { profileId: renderProfile.profileId, profileVersion: renderProfile.profileVersion, profileSha256: renderProfile.profileSha256 },
+    taskContextSnapshotRef,
+    renderedSegments,
+    omittedOptionalSections: [],
+    explicitExclusions,
+    coverageRefs: {
+      preservedConstraintRefs: mandatoryRefs,
+      preservedNonGoalRefs: [],
+      carriedOpenConflictRefs: [],
+      preservedRationaleRefs: reasons.map((r) => ({ kind: 'reason', id: r.id, version: r.version, recordSha256: r.recordSha256 })),
+      carriedBlockingAmbiguityRefs: [],
+      carriedNonBlockingAmbiguityRefs: []
+    }
+  })
+  return { ok: true, artifact }
+}

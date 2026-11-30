@@ -16,7 +16,8 @@ import {
   createSemanticDiscrepancy,
   resolveByAlias,
   detectOpenConflicts,
-  resolveById
+  resolveById,
+  projectTranslationForRole
 } from '../../src/toolchain/dispatch/cir-registry.js'
 
 function makeRecord(id, version, previous = null) {
@@ -387,4 +388,22 @@ test('CIR-001 D2 §4.3: resolveById preferVerified precedence and fallbackToUnve
 
   // Missing id fails closed
   assert.equal(resolveById('C-NONE', [v1, v2]).error, 'ERR_NOT_FOUND')
+})
+
+test('CIR-001 D3 §4: projectTranslationForRole enforces taskContext, profile, exclusions, and emits PromptRenderArtifact', () => {
+  const baseArgs = {
+    translationRef: { kind: 'translation', id: 'TRANS-1', version: 1, recordSha256: 'c'.repeat(64) },
+    adapterRef: { adapterId: 'cir.prompt.local_dev', adapterVersion: '1.0.0', adapterSha256: 'd'.repeat(64) },
+    renderProfile: { profileId: 'default', profileVersion: '1', profileSha256: 'e'.repeat(64), optionalSections: ['a'], optionalSectionPriority: ['a'] },
+    interpretation: { id: 'INTERP-1', version: 1 },
+    intents: [{ id: 'INT-1', version: 1, recordSha256: 'a'.repeat(64), constraints: ['no_self_approval'] }]
+  }
+  assert.equal(projectTranslationForRole('local_dev', baseArgs).error, 'ERR_TASK_CONTEXT_REQUIRED')
+  const ok = projectTranslationForRole('local_dev', {
+    ...baseArgs,
+    taskContextSnapshotRef: { sourceType: 'sqlite', sourceId: '345', revision: '1', contentSha256: 'f'.repeat(64) }
+  })
+  assert.equal(ok.ok, true)
+  assert.equal(ok.artifact.schemaVersion, 'cir/v1.1-render')
+  assert.match(ok.artifact.renderArtifactSha256, /^[0-9a-f]{64}$/)
 })
