@@ -1,5 +1,8 @@
 import { spawn } from 'node:child_process'
-import { redactArgv, buildCliCommand, buildChildEnv } from './cli-commands.js'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { redactArgv, buildCliCommand, buildChildEnv, resolveOpencodeAgent } from './cli-commands.js'
 import { terminateTree } from './process-tree.js'
 import { classifyOutcome } from './outcome-classifier.js'
 import { parseIsoStrict } from './portability.js'
@@ -41,6 +44,20 @@ export function classifyDispatchError({ exitCode, timedOut = false, stderr = '',
 function boundOutput(text, maxChars = MAX_CAPTURED_OUTPUT_CHARS) {
   const redacted = redactSensitiveOutput(String(text || ''))
   return redacted.length > maxChars ? redacted.slice(-maxChars) : redacted
+}
+
+/**
+ * Create an isolated read-only OPENCODE_CONFIG_DIR denying edit/write/bash tools.
+ * Caller must remove the returned directory in a `finally` block.
+ */
+export function createReadOnlyOpencodeConfigDir() {
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-opencode-plan-ro-'))
+  writeFileSync(
+    join(dir, 'opencode.json'),
+    `${JSON.stringify({ permission: { edit: 'deny', write: 'deny', bash: 'deny' } }, null, 2)}\n`,
+    { encoding: 'utf8', mode: 0o600 }
+  )
+  return dir
 }
 
 /**
@@ -127,6 +144,7 @@ export async function runDispatch({
   // 5. Execute
   let runHandle, slotHandle, leaseHandle
   let timer = null
+  let roConfigDir = null
   const cleanupWarnings = []
   const startTime = now()
 
@@ -171,7 +189,15 @@ export async function runDispatch({
     })
     if (!cmd.ok) throw new Error(`cli_command_build_failed: ${cmd.reason}`)
 
-    const env = buildChildEnv({ cli: plan.cli, overrides: {} })
+    const envOverrides = {}
+    if (plan.cli === 'opencode') {
+      const resolvedAgent = resolveOpencodeAgent({ agent: plan.agent ?? null, role: plan.role ?? null })
+      if (resolvedAgent.ok && resolvedAgent.agent === 'plan') {
+        roConfigDir = createReadOnlyOpencodeConfigDir()
+        envOverrides.OPENCODE_CONFIG_DIR = roConfigDir
+      }
+    }
+    const env = buildChildEnv({ cli: plan.cli, overrides: envOverrides })
     const child = spawnFn(cmd.bin, cmd.argv, {
       cwd: plan.cwd,
       env,
@@ -280,6 +306,9 @@ export async function runDispatch({
     }
     if (slotHandle) {
       try { store.release(slotHandle) } catch (e) { cleanupWarnings.push(e) }
+    }
+    if (roConfigDir) {
+      try { rmSync(roConfigDir, { recursive: true, force: true }) } catch (e) { cleanupWarnings.push(e) }
     }
   }
 }
