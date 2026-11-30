@@ -6,7 +6,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import Database from 'better-sqlite3'
-import { buildRelayPlan, buildSiblingCommand, buildAssignment, buildSiblingPrompt, parseModelMap, resolveWindowStatus, isSuccessfulWindowStatus, w5CleanupReportPath, headDriftReason, installForbidCommitHook, removeForbidCommitHook, evaluateReviewGate, reviewGateReason, computeHorizonDeadlineMs, effectiveWindowBudgetMs, parseSiblingVerdict, buildReviewBrief, pickFocusedTest, buildBuildBrief, applyPublishGate, roundBaseSha, resolveNextTaskId, advanceTaskAfterCheckpoint, classifyFailure, classifyFailureTail, runChild } from '../../../scripts/swarm-relay.mjs'
+import { buildRelayPlan, buildSiblingCommand, buildAssignment, buildSiblingPrompt, parseModelMap, parseCommandOverride, resolveWindowStatus, isSuccessfulWindowStatus, w5CleanupReportPath, headDriftReason, installForbidCommitHook, removeForbidCommitHook, evaluateReviewGate, reviewGateReason, computeHorizonDeadlineMs, effectiveWindowBudgetMs, parseSiblingVerdict, buildReviewBrief, pickFocusedTest, buildBuildBrief, applyPublishGate, roundBaseSha, resolveNextTaskId, advanceTaskAfterCheckpoint, classifyFailure, classifyFailureTail, runChild } from '../../../scripts/swarm-relay.mjs'
 import { computeEvidenceFingerprint, reconcileStaleDiscoveredTasks, parseSeedPayload, discoverSplitBrainChecks, scanWorkspaceIndex, discoverExternalRoots } from '../../../scripts/swarm-discover.mjs'
 import { scanExternalProjects, scanSplitBrainHazards } from '../../../apps/api/src/toolchain/dispatch/split-brain-scanner.js'
 import { buildExecutiveBrief } from '../../../scripts/swarm-brief.mjs'
@@ -53,6 +53,36 @@ test('buildSiblingCommand supports agy, hermes, opencode, direct, and gemini-api
   assert.deepEqual(geminiCmd.args, ['generate', 'hello'])
   const geminiModeled = buildSiblingCommand('gemini-api', { prompt: 'hello', model: 'gemini-flash-latest' })
   assert.deepEqual(geminiModeled.args, ['generate', '--model', 'gemini-flash-latest', 'hello'])
+})
+
+test('buildSiblingCommand applies copilot permissions and places model before prompt', () => {
+  const readOnly = buildSiblingCommand('copilot', { prompt: 'hello', model: 'gpt-4.1' })
+  assert.deepEqual(readOnly.args, ['--deny-tool', 'write', '--deny-tool', 'shell', '--model', 'gpt-4.1', '-p', 'hello'])
+
+  const writable = buildSiblingCommand('copilot', { prompt: 'hello', model: 'gpt-4.1', readOnly: false })
+  assert.deepEqual(writable.args, ['--allow-all-tools', '--model', 'gpt-4.1', '-p', 'hello'])
+})
+
+test('parseCommandOverride preserves quoted paths and handles escapes', () => {
+  assert.deepEqual(
+    parseCommandOverride(`'/path/with spaces/copilot' "double quoted arg" escaped\\ arg 'single-quoted\\ value' "quote\\"inside"`),
+    ['/path/with spaces/copilot', 'double quoted arg', 'escaped arg', 'single-quoted\\ value', 'quote"inside']
+  )
+  assert.throws(() => parseCommandOverride('"unterminated'), /command_override_unterminated_quote/)
+  assert.throws(() => parseCommandOverride('trailing\\'), /command_override_trailing_escape/)
+
+  const envName = 'SWARM_RELAY_FAKE_CLI_BIN'
+  const previous = process.env[envName]
+  try {
+    process.env[envName] = `'/path/with spaces/fake-cli' --option "two words"`
+    assert.deepEqual(buildSiblingCommand('fake-cli', { prompt: 'hello' }), {
+      command: '/path/with spaces/fake-cli',
+      args: ['--option', 'two words', 'hello']
+    })
+  } finally {
+    if (previous === undefined) delete process.env[envName]
+    else process.env[envName] = previous
+  }
 })
 
 test('buildSiblingCommand wires cline, vibe and codex with measured headless argv (#205)', () => {

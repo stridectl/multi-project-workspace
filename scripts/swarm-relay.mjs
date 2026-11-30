@@ -79,7 +79,7 @@ export function defaultReportDir(env = process.env) {
 }
 
 /** Sibling CLIs that accept an explicit `--model` flag. */
-const MODEL_FLAG_CLIS = new Set(['hermes', 'opencode', 'agy', 'gemini-api', 'codex'])
+const MODEL_FLAG_CLIS = new Set(['hermes', 'opencode', 'agy', 'gemini-api', 'codex', 'copilot'])
 
 /**
  * Classify one window's outcome. A sibling that exits 0 without writing its findings
@@ -712,6 +712,45 @@ function envBinName(sibling) {
   return `SWARM_RELAY_${sibling.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_BIN`
 }
 
+export function parseCommandOverride(str) {
+  const args = []
+  let token = ''
+  let tokenStarted = false
+  let quote = null
+  let escaped = false
+
+  for (const char of str) {
+    if (escaped) {
+      token += char
+      tokenStarted = true
+      escaped = false
+    } else if (char === '\\' && quote !== "'") {
+      escaped = true
+      tokenStarted = true
+    } else if (quote) {
+      if (char === quote) quote = null
+      else token += char
+    } else if (char === "'" || char === '"') {
+      quote = char
+      tokenStarted = true
+    } else if (/\s/.test(char)) {
+      if (tokenStarted) {
+        args.push(token)
+        token = ''
+        tokenStarted = false
+      }
+    } else {
+      token += char
+      tokenStarted = true
+    }
+  }
+
+  if (escaped) throw new Error('command_override_trailing_escape')
+  if (quote) throw new Error('command_override_unterminated_quote')
+  if (tokenStarted) args.push(token)
+  return args
+}
+
 /**
  * Resolve the argv for a sibling CLI. `opencode` is pinned to `run --standalone`
  * (never `serve`, per workspace hard rules). Unknown siblings fall back to a
@@ -729,14 +768,14 @@ export function buildSiblingCommand(sibling, { prompt, model = null, cwd = null,
   const override = process.env[envBinName(sibling)]
   const workdir = cwd || process.cwd()
   let base
-  if (override && override.trim()) base = override.trim().split(/\s+/)
+  if (override && override.trim()) base = parseCommandOverride(override)
   else if (sibling === 'hermes') base = ['hermes', '-z']
   else if (sibling === 'opencode') base = ['opencode', 'run', '--standalone', '--model', 'opencode/deepseek-v4.1-flash-free', ...(usageJson ? ['--format', 'json'] : []), ...(resumeSessionId ? ['-s', String(resumeSessionId)] : [])]
   else if (sibling === 'direct') base = [process.execPath, resolve(new URL('./swarm-direct.mjs', import.meta.url).pathname), '--provider', 'cloudflare', '--prompt']
   else if (sibling === 'direct-graphn') base = [process.execPath, resolve(new URL('./swarm-direct.mjs', import.meta.url).pathname), '--provider', 'graphn', '--prompt']
   else if (sibling === 'direct-vercel') base = [process.execPath, resolve(new URL('./swarm-direct.mjs', import.meta.url).pathname), '--provider', 'vercel', '--prompt']
   else if (sibling === 'local') base = [process.execPath, resolve(new URL('./local-llama-cli.mjs', import.meta.url).pathname), '--model', '1.5b', '--prompt']
-  else if (sibling === 'copilot') base = ['copilot', '-p']
+  else if (sibling === 'copilot') base = ['copilot', ...(readOnly ? ['--deny-tool', 'write', '--deny-tool', 'shell'] : ['--allow-all-tools']), '-p']
   else if (sibling === 'gemini-api') base = ['gemini-api', 'generate']
   else if (sibling === 'agy') base = ['agy', '-p']
   else if (sibling === 'cline') base = ['cline', '--cwd', workdir, '--json', ...(readOnly ? ['--plan'] : ['--yolo'])]
@@ -751,7 +790,12 @@ export function buildSiblingCommand(sibling, { prompt, model = null, cwd = null,
     base = base.filter((token) => token !== 'serve')
   }
   const args = [...base.slice(1)]
-  if (model && MODEL_FLAG_CLIS.has(sibling)) args.push(MODEL_FLAG[sibling] || MODEL_FLAG.__default, String(model))
+  if (model && MODEL_FLAG_CLIS.has(sibling)) {
+    const modelArgs = [MODEL_FLAG[sibling] || MODEL_FLAG.__default, String(model)]
+    const promptFlagIndex = sibling === 'copilot' ? args.indexOf('-p') : -1
+    if (promptFlagIndex >= 0) args.splice(promptFlagIndex, 0, ...modelArgs)
+    else args.push(...modelArgs)
+  }
   args.push(prompt)
   return { command: base[0], args }
 }
