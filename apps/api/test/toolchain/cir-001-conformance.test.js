@@ -19,6 +19,7 @@ import {
   resolveById,
   projectTranslationForRole
 } from '../../src/toolchain/dispatch/cir-registry.js'
+import { buildTaskCapsule } from '../../src/toolchain/dispatch/overnight-supervisor.js'
 
 function makeRecord(id, version, previous = null) {
   const base = {
@@ -406,4 +407,29 @@ test('CIR-001 D3 §4: projectTranslationForRole enforces taskContext, profile, e
   assert.equal(ok.ok, true)
   assert.equal(ok.artifact.schemaVersion, 'cir/v1.1-render')
   assert.match(ok.artifact.renderArtifactSha256, /^[0-9a-f]{64}$/)
+})
+
+test('CIR-001 projection is included in task capsules and fails closed only when configured', () => {
+  const cirProjection = {
+    role: 'local_dev',
+    translationRef: { kind: 'translation', id: 'TRANS-CAPSULE', version: 1, recordSha256: 'c'.repeat(64) },
+    adapterRef: { adapterId: 'cir.prompt.local_dev', adapterVersion: '1.0.0', adapterSha256: 'd'.repeat(64) },
+    renderProfile: { profileId: 'default', profileVersion: '1', profileSha256: 'e'.repeat(64) },
+    taskContextSnapshotRef: { sourceType: 'sqlite', sourceId: 'task-1', revision: '1', contentSha256: 'f'.repeat(64) },
+    interpretation: { id: 'INTERP-CAPSULE', version: 1 },
+    intents: [{ id: 'INT-CAPSULE', version: 1, recordSha256: 'a'.repeat(64), constraints: ['no_self_approval'] }]
+  }
+  const capsule = buildTaskCapsule('task-1', { task: { cirProjection } })
+
+  assert.match(capsule, /CIR-001 PromptRenderArtifact:/)
+  assert.match(capsule, /"schemaVersion":"cir\/v1\.1-render"/)
+  assert.match(capsule, /"promptText":"Role=local_dev \| Interpretation=INTERP-CAPSULE@v1 \| Constraints=1"/)
+  assert.throws(
+    () => buildTaskCapsule('task-1', { task: { cirProjection: { ...cirProjection, taskContextSnapshotRef: null } } }),
+    /CIR-001 task projection failed: ERR_TASK_CONTEXT_REQUIRED/
+  )
+
+  const legacyCapsule = buildTaskCapsule('task-1', { task: { title: 'Legacy task' } })
+  assert.match(legacyCapsule, /Objective: Legacy task/)
+  assert.doesNotMatch(legacyCapsule, /CIR-001 PromptRenderArtifact/)
 })

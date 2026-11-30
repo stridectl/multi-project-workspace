@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { evaluateFiveHourCap } from './burn-rate-pacer.js'
+import { projectTranslationForRole } from './cir-registry.js'
 
 export const FIVE_HOURS_MS = 5 * 60 * 60 * 1000
 
@@ -402,6 +403,14 @@ export function buildTaskCapsule(taskId, {
     `Task Identity: ${taskId} (job=${jobType}${task?.state ? `, state=${task.state}` : ''})`,
     `Objective: ${objective}`
   ]
+
+  if (task?.cirProjection != null) {
+    const projection = projectTranslationForRole(task.cirProjection.role, task.cirProjection)
+    if (!projection.ok) {
+      throw new Error(`CIR-001 task projection failed: ${projection.error}`)
+    }
+    lines.push(`CIR-001 PromptRenderArtifact: ${JSON.stringify(projection.artifact)}`)
+  }
 
   const acceptance = Array.isArray(task?.acceptanceCriteria) ? task.acceptanceCriteria : []
   if (acceptance.length > 0) {
