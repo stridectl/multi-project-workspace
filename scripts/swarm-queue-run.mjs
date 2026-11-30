@@ -96,6 +96,46 @@ export function resolveExecutionCwd(repository) {
   }
 }
 
+const SIBLING_POOL_TO_CLI = Object.freeze({
+  'openai-codex': 'codex',
+  'codex-exec': 'codex',
+  'github-copilot': 'copilot',
+  'mistral-vibe': 'vibe'
+})
+
+function nonEmptyString(value) {
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+export function resolveSiblingCli({ explicitCli, task = {}, registrySession = null } = {}) {
+  const sibling = nonEmptyString(task.sibling)
+  const explicit = nonEmptyString(explicitCli)
+  if (explicit) return explicit
+
+  const taskCli = nonEmptyString(task.cli) || nonEmptyString(task.pinned?.cli)
+  if (taskCli) return taskCli
+  if (sibling && !SIBLING_POOL_TO_CLI[sibling]) return sibling
+
+  for (const candidate of [registrySession?.cli, registrySession?.agent, registrySession?.provider]) {
+    const value = nonEmptyString(candidate)
+    if (value) return SIBLING_POOL_TO_CLI[value] || value
+  }
+
+  const poolCandidates = [
+    sibling,
+    task.quotaPool,
+    task.pool,
+    task.pinned?.quotaPool,
+    registrySession?.quotaPool,
+    registrySession?.pool
+  ]
+  for (const candidate of poolCandidates) {
+    const pool = nonEmptyString(candidate)
+    if (pool && SIBLING_POOL_TO_CLI[pool]) return SIBLING_POOL_TO_CLI[pool]
+  }
+  return 'opencode'
+}
+
 // SOLVE-005: runId of the orchestrator lease this runner holds (set in main, null
 // when inherited or dry-run); spawned wrappers inherit it instead of re-acquiring.
 let activeOrchestratorLeaseRunId = null
@@ -337,7 +377,7 @@ async function main() {
     }
   }
   const ctx = {
-    cli: opts.cli || task.pinned?.cli || regSession?.cli || 'opencode',
+    cli: resolveSiblingCli({ explicitCli: opts.cli, task, registrySession: regSession }),
     model: opts.model || task.pinned?.model || (sessionId ? null : 'opencode/deepseek-v4.1-flash-free'),
     sessionId,
     provider: opts.provider || task.pinned?.provider || regSession?.provider || 'opencode',

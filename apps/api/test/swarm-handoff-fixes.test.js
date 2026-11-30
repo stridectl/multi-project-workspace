@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { resolveExecutionCwd } from '../../../scripts/swarm-queue-run.mjs'
+import { resolveExecutionCwd, resolveSiblingCli } from '../../../scripts/swarm-queue-run.mjs'
 
 const ROOT = resolve(new URL('../../..', import.meta.url).pathname)
 const SWARM_RUN = join(ROOT, 'scripts', 'swarm-run.mjs')
@@ -115,4 +115,38 @@ test('resolveExecutionCwd forwards absolute paths and paths with spaces, while p
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('resolveSiblingCli prioritizes explicit, task, and registry routing before pool fallbacks', () => {
+  assert.equal(resolveSiblingCli({
+    explicitCli: 'explicit-cli',
+    task: { cli: 'task-cli', sibling: 'github-copilot' },
+    registrySession: { cli: 'registry-cli' }
+  }), 'explicit-cli')
+  assert.equal(resolveSiblingCli({
+    task: { cli: 'task-cli', sibling: 'github-copilot' },
+    registrySession: { cli: 'registry-cli' }
+  }), 'task-cli')
+  assert.equal(resolveSiblingCli({
+    task: { sibling: 'codex' },
+    registrySession: { cli: 'registry-cli' }
+  }), 'codex')
+  assert.equal(resolveSiblingCli({
+    task: { sibling: 'github-copilot' },
+    registrySession: { cli: 'registry-cli' }
+  }), 'registry-cli')
+  assert.equal(resolveSiblingCli({
+    task: { sibling: 'github-copilot' },
+    registrySession: { agent: 'registry-agent' }
+  }), 'registry-agent')
+  assert.equal(resolveSiblingCli({
+    registrySession: { provider: 'mistral-vibe' }
+  }), 'vibe')
+})
+
+test('resolveSiblingCli maps sibling pools and falls back to opencode', () => {
+  assert.equal(resolveSiblingCli({ task: { sibling: 'openai-codex' } }), 'codex')
+  assert.equal(resolveSiblingCli({ task: { quotaPool: 'github-copilot' } }), 'copilot')
+  assert.equal(resolveSiblingCli({ task: { pool: 'mistral-vibe' } }), 'vibe')
+  assert.equal(resolveSiblingCli({}), 'opencode')
 })
