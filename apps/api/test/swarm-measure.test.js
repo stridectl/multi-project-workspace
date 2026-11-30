@@ -6,7 +6,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -292,5 +292,71 @@ test('MEASURE MEAS-C-311: top-level attemptedModels in per-window reports are ag
     assert.equal(agg.attemptsTotal, 2)
     assert.equal(agg.failureClasses.stall_killed, 1, '#298 backfill applies to top-level attempts')
     assert.equal(agg.ok, 1)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('MEASURE #310: failure classes split into recent vs historical by report mtime', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'measure-recency-'))
+  try {
+    const reportsDir = join(dir, 'reports')
+    mkdirSync(reportsDir, { recursive: true })
+    // Recent report: a real failure class plus a fresh stall kill.
+    writeFileSync(join(reportsDir, 'relay-pipeline-new.json'), JSON.stringify({
+      windows: [{ attemptedModels: [
+        { model: 'gemini-3.8-flash', status: 'exit_1', failureClass: 'rpm_throttled' },
+        { model: null, status: 'exit_null', exitCode: null, signal: 'SIGTERM' }
+      ] }]
+    }))
+    // Historical report: pre-#278 rows backfilled to legacy classes.
+    writeFileSync(join(reportsDir, 'relay-pipeline-old.json'), JSON.stringify({
+      windows: [{ attemptedModels: [
+        { model: null, status: 'exit_2', exitCode: 2, signal: null },
+        { model: null, status: 'exit_null', exitCode: null, signal: 'SIGTERM' }
+      ] }]
+    }))
+    // Age the historical report beyond the default 7-day window.
+    const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+    utimesSync(join(reportsDir, 'relay-pipeline-old.json'), old, old)
+
+    const agg = aggregateRelayTelemetry(reportsDir)
+    // Totals unchanged (existing consumers keep their semantics).
+    assert.equal(agg.failureClasses.rpm_throttled, 1)
+    assert.equal(agg.failureClasses.legacy_exit_failure, 1)
+    assert.equal(agg.failureClasses.stall_killed, 2)
+    // Recency split: fresh rows are recent, stale backfilled rows historical.
+    assert.equal(agg.failureClassesRecent.rpm_throttled, 1)
+    assert.equal(agg.failureClassesRecent.stall_killed, 1)
+    assert.equal(agg.failureClassesHistorical.legacy_exit_failure, 1)
+    assert.equal(agg.failureClassesHistorical.stall_killed, 1)
+    assert.equal(agg.failureClassesRecent.legacy_exit_failure, undefined)
+
+    // A tight window pushes everything to historical.
+    const allOld = aggregateRelayTelemetry(reportsDir, { recentWindowMs: 0 })
+    assert.equal(Object.keys(allOld.failureClassesRecent).length, 0)
+    assert.equal(allOld.failureClassesHistorical.rpm_throttled, 1)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('MEASURE #310: evidence-less legacy-shape rows are tracked as backfilled classes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'measure-backfilled-'))
+  try {
+    const reportsDir = join(dir, 'reports')
+    mkdirSync(reportsDir, { recursive: true })
+    writeFileSync(join(reportsDir, 'relay-pipeline-mixed.json'), JSON.stringify({
+      windows: [{ attemptedModels: [
+        // Evidence-less exit shapes -> backfilled advisory classes.
+        { model: null, status: 'exit_2', exitCode: 2, signal: null },
+        { model: null, status: 'exit_null', exitCode: null, signal: 'SIGTERM' },
+        { model: null, status: 'cli_outcome_failed' },
+        // Evidence-backed inference (stderr present) -> NOT advisory.
+        { model: 'gemini-2.5-flash', status: 'cli_outcome_failed', stderrTail: 'Error 429: resource_exhausted' }
+      ] }]
+    }))
+    const agg = aggregateRelayTelemetry(reportsDir)
+    assert.deepEqual(agg.failureClassesBackfilled, { legacy_exit_failure: 1, stall_killed: 1, legacy_cli_outcome_failed: 1 })
+    // Evidence-backed rpm_throttled stays out of the backfilled bucket.
+    assert.equal(agg.failureClassesBackfilled.rpm_throttled, undefined)
+    assert.equal(agg.failureClasses.rpm_throttled, 1)
+    assert.equal(agg.failureClasses.rpm_throttled, agg.failureClassesRecent.rpm_throttled)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })

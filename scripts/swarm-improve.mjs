@@ -65,9 +65,18 @@ if (isMain) {
   }
   const usage = translationUsageStats(null, { env })
   const telemetry = aggregateRelayTelemetry(paths.reportsDir)
+  // #310: only evidence-backed failures from the recent window generate fixes and
+  // lessons. Evidence-less backfilled rows (legacy_exit_failure, stall_killed from
+  // pre-#278 exit-shape telemetry) and reports older than the recency window are
+  // reported with remediation but never re-lessoned — a stale or unmeasurable
+  // count must not look like a live failure class.
+  const backfilled = telemetry.failureClassesBackfilled || {}
+  const recentEvidenceBacked = { ...(telemetry.failureClassesRecent || {}) }
+  for (const cls of Object.keys(backfilled)) delete recentEvidenceBacked[cls]
   const result = evaluateProgressiveLoop({
     usageAdapters: usage.adapters,
-    telemetryFailureClasses: telemetry.failureClasses || {}
+    telemetryFailureClasses: recentEvidenceBacked,
+    historicalFailureClasses: { ...(telemetry.failureClassesHistorical || {}), ...backfilled }
   })
   result.evaluatedAt = new Date().toISOString()
   result.mode = apply ? 'apply' : 'dry-run'

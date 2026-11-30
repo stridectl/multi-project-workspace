@@ -21,6 +21,27 @@ export const DEFAULT_IMPROVE_THRESHOLDS = Object.freeze({
   maxLessonsPerRun: 5
 })
 
+/**
+ * #310: actionable remediation per known relay failure class. Attached to relay
+ * fix rows (and historical rows) so the improve output says what to DO about a
+ * class, not just that it exists. Additive metadata only — schema stays v1.
+ */
+export const FAILURE_CLASS_REMEDIATION = Object.freeze({
+  stall_killed: 'run with --stall-kill-sec <n> and #300 progress-aware watchdog; check whether the sibling hangs before first output',
+  legacy_exit_failure: 'pre-#278 report without stderr evidence — re-run the sibling once so classifyFailure can bucket the real cause',
+  legacy_cli_outcome_failed: 'pre-#278 CLI_OUTCOME_FAILED row without stderr evidence — re-run once to capture a real failure class',
+  rpm_throttled: 'reduce concurrent windows or shift to an uncongested pool; do not retry immediately',
+  auth_failure: 'rotate/refresh the sibling API key; verify quota status before dispatch',
+  transient: 'retry the same window after a short backoff; no code change expected',
+  real_failure: 'inspect stderrTail in the relay report; fix the sibling command or task prompt',
+  cli_outcome_failed: 'inspect stderrTail in the relay report; fix the sibling command or task prompt',
+  unclassified: 'attempt carried no evidence — verify stderr piping (#278) in the emitting path'
+})
+
+function remediationFor(failureClass) {
+  return FAILURE_CLASS_REMEDIATION[failureClass] || 'unknown failure class — inspect the relay report directly'
+}
+
 function normalizeAdapters(adapters) {
   return (Array.isArray(adapters) ? adapters : [])
     .filter((a) => a && typeof a === 'object')
@@ -42,6 +63,7 @@ function normalizeAdapters(adapters) {
 export function evaluateProgressiveLoop({
   usageAdapters = [],
   telemetryFailureClasses = [],
+  historicalFailureClasses = null,
   existingLessons = [],
   thresholds = DEFAULT_IMPROVE_THRESHOLDS
 } = {}) {
@@ -66,7 +88,26 @@ export function evaluateProgressiveLoop({
         adapter: failureClass,
         total: count,
         okRate: 0,
+        remediation: remediationFor(failureClass),
         reason: `telemetry_failure_class:${failureClass}`
+      })
+    }
+  }
+
+  // #310: classes that only appear in reports older than the recency window are
+  // reported separately (with remediation) but never generate lessons and never
+  // flip `healthy` — a stale backfilled count must not look like a live failure.
+  const historicalFixes = []
+  for (const [failureClass, count] of Object.entries(historicalFailureClasses || {})) {
+    if (count > 0) {
+      historicalFixes.push({
+        kind: 'relay',
+        adapter: failureClass,
+        total: count,
+        okRate: 0,
+        historical: true,
+        remediation: remediationFor(failureClass),
+        reason: `historical_failure_class:${failureClass}`
       })
     }
   }
@@ -93,6 +134,7 @@ export function evaluateProgressiveLoop({
     evaluatedAt: null, // caller stamps time (keeps this fn deterministic for tests)
     healthy: adapterFixes.length === 0,
     adapterFixes,
+    historicalFixes,
     pruneCandidates,
     lessons
   }

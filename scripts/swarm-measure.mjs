@@ -14,7 +14,7 @@
  *   - The ledger is append-only JSONL, one row per (caseId, decision) measurement.
  *   - Telemetry aggregation never throws: unreadable reports are skipped.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, appendFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { statePaths } from './swarm-state-paths.mjs'
@@ -215,15 +215,34 @@ export const SIBLING_TOKENS = ['gemini-api', 'hermes', 'opencode', 'agy', 'copil
  * failureClassesByToken attributes each failed attempt to any sibling token whose first
  * hyphen segment prefixes the model name (e.g. `gemini-api` matches `gemini-3.8-flash`),
  * so case-solve can penalize only the siblings that actually failed.
+ *
+ * #310: failures are also split by report recency (file mtime) into
+ * failureClassesRecent (within recentWindowMs, default 7 days) and
+ * failureClassesHistorical (older). Additionally, evidence-less legacy-shape
+ * rows (exit code/signal only, no stderr — pre-#278 instrumentation) are counted
+ * in failureClassesBackfilled so the improve loop can treat them as advisory
+ * ("re-run to capture evidence") instead of live actionable failures.
+ * The total `failureClasses` map is unchanged, so existing consumers keep
+ * their semantics.
  */
-export function aggregateRelayTelemetry(reportsDir) {
+export const DEFAULT_RECENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+
+export function aggregateRelayTelemetry(reportsDir, { recentWindowMs = DEFAULT_RECENT_WINDOW_MS, nowMs = Date.now() } = {}) {
   const agg = { attemptsTotal: 0, ok: 0, failureClasses: {}, failureClassesByToken: {}, missingTelemetryReports: 0 }
   // CACHE-C-314: cached-token telemetry across pools (null when no attempt reported usage).
   agg.cacheUsage = { attemptsWithUsage: 0, cachedInputTokens: 0, inputTokens: 0, byPool: {} }
+  agg.failureClassesRecent = {}
+  agg.failureClassesHistorical = {}
+  agg.failureClassesBackfilled = {}
   if (!reportsDir || !existsSync(reportsDir)) return agg
   for (const f of readdirSync(reportsDir).filter((x) => x.startsWith('relay-pipeline-') && x.endsWith('.json'))) {
     let doc
     try { doc = JSON.parse(readFileSync(join(reportsDir, f), 'utf8')) } catch { continue }
+    // #310: mtime decides whether this report's failures count as recent; stat
+    // failures degrade to historical (conservative — never inflates recency).
+    let recent = false
+    try { recent = (nowMs - statSync(join(reportsDir, f)).mtimeMs) <= recentWindowMs } catch { /* keep false */ }
+    const bucket = recent ? agg.failureClassesRecent : agg.failureClassesHistorical
     // MEAS-C-311: per-window reports carry attemptedModels at the TOP level
     // (flushWindowReport merges windowTelemetry into the entry), not only under
     // doc.windows. Scan both shapes or the recent attempts are invisible.
@@ -256,6 +275,7 @@ export function aggregateRelayTelemetry(reportsDir) {
         if (a.status === 'ok' || a.status === 'ok_no_findings') agg.ok += 1
         else if (a.failureClass) {
           agg.failureClasses[a.failureClass] = (agg.failureClasses[a.failureClass] || 0) + 1
+          bucket[a.failureClass] = (bucket[a.failureClass] || 0) + 1
           const model = String(a.model || '').toLowerCase()
           for (const token of SIBLING_TOKENS) {
             if (model.startsWith(token.split('-')[0])) {
@@ -276,6 +296,12 @@ export function aggregateRelayTelemetry(reportsDir) {
           else if (/^exit_\d+$/.test(String(a.status))) backfilled = 'legacy_exit_failure'
           else if (a.status === 'cli_outcome_failed') backfilled = 'legacy_cli_outcome_failed'
           agg.failureClasses[backfilled || 'unclassified'] = (agg.failureClasses[backfilled || 'unclassified'] || 0) + 1
+          bucket[backfilled || 'unclassified'] = (bucket[backfilled || 'unclassified'] || 0) + 1
+          // #310: exit-shape-only classes carry zero stderr evidence — they cannot
+          // be remediated directly, only re-classified by re-running the sibling.
+          if (backfilled === 'stall_killed' || String(backfilled || '').startsWith('legacy_')) {
+            agg.failureClassesBackfilled[backfilled] = (agg.failureClassesBackfilled[backfilled] || 0) + 1
+          }
           if (backfilled) {
             const model = String(a.model || '').toLowerCase()
             for (const token of SIBLING_TOKENS) {
