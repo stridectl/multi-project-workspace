@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "node src/index.js",
     "start": "node src/index.js",
-    "test": "node --test"
+    "test": "node --test",
+    "test:cir-001": "node --test test/toolchain/cir-001-conformance.test.js"
   },
   "dependencies": {
     "better-sqlite3": "^13.0.3",

@@ -11,7 +11,7 @@
     "dev:api": "npm run dev --workspace apps/api",
     "dev:python": "node scripts/run-python.mjs apps/python/src/server.py",
     "build": "npm run build --workspace apps/web",
-    "test": "npm test --workspace apps/web && npm test --workspace apps/api && node scripts/run-python.mjs -m unittest discover -s apps/python/tests && node tests/workspace-federation/workspace-federation.test.mjs",
+    "test": "npm test --workspace apps/web && npm test --workspace apps/api && node scripts/run-python.mjs -m unittest discover -s apps/python/tests && node tests/workspace-federation/workspace-federation.test.mjs && node --test tests/remote-control/remote-control.test.mjs",
     "test:python": "node scripts/run-python.mjs -m unittest discover -s apps/python/tests",
     "lint": "npm run lint --workspace apps/web && eslint apps/api/src scripts",
     "start:api": "npm run start --workspace apps/api",
@@ -19,7 +19,8 @@
     "verify:contract": "node scripts/workspace-verify.mjs contract",
     "verify:readiness": "node scripts/workspace-verify.mjs readiness",
     "verify:subtree": "node scripts/workspace-subtree.mjs",
-    "test:workspace-federation": "node tests/workspace-federation/workspace-federation.test.mjs"
+    "test:workspace-federation": "node tests/workspace-federation/workspace-federation.test.mjs",
+    "test:remote-control": "node --test tests/remote-control/remote-control.test.mjs"
   },
   "engines": {
     "node": ">=22"
