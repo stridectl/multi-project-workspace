@@ -34,3 +34,19 @@ export function fetchDiscussion49(config, { gql = ghGraphql } = {}) {
   }
   return { source: 'github', items, error: null };
 }
+
+/**
+ * Read-only Dropbox control.json source reader.
+ * Fails closed (returns empty/error) if missing or invalid JSON.
+ */
+export function readDropboxControlSource(controlPath, { readFileSync: readFn } = {}) {
+  if (!controlPath || typeof controlPath !== 'string') return { ok: false, error: 'invalid_control_path', directives: [] }
+  try {
+    const raw = readFn(controlPath, 'utf8')
+    const parsed = JSON.parse(raw)
+    const directives = Array.isArray(parsed?.directives) ? parsed.directives : (parsed?.directive ? [parsed.directive] : [])
+    return { ok: true, directives }
+  } catch (err) {
+    return { ok: false, error: err?.code === 'ENOENT' ? 'control_file_missing' : 'control_file_invalid', directives: [] }
+  }
+}

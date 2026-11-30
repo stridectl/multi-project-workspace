@@ -82,3 +82,29 @@ test('parser purity', () => {
   const imports = [...src.matchAll(/from '([^']+)'/g)].map((m) => m[1]);
   assert.deepEqual(imports, ['node:crypto']);
 });
+
+import { readDropboxControlSource } from '../../scripts/remote-control-sources.mjs'
+import { rmSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+
+test('Dropbox control.json source and --dry-run poll CLI', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rc-poll-'))
+  try {
+    const missing = readDropboxControlSource(join(dir, 'missing.json'), { readFileSync: (p, e) => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }) } })
+    assert.equal(missing.ok, false)
+    assert.equal(missing.error, 'control_file_missing')
+
+    const ctrlPath = join(dir, 'control.json')
+    writeFileSync(ctrlPath, JSON.stringify({ directives: [{ id: 'd1', action: 'pause' }] }))
+    const r = spawnSync(process.execPath, [
+      join(process.cwd(), 'scripts', 'remote-control-poll.mjs'),
+      '--control-file', ctrlPath, '--dry-run', '--json'
+    ], { encoding: 'utf8' })
+    assert.equal(r.status, 0)
+    const out = JSON.parse(r.stdout)
+    assert.equal(out.mode, 'dry-run')
+    assert.equal(out.directivesFound, 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
