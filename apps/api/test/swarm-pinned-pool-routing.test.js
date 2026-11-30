@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { resolveTaskQuotaPool } from '../src/toolchain/dispatch/overnight-supervisor.js'
+import { resolveTaskQuotaPool, formatPlanPrompt, spawnWithGroupTimeout } from '../src/toolchain/dispatch/overnight-supervisor.js'
 
 const SAMPLE_REGISTRY = {
   sessions: [
@@ -130,5 +130,36 @@ describe('SWARM-PINNED-POOL-ROUTING-001: resolveTaskQuotaPool', () => {
     assert.equal(resWeekly.selectedPool, null)
     assert.equal(resWeekly.decision, 'blocked_tier_violation')
     assert.match(resWeekly.reason, /pinned_pool_tier_exceeds_task_policy:agy-gemini:weekly>daily/)
+  })
+})
+
+describe('Planning-job prompt contract & process-group timeout cleanup', () => {
+  it('formatPlanPrompt enforces read-only planning contract and prohibits mutations', () => {
+    const prompt = formatPlanPrompt('STRIDECTL-SESSION-PRUNE-001', 'Implement stridectl session prune')
+    assert.match(prompt, /READ-ONLY PLANNING MODE for STRIDECTL-SESSION-PRUNE-001/)
+    assert.match(prompt, /Do NOT edit or create files/)
+    assert.match(prompt, /do NOT run shell commands/i)
+    assert.match(prompt, /do NOT publish/i)
+    assert.match(prompt, /Affected files & interfaces/)
+    assert.match(prompt, /Safety invariants & failure modes/)
+    assert.match(prompt, /Test strategy & acceptance criteria/)
+    assert.match(prompt, /Task scope: Implement stridectl session prune/)
+  })
+
+  it('spawnWithGroupTimeout terminates child + grandchild process group on timeout', async () => {
+    const res = await spawnWithGroupTimeout(
+      process.execPath,
+      ['-e', 'const { spawn } = require("node:child_process"); const c = spawn(process.execPath, ["-e", "setTimeout(()=>{}, 60000)"]); process.stdout.write(String(c.pid)); setTimeout(()=>{}, 60000);'],
+      { timeoutMs: 250, killGraceMs: 200 }
+    )
+    assert.equal(res.timedOut, true)
+    assert.equal(res.status, 130)
+    assert.equal(res.errorClass, 'timeout')
+    const grandchildPid = Number(res.stdout.trim())
+    assert.ok(Number.isInteger(grandchildPid) && grandchildPid > 0)
+    await new Promise((r) => setTimeout(r, 150))
+    let alive = true
+    try { process.kill(grandchildPid, 0) } catch { alive = false }
+    assert.equal(alive, false, 'grandchild process must not survive process-group timeout')
   })
 })

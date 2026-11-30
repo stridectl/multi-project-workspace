@@ -27,6 +27,7 @@ import {
   shouldHarvestTimeoutArtifact
 } from '../apps/api/src/toolchain/dispatch/job-queue.js'
 import { evaluateFiveHourCap } from '../apps/api/src/toolchain/dispatch/burn-rate-pacer.js'
+import { formatPlanPrompt } from '../apps/api/src/toolchain/dispatch/overnight-supervisor.js'
 import { scoreTask } from '../apps/api/src/toolchain/dispatch/task-prioritizer.js'
 import { createLeaseStore } from '../apps/api/src/toolchain/dispatch/lease-store.js'
 import { acquireOrchestratorLock, releaseOrchestratorLock } from './swarm-orchestrator-lock.mjs'
@@ -123,7 +124,7 @@ function runJob({ job, task, ctx }) {
     ]
     if (opts.registry) args.push('--registry', resolve(opts.registry))
     if (job.type === 'plan') {
-      args.push('--plan-only', '--plan-cli', ctx.cli, '--plan-model', ctx.model, '--plan-prompt', ctx.prompt || `plan ${task.taskId}`)
+      args.push('--plan-only', '--plan-cli', ctx.cli, '--plan-model', ctx.model, '--plan-prompt', formatPlanPrompt(task.taskId, ctx.prompt))
       if (ctx.provider) args.push('--plan-provider', ctx.provider)
     } else if (job.type === 'build') {
       args.push('--build-cli', ctx.cli, '--build-model', ctx.model, '--build-prompt', ctx.prompt || `build ${task.taskId}`)

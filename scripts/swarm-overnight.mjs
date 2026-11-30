@@ -23,6 +23,7 @@ import {
   checkPoolFiveHourAdmission,
   recordPoolCall,
   resolveTaskQuotaPool,
+  spawnWithGroupTimeout,
   writeOvernightReport
 } from '../apps/api/src/toolchain/dispatch/overnight-supervisor.js'
 import { scanAndCompactLocalSessions } from '../apps/api/src/toolchain/dispatch/session-compactor.js'
@@ -291,7 +292,7 @@ while (true) {
   renewHeartbeat.unref?.()
 
   const queueRunner = resolve(new URL('./swarm-queue-run.mjs', import.meta.url).pathname)
-  const res = spawnSync(
+  const res = await spawnWithGroupTimeout(
     process.execPath,
     [
       queueRunner,
@@ -302,7 +303,11 @@ while (true) {
       '--calls-in-window', String(capCheck.callsInWindow),
       '--json'
     ],
-    { cwd: resolve(new URL('..', import.meta.url).pathname), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 300_000, env: { ...process.env, SWARM_ORCHESTRATOR_LEASE_PARENT: overnightLeaseRunId } }
+    {
+      cwd: resolve(new URL('..', import.meta.url).pathname),
+      timeoutMs: 315_000,
+      env: { ...process.env, SWARM_ORCHESTRATOR_LEASE_PARENT: overnightLeaseRunId }
+    }
   )
   const ok = res.status === 0
   // Heartbeat at the write boundary, then record and release.

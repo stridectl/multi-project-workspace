@@ -12,6 +12,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { spawn } from 'node:child_process'
 import { evaluateFiveHourCap } from './burn-rate-pacer.js'
 
 export const FIVE_HOURS_MS = 5 * 60 * 60 * 1000
@@ -312,6 +313,96 @@ export function resolveTaskQuotaPool(task, { registry = null, nowMs = Date.now()
     decision: 'pinned_pool_selected',
     reason: null
   }
+}
+
+/**
+ * Format a read-only planning prompt for `plan` jobs so planners never attempt
+ * file edits, shell commands, git mutations, queue changes, or publication.
+ */
+export function formatPlanPrompt(taskId, taskScope) {
+  const scope = String(taskScope || `plan ${taskId}`).trim()
+  return [
+    `READ-ONLY PLANNING MODE for ${taskId}.`,
+    'You are in a strictly read-only planning stage. Do NOT edit or create files, do NOT run shell commands, do NOT mutate git or queue state, and do NOT publish anything.',
+    'Produce a concise written plan covering:',
+    '1. Architecture & source inspection summary',
+    '2. Proposed implementation plan',
+    '3. Affected files & interfaces',
+    '4. Safety invariants & failure modes',
+    '5. Test strategy & acceptance criteria',
+    '',
+    `Task scope: ${scope}`
+  ].join('\n')
+}
+
+/**
+ * Spawn a child in its own process group and terminate the entire process group
+ * (SIGTERM -> grace -> SIGKILL) on timeout, preserving bounded stdout/stderr.
+ */
+export function spawnWithGroupTimeout(command, args, {
+  cwd = process.cwd(),
+  env = process.env,
+  timeoutMs = 315_000,
+  killGraceMs = 2_000,
+  maxOutputChars = 4_000
+} = {}) {
+  return new Promise((resolvePromise) => {
+    const child = spawn(command, args, {
+      cwd,
+      env,
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+    let stdout = ''
+    let stderr = ''
+    let timedOut = false
+    let settled = false
+
+    const appendBounded = (buf, chunk) => {
+      const next = buf + chunk.toString('utf8')
+      return next.length > maxOutputChars ? next.slice(-maxOutputChars) : next
+    }
+    child.stdout?.on('data', (d) => { stdout = appendBounded(stdout, d) })
+    child.stderr?.on('data', (d) => { stderr = appendBounded(stderr, d) })
+
+    const killGroup = (signal) => {
+      if (!child.pid) return
+      try { process.kill(-child.pid, signal) } catch {}
+      try { child.kill(signal) } catch {}
+    }
+
+    let graceTimer = null
+    const timer = setTimeout(() => {
+      timedOut = true
+      killGroup('SIGTERM')
+      graceTimer = setTimeout(() => {
+        killGroup('SIGKILL')
+      }, killGraceMs)
+      graceTimer.unref?.()
+    }, timeoutMs)
+    timer.unref?.()
+
+    const finish = (status, signal) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (graceTimer) clearTimeout(graceTimer)
+      resolvePromise({
+        status: timedOut ? 130 : (status ?? 1),
+        signal: signal || null,
+        timedOut,
+        errorClass: timedOut ? 'timeout' : (status === 0 ? null : 'execution_failed'),
+        stdout,
+        stderr
+      })
+    }
+
+    child.on('error', (err) => {
+      stderr = appendBounded(stderr, `\n${err.message}`)
+      finish(1, null)
+    })
+    child.on('close', (code, signal) => finish(code, signal))
+  })
 }
 
 export function writeOvernightReport(stateDir, report) {
