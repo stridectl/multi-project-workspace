@@ -124,11 +124,15 @@ function runJob({ job, task, ctx }) {
     ]
     if (opts.registry) args.push('--registry', resolve(opts.registry))
     if (job.type === 'plan') {
-      args.push('--plan-only', '--plan-cli', ctx.cli, '--plan-model', ctx.model, '--plan-prompt', formatPlanPrompt(task.taskId, ctx.prompt, { task }))
+      args.push('--plan-only', '--plan-cli', ctx.cli, '--plan-prompt', formatPlanPrompt(task.taskId, ctx.prompt, { task }))
+      if (ctx.model) args.push('--plan-model', ctx.model)
+      if (ctx.sessionId) args.push('--plan-session', ctx.sessionId)
       if (ctx.provider) args.push('--plan-provider', ctx.provider)
     } else if (job.type === 'build') {
       const planJob = Array.isArray(task.jobs) ? task.jobs.find((j) => j.type === 'plan' && j.result?.planArtifactPath) : null
-      args.push('--build-cli', ctx.cli, '--build-model', ctx.model, '--build-prompt', formatBuildPrompt(task.taskId, ctx.prompt, { task, planArtifactPath: planJob?.result?.planArtifactPath || null }))
+      args.push('--build-cli', ctx.cli, '--build-prompt', formatBuildPrompt(task.taskId, ctx.prompt, { task, planArtifactPath: planJob?.result?.planArtifactPath || null }))
+      if (ctx.model) args.push('--build-model', ctx.model)
+      if (ctx.sessionId) args.push('--build-session', ctx.sessionId)
       if (ctx.provider) args.push('--build-provider', ctx.provider)
     } else if (job.type === 'publish') {
       if (!opts['allow-publish']) {
@@ -321,10 +325,22 @@ async function main() {
   process.on('exit', releaseLedger)
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { releaseLedger(); process.exit(130) })
 
+  const sessionId = opts.session || task.pinned?.sessionId || null
+  let regSession = null
+  if (sessionId && (!opts.cli && !task.pinned?.cli || !opts.provider && !task.pinned?.provider)) {
+    const regPath = opts.registry ? resolve(opts.registry) : null
+    if (regPath && existsSync(regPath)) {
+      try {
+        const reg = JSON.parse(readFileSync(regPath, 'utf8'))
+        regSession = (Array.isArray(reg?.sessions) ? reg.sessions : []).find((s) => s && s.sessionId === sessionId) || null
+      } catch {}
+    }
+  }
   const ctx = {
-    cli: opts.cli || task.pinned?.cli || 'opencode',
-    model: opts.model || task.pinned?.model || 'opencode/deepseek-v4.1-flash-free',
-    provider: opts.provider || task.pinned?.provider || 'opencode',
+    cli: opts.cli || task.pinned?.cli || regSession?.cli || 'opencode',
+    model: opts.model || task.pinned?.model || (sessionId ? null : 'opencode/deepseek-v4.1-flash-free'),
+    sessionId,
+    provider: opts.provider || task.pinned?.provider || regSession?.provider || 'opencode',
     prompt: opts.prompt || task.title || ''
   }
 

@@ -11,7 +11,7 @@
  * Frozen contracts respected: session-pool-dispatch v1.0/v1.1, dispatch-execution.v1.
  * cliArtifactBoundary.mergeNativeArtifacts stays false (enforced by the adapter).
  */
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, realpathSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import {
   resolveDispatchTarget,
@@ -125,8 +125,14 @@ async function runGate({ gate, ctx, sessionPolicy, pinned }) {
   // dispatcher cannot silently re-select a different one. The pin is by session identity,
   // not by role: the same worker owns plan, build and publish. Falls back to the full pool
   // only when the caller passes no pin (rotation already decided by the caller).
-  const candidates = sessionPolicy === 'pinned' && pinned?.sessionId
-    ? ctx.registry.sessions.filter((s) => s.sessionId === pinned.sessionId)
+  const matchedPinnedSession = sessionPolicy === 'pinned' && pinned?.sessionId
+    ? ctx.registry.sessions.find((s) => s.sessionId === pinned.sessionId) || null
+    : null
+  if (sessionPolicy === 'pinned' && pinned?.sessionId && !matchedPinnedSession) {
+    return { action: 'blocked', outcome: 'blocked', reasons: [`unknown_pinned_session:${pinned.sessionId}`] }
+  }
+  const candidates = matchedPinnedSession
+    ? [matchedPinnedSession]
     : ctx.registry.sessions
 
   const plan = resolveDispatchTarget({
@@ -145,8 +151,9 @@ async function runGate({ gate, ctx, sessionPolicy, pinned }) {
       role: sessionPolicy === 'pinned' && pinned ? (pinned.role ?? gate.role) : gate.role,
       repository: opts.repository,
       workItem: opts['work-item'],
-      cli: sessionPolicy === 'pinned' && pinned ? (pinned.cli ?? gate.cli) : gate.cli,
-      model: sessionPolicy === 'pinned' && pinned ? (pinned.model ?? gate.model) : gate.model,
+      cli: sessionPolicy === 'pinned' && pinned ? (pinned.cli ?? matchedPinnedSession?.cli ?? gate.cli) : gate.cli,
+      model: sessionPolicy === 'pinned' && pinned ? (pinned.model ?? matchedPinnedSession?.model ?? gate.model) : gate.model,
+      pinnedSessionId: pinned?.sessionId ?? gate.sessionId ?? null,
       quotaPool: pool,
       // pinned -> round-robin across independent pools; per-gate -> SP-005 fallback behaviour
       dispatchMode: sessionPolicy === 'pinned' ? 'round-robin' : 'fallback',
@@ -282,16 +289,47 @@ async function main() {
   const activeGates = opts['plan-only'] ? GATES.filter((g) => g.key === 'plan') : GATES
   for (const gateDef of activeGates) {
     const cli = opts[`${gateDef.key}-cli`]
-    const model = opts[`${gateDef.key}-model`]
+    const model = opts[`${gateDef.key}-model`] || null
+    const sessionId = opts[`${gateDef.key}-session`] || null
     const prompt = opts[`${gateDef.key}-prompt`]
-    if (!cli || !model || !prompt) {
+    if (!cli || (!model && !sessionId) || !prompt) {
       results.push({ gate: gateDef.key, action: 'blocked', reasons: [`missing_gate_input:${gateDef.key}`] })
       continue
     }
 
+    const effectiveSessionId = sessionId || (sessionPolicy === 'pinned' ? pinned?.sessionId : null) || null
+    if (effectiveSessionId) {
+      const regSessions = Array.isArray(registry?.sessions) ? registry.sessions : []
+      const matched = regSessions.find((s) => s && s.sessionId === effectiveSessionId)
+      if (!matched) {
+        results.push({ gate: gateDef.key, action: 'blocked', reasons: [`unknown_pinned_session:${effectiveSessionId}`] })
+        continue
+      }
+      if (!matched.model) {
+        results.push({ gate: gateDef.key, action: 'blocked', reasons: [`missing_session_model:${effectiveSessionId}`] })
+        continue
+      }
+      if (model && matched.model !== model) {
+        results.push({ gate: gateDef.key, action: 'blocked', reasons: [`incompatible_session_model:${model}!=${matched.model}`] })
+        continue
+      }
+      const normRepo = (r) => {
+        if (typeof r !== 'string' || !r) return null
+        if (!r.includes('/')) return r
+        try { return realpathSync(resolve(r)) } catch { return null }
+      }
+      const canonMatched = normRepo(matched.repository)
+      const canonTarget = normRepo(opts.repository)
+      if (!canonMatched || !canonTarget || canonMatched !== canonTarget) {
+        results.push({ gate: gateDef.key, action: 'blocked', reasons: [`repository_mismatch:${matched.repository || 'missing'}`] })
+        continue
+      }
+    }
+
+    const effectivePinned = pinned || (sessionId ? { sessionId, cli, model, role: gateDef.role } : null)
     let outcome = await runGate({
-      gate: { ...gateDef, cli, model, prompt, verdictText: opts[`${gateDef.key}-verdict`] },
-      ctx, sessionPolicy, pinned
+      gate: { ...gateDef, cli, model, sessionId, prompt, verdictText: opts[`${gateDef.key}-verdict`] },
+      ctx, sessionPolicy, pinned: effectivePinned
     })
     const gateName = gateDef.key
     let record = { ...outcome, gate: gateName, gateName, cli, model }

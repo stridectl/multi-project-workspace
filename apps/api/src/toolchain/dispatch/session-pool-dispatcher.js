@@ -192,7 +192,7 @@ function resolveV10({
 
   const descriptor = (session, w, model) => {
     const cli = w.cli
-    const sessionId = session ? norm(session.sessionId) : null
+    const sessionId = session ? norm(session.sessionId) : (norm(want.sessionId) ?? norm(request?.pinnedSessionId) ?? null)
     return {
       compositeKey: session ? `${cli}:${sessionId ?? ''}` : null,
       sessionId,
@@ -218,7 +218,7 @@ function resolveV10({
     if (mode !== 'fallback') reasons.push(`dispatch_mode:${mode}`)
   }
 
-  if (!want.role || !want.cli || !want.model) {
+  if (!want.role || !want.cli || (!want.model && !want.sessionId && !request?.pinnedSessionId)) {
     reasons.push('invalid_request:role_cli_model_required')
     return plan('blocked', null, false)
   }
@@ -373,7 +373,7 @@ function resolveV11({
     }
   }
 
-  if (!want.role || !want.cli || !want.model) {
+  if (!want.role || !want.cli || (!want.model && !want.sessionId && !request?.pinnedSessionId)) {
     addReason('invalid_request:role_cli_model_required')
     return finish('blocked', null, false)
   }
@@ -487,7 +487,7 @@ function resolveV11({
 
   const skips = []
   const descriptor = (row, w, model, c) => {
-    const sessionId = row ? norm(row.s.sessionId) : null
+    const sessionId = row ? norm(row.s.sessionId) : (norm(want.sessionId) ?? norm(request?.pinnedSessionId) ?? null)
     const compositeKey = row ? row.ck : null
     return {
       compositeKey,

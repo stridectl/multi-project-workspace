@@ -201,3 +201,176 @@ test('queueStats counts terminal and active tasks', () => {
     assert.equal(s.active, 1)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
+
+test('dual-mode session pinning fails closed on unknown sessionId, incompatible model, and repository mismatch', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sp007-dual-pin-'))
+  try {
+    const regPath = join(dir, 'swarm-sessions.json')
+    writeFileSync(regPath, JSON.stringify({
+      sessions: [{
+        compositeKey: 'mistral-vibe:planner:sess-1',
+        sessionId: 'sess-1',
+        cli: 'vibe',
+        role: 'planner',
+        repository: '/tmp/repo-a',
+        provider: 'mistral-vibe',
+        quotaPool: 'mistral-vibe',
+        model: 'model-a',
+        status: 'idle'
+      }]
+    }))
+    const run = (extra) => {
+      const r = spawnSync(process.execPath, [
+        join(process.cwd(), 'scripts', 'swarm-run.mjs'),
+        '--registry', regPath, '--session-policy', 'pinned', '--plan-only',
+        '--plan-cli', 'vibe', '--plan-prompt', 'test', '--work-item', 'T-PIN',
+        '--dry-run', '--json', ...extra
+      ], { encoding: 'utf8' })
+      return { status: r.status, json: JSON.parse(r.stdout || '{}') }
+    }
+    const rUnknown = run(['--plan-session', 'missing-sess', '--repository', '/tmp/repo-a'])
+    assert.equal(rUnknown.status, 2)
+    assert.equal(rUnknown.json.gates[0].reasons[0], 'unknown_pinned_session:missing-sess')
+
+    const rModel = run(['--plan-session', 'sess-1', '--plan-model', 'wrong-model', '--repository', '/tmp/repo-a'])
+    assert.equal(rModel.status, 2)
+    assert.equal(rModel.json.gates[0].reasons[0], 'incompatible_session_model:wrong-model!=model-a')
+
+    const rRepo = run(['--plan-session', 'sess-1', '--repository', '/tmp/repo-b'])
+    assert.equal(rRepo.status, 2)
+    assert.equal(rRepo.json.gates[0].reasons[0], 'repository_mismatch:/tmp/repo-a')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('dual-mode session pinning: missing model/repo metadata, build-stage conflict, and queue-run session-only vibe resolution', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sp007-dual-pin-ext-'))
+  const regDir = mkdtempSync(join(tmpdir(), 'sp007-dual-reg-'))
+  try {
+    const regPath = join(regDir, 'swarm-sessions.json')
+    writeFileSync(regPath, JSON.stringify({
+      sessions: [
+        {
+          compositeKey: 'mistral-vibe:planner:sess-vibe',
+          sessionId: 'sess-vibe',
+          cli: 'vibe',
+          role: 'planner',
+          repository: dir,
+          provider: 'mistral-vibe',
+          quotaPool: 'mistral-vibe',
+          model: 'zai-glm-5-3-flash-vibe-free',
+          status: 'idle'
+        },
+        {
+          compositeKey: 'mistral-vibe:planner:sess-no-model',
+          sessionId: 'sess-no-model',
+          cli: 'vibe',
+          role: 'planner',
+          repository: dir,
+          provider: 'mistral-vibe',
+          quotaPool: 'mistral-vibe',
+          status: 'idle'
+        },
+        {
+          compositeKey: 'mistral-vibe:planner:sess-no-repo',
+          sessionId: 'sess-no-repo',
+          cli: 'vibe',
+          role: 'planner',
+          provider: 'mistral-vibe',
+          quotaPool: 'mistral-vibe',
+          model: 'model-a',
+          status: 'idle'
+        }
+      ]
+    }))
+
+    const run = (extra) => {
+      const r = spawnSync(process.execPath, [
+        join(process.cwd(), 'scripts', 'swarm-run.mjs'),
+        '--registry', regPath, '--session-policy', 'pinned',
+        '--plan-cli', 'vibe', '--plan-prompt', 'test', '--work-item', 'T-PIN2',
+        '--dry-run', '--json', ...extra
+      ], { encoding: 'utf8' })
+      return { status: r.status, json: JSON.parse(r.stdout || '{}') }
+    }
+
+    // 1. Missing model metadata (with or without explicit model request)
+    const rNoModel = run(['--plan-only', '--plan-session', 'sess-no-model', '--plan-model', 'explicit-m', '--repository', dir])
+    assert.equal(rNoModel.status, 2)
+    assert.equal(rNoModel.json.gates[0].reasons[0], 'missing_session_model:sess-no-model')
+    const rNoModelOnly = run(['--plan-only', '--plan-session', 'sess-no-model', '--repository', dir])
+    assert.equal(rNoModelOnly.status, 2)
+    assert.equal(rNoModelOnly.json.gates[0].reasons[0], 'missing_session_model:sess-no-model')
+
+    // 2. Missing repository metadata
+    const rNoRepo = run(['--plan-only', '--plan-session', 'sess-no-repo', '--repository', dir])
+    assert.equal(rNoRepo.status, 2)
+    assert.equal(rNoRepo.json.gates[0].reasons[0], 'repository_mismatch:missing')
+
+    // 3. Build model incompatible with inherited plan session
+    const rBuildConflict = run([
+      '--plan-session', 'sess-vibe',
+      '--build-cli', 'vibe', '--build-model', 'wrong-build-model', '--build-prompt', 'build',
+      '--repository', dir
+    ])
+    assert.equal(rBuildConflict.status, 2)
+    const buildGate = rBuildConflict.json.gates.find((g) => g.gate === 'build')
+    assert.equal(buildGate.reasons[0], 'incompatible_session_model:wrong-build-model!=zai-glm-5-3-flash-vibe-free')
+
+    // 4. Session-only Vibe pin through queue-run resolves cli=vibe (not opencode)
+    writeFileSync(join(dir, 'T-Q.json'), JSON.stringify({
+      taskId: 'T-Q',
+      title: 'Test session-only vibe',
+      state: 'queued',
+      priority: 'P1',
+      costTier: 'daily',
+      pinned: { sessionId: 'sess-vibe', quotaPool: 'mistral-vibe' },
+      jobs: [{ id: 'j1', type: 'plan', status: 'pending', attempts: 0, timeoutMs: 60000, result: {} }],
+      queue: { revision: 1 }
+    }))
+    const qr = spawnSync(process.execPath, [
+      join(process.cwd(), 'scripts', 'swarm-queue-run.mjs'),
+      '--queue-dir', dir, '--registry', regPath, '--repository', dir, '--dry-run', '--json'
+    ], { encoding: 'utf8' })
+    assert.equal(qr.status, 0)
+    const qOut = JSON.parse(qr.stdout || '{}')
+    assert.equal(qOut.taskId, 'T-Q')
+    const savedTQ = readTask(dir, 'T-Q')
+    const stdoutJson = JSON.parse(savedTQ.jobs[0].result?.stdout || '{}')
+    assert.equal(stdoutJson.gates[0].cli, 'vibe')
+    assert.equal(stdoutJson.gates[0].plan.selectedSession.sessionId, 'sess-vibe')
+    assert.equal(stdoutJson.gates[0].plan.selectedSession.model, 'zai-glm-5-3-flash-vibe-free')
+    assert.equal(stdoutJson.gates[0].plan.selectedSession.provider, 'mistral-vibe')
+
+    // 5. Plan -> review -> build continuity preserves exact sessionId and model
+    writeFileSync(join(dir, 'T-BUILD.json'), JSON.stringify({
+      taskId: 'T-BUILD',
+      title: 'Test plan-to-build continuity',
+      state: 'queued',
+      priority: 'P1',
+      costTier: 'daily',
+      pinned: { sessionId: 'sess-vibe', quotaPool: 'mistral-vibe' },
+      jobs: [
+        { id: 'j1', type: 'plan', status: 'done', attempts: 1, timeoutMs: 60000, result: { planArtifact: { path: join(dir, 'plan.md') } } },
+        { id: 'j2', type: 'review', status: 'done', attempts: 1, timeoutMs: 60000, result: { verdict: 'ACCEPT' } },
+        { id: 'j3', type: 'build', status: 'pending', attempts: 0, timeoutMs: 60000, result: {} }
+      ],
+      queue: { revision: 2 }
+    }))
+    writeFileSync(join(dir, 'T-Q.json'), JSON.stringify({ ...savedTQ, state: 'done' }))
+    const qrBuild = spawnSync(process.execPath, [
+      join(process.cwd(), 'scripts', 'swarm-queue-run.mjs'),
+      '--queue-dir', dir, '--registry', regPath, '--repository', dir, '--dry-run', '--json'
+    ], { encoding: 'utf8' })
+    const savedTBuild = readTask(dir, 'T-BUILD')
+    const buildStdoutJson = JSON.parse(savedTBuild.jobs[2].result?.stdout || '{}')
+    const buildGateRes = buildStdoutJson.gates.find((g) => g.gate === 'build')
+    assert.ok(buildGateRes, 'build gate must exist')
+    assert.ok(['reuse_session', 'create_session'].includes(buildGateRes.plan.action))
+    assert.equal(buildGateRes.plan.selectedSession.sessionId, 'sess-vibe')
+    assert.equal(buildGateRes.plan.selectedSession.model, 'zai-glm-5-3-flash-vibe-free')
+    assert.equal(buildGateRes.pool, 'mistral-vibe')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(regDir, { recursive: true, force: true })
+  }
+})
