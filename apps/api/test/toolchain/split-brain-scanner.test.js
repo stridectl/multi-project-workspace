@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import {
   scanWorkspaceProgressive,
   scanSplitBrainHazards,
@@ -29,6 +29,100 @@ test('#249: progressive workspace indexer caches mtime/size/sha256 and skips unc
     assert.equal(second.scanned, 1)
     assert.equal(second.hashed, 0)
     assert.equal(second.cacheHits, 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('MPW-DISCOVER-MTIME-CACHE-001: all-cache-hit short-circuits to changed: false', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mtime-cache-'))
+  try {
+    const repo = join(dir, 'repo')
+    const stateDir = join(dir, 'state')
+    mkdirSync(repo, { recursive: true })
+    writeFileSync(join(repo, 'a.js'), 'export const a = 1\n', 'utf8')
+    writeFileSync(join(repo, 'b.js'), 'export const b = 2\n', 'utf8')
+
+    const first = scanWorkspaceProgressive({ rootDir: repo, env: { SWARM_STATE_DIR: stateDir } })
+    assert.equal(first.ok, true)
+    assert.equal(first.hashed, 2)
+    assert.equal(first.changed, true)
+
+    const second = scanWorkspaceProgressive({ rootDir: repo, env: { SWARM_STATE_DIR: stateDir } })
+    assert.equal(second.ok, true)
+    assert.equal(second.hashed, 0)
+    assert.equal(second.cacheHits, 2)
+    assert.equal(second.scanned, 2)
+    assert.equal(second.changed, false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('MPW-DISCOVER-MTIME-CACHE-001: deletion is detected as changed even when hashed === 0', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mtime-cache-'))
+  try {
+    const repo = join(dir, 'repo')
+    const stateDir = join(dir, 'state')
+    mkdirSync(repo, { recursive: true })
+    writeFileSync(join(repo, 'a.js'), 'export const a = 1\n', 'utf8')
+    writeFileSync(join(repo, 'gone.js'), 'export const gone = true\n', 'utf8')
+
+    const first = scanWorkspaceProgressive({ rootDir: repo, env: { SWARM_STATE_DIR: stateDir } })
+    assert.equal(first.changed, true)
+
+    rmSync(join(repo, 'gone.js'))
+
+    const second = scanWorkspaceProgressive({ rootDir: repo, env: { SWARM_STATE_DIR: stateDir } })
+    assert.equal(second.hashed, 0)
+    assert.equal(second.cacheHits, 1)
+    assert.equal(second.totalFiles, 1)
+    assert.equal(second.changed, true)
+
+    const third = scanWorkspaceProgressive({ rootDir: repo, env: { SWARM_STATE_DIR: stateDir } })
+    assert.equal(third.hashed, 0)
+    assert.equal(third.changed, false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('MPW-DISCOVER-MTIME-CACHE-001: invalid prior schema forces changed: true', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mtime-cache-'))
+  try {
+    const repo = join(dir, 'repo')
+    const stateDir = join(dir, 'state')
+    mkdirSync(repo, { recursive: true })
+    writeFileSync(join(repo, 'a.js'), 'export const a = 1\n', 'utf8')
+
+    const paths = statePaths({ SWARM_STATE_DIR: stateDir })
+    mkdirSync(dirname(paths.workspaceIndexPath), { recursive: true })
+    writeFileSync(paths.workspaceIndexPath, JSON.stringify({ schema: 'bogus/v0', files: {} }))
+
+    const res = scanWorkspaceProgressive({ rootDir: repo, env: { SWARM_STATE_DIR: stateDir } })
+    assert.equal(res.hashed, 1)
+    assert.equal(res.changed, true)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('MPW-DISCOVER-MTIME-CACHE-001: missing prior file count forces changed: true', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mtime-cache-'))
+  try {
+    const repo = join(dir, 'repo')
+    const stateDir = join(dir, 'state')
+    mkdirSync(repo, { recursive: true })
+    writeFileSync(join(repo, 'a.js'), 'export const a = 1\n', 'utf8')
+
+    const first = scanWorkspaceProgressive({ rootDir: repo, env: { SWARM_STATE_DIR: stateDir } })
+    const index = JSON.parse(readFileSync(first.indexPath, 'utf8'))
+    delete index.totalFiles
+    writeFileSync(first.indexPath, JSON.stringify(index))
+
+    const second = scanWorkspaceProgressive({ rootDir: repo, env: { SWARM_STATE_DIR: stateDir } })
+    assert.equal(second.hashed, 0)
+    assert.equal(second.changed, true)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

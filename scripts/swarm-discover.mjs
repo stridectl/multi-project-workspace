@@ -20,7 +20,6 @@ import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { statePaths } from '../scripts/swarm-state-paths.mjs'
 import {
-  WORKSPACE_INDEX_SCHEMA,
   scanExternalProjects,
   scanSplitBrainHazards,
   scanWorkspaceProgressive
@@ -60,17 +59,13 @@ export function readJsonSafe(path) {
  */
 export function scanWorkspaceIndex({ roots = [], indexPath = null, env = process.env, apply = false } = {}) {
   const path = indexPath || statePaths(env).workspaceIndexPath
-  const prior = readJsonSafe(path)
   const primary = roots.find((r) => r && (typeof r === 'string' || r.path))
   if (!primary) return { ok: true, changed: false, fileCount: 0, path }
   const rootDir = typeof primary === 'string' ? primary : primary.path
   const scanned = scanWorkspaceProgressive({ rootDir, indexPath: path, env, persist: Boolean(apply) })
-  const changed = prior?.schema !== WORKSPACE_INDEX_SCHEMA
-    || scanned.hashed > 0
-    || scanned.totalFiles !== prior?.totalFiles
   return {
     ok: scanned.ok,
-    changed,
+    changed: scanned.changed,
     fileCount: scanned.totalFiles,
     path: scanned.indexPath,
     scanned: scanned.scanned,

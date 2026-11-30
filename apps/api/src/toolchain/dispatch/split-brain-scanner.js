@@ -34,11 +34,15 @@ export function scanWorkspaceProgressive({
   }
   const cachePath = indexPath || statePaths(env).workspaceIndexPath
   let priorFiles = {}
+  let priorSchemaValid = false
+  let priorTotalFiles = null
   if (cachePath && existsSync(cachePath)) {
     try {
       const parsed = JSON.parse(readFileSync(cachePath, 'utf8'))
       if (parsed && parsed.schema === WORKSPACE_INDEX_SCHEMA && parsed.files) {
         priorFiles = parsed.files
+        priorSchemaValid = true
+        if (typeof parsed.totalFiles === 'number') priorTotalFiles = parsed.totalFiles
       }
     } catch {
       priorFiles = {}
@@ -77,6 +81,14 @@ export function scanWorkspaceProgressive({
 
   walk(rootDir, 0)
 
+  // MPW-DISCOVER-MTIME-CACHE-001: all-cache-hit short-circuit. When every file
+  // matched on mtime+size (hashed === 0) and the file count is unchanged, the
+  // workspace is unchanged. Invalid prior schemas and file-count differences
+  // still force `changed: true`.
+  const changed = !priorSchemaValid
+    || hashed > 0
+    || priorTotalFiles !== scanned
+
   const indexDoc = {
     schema: WORKSPACE_INDEX_SCHEMA,
     rootDir,
@@ -87,7 +99,7 @@ export function scanWorkspaceProgressive({
   if (persist && cachePath) {
     protectedWriteFile(cachePath, `${JSON.stringify(indexDoc, null, 2)}\n`)
   }
-  return { ok: true, indexPath: cachePath, scanned, cacheHits, hashed, totalFiles: scanned }
+  return { ok: true, indexPath: cachePath, scanned, cacheHits, hashed, totalFiles: scanned, changed }
 }
 
 /**
