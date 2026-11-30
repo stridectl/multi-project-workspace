@@ -37,6 +37,36 @@ test('swarm-run --plan-only evaluates only the plan gate without requiring build
     assert.equal(out.gates.length, 1)
     assert.equal(out.gates[0].gate, 'plan')
     assert.ok(!out.gates.some((g) => g.gate === 'build'))
+    assert.deepEqual(out.review, { verdict: 'NOT_RUN', reason: 'plan_only_mode' })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('swarm-run without --plan-only still fails closed when --review-output is omitted', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-review-failclosed-'))
+  try {
+    const registry = join(dir, 'swarm-sessions.json')
+    writeFileSync(registry, JSON.stringify({ sessions: [], quotaObservations: [], providerObservations: [] }), 'utf8')
+    const res = spawnSync(
+      process.execPath,
+      [
+        SWARM_RUN,
+        '--registry', registry,
+        '--repository', 'stridectl',
+        '--work-item', 'STRIDECTL-M03-BUILD',
+        '--state-dir', dir,
+        '--plan-cli', 'opencode',
+        '--plan-model', 'opencode/deepseek-v4.1-flash-free',
+        '--plan-prompt', 'Audit adapters',
+        '--dry-run',
+        '--json'
+      ],
+      { encoding: 'utf8' }
+    )
+    assert.equal(res.status, 2)
+    const out = JSON.parse(res.stdout)
+    assert.deepEqual(out.review, { verdict: 'REJECT', reason: 'no_review_output_supplied' })
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

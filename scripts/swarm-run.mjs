@@ -340,8 +340,12 @@ async function main() {
     if (opts.execute && outcome.outcome && outcome.outcome !== 'succeeded') break
   }
 
-  // Review gate: fail-closed. Only --review-output is trusted; a missing file is REJECT.
-  let review = { verdict: 'REJECT', reason: 'no_review_output_supplied' }
+  // Review gate: fail-closed for build/full runs. Standalone --plan-only ticks record
+  // NOT_RUN when no --review-output is supplied so a successful plan is not misclassified
+  // as a failed review; subsequent build ticks still require independent ACCEPT.
+  let review = opts['plan-only']
+    ? { verdict: 'NOT_RUN', reason: 'plan_only_mode' }
+    : { verdict: 'REJECT', reason: 'no_review_output_supplied' }
   if (opts['review-output']) {
     try {
       review = parseVerdict(readFileSync(resolve(opts['review-output']), 'utf8'))
@@ -383,7 +387,9 @@ async function main() {
   }
 
   const planExit = exitCodeForPlans(results.filter((r) => r.action))
-  const reviewExit = review.verdict === 'ACCEPT' ? 0 : review.verdict === 'DEFER' ? 3 : 2
+  const reviewExit = review.verdict === 'ACCEPT' || (opts['plan-only'] && review.verdict === 'NOT_RUN')
+    ? 0
+    : review.verdict === 'DEFER' ? 3 : 2
   process.exit(Math.max(planExit, reviewExit))
 }
 
