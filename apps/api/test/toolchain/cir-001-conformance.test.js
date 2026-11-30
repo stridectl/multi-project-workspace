@@ -1,10 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { generateKeyPairSync, sign } from 'node:crypto'
 import {
   jcs,
   sha256Hex,
   computeRecordSha256,
   validateHashChain,
+  validateCurrentChain,
   normalizeAlias,
   validateRenderProfile,
   validateExclusions,
@@ -14,6 +16,77 @@ import {
   detectOpenConflicts,
   resolveById
 } from '../../src/toolchain/dispatch/cir-registry.js'
+
+function makeRecord(id, version, previous = null) {
+  const base = {
+    id,
+    type: 'concept',
+    version,
+    supersedesId: version === 1 ? null : id,
+    previousVersionHash: previous?.recordSha256 ?? null,
+    name: `Record ${version}`
+  }
+  return { ...base, recordSha256: computeRecordSha256(base) }
+}
+
+function proof(payload, privateKey) {
+  return sign(null, Buffer.from(jcs(payload)), privateKey).toString('base64url')
+}
+
+function makeCheckpoint({ id, seq, head, previous = null, keyId, privateKey, signedAt = '2026-01-01T00:00:00.000Z' }) {
+  const checkpoint = {
+    checkpointDomain: 'cir/v1.1-checkpoint',
+    logicalId: id,
+    checkpointSeq: seq,
+    expectedHeadVersion: head.version,
+    expectedHeadSha256: head.recordSha256,
+    previousCheckpointSha256: previous?.checkpointSha256 ?? null,
+    signedAt,
+    trustKeyId: keyId
+  }
+  checkpoint.trustProof = proof(checkpoint, privateKey)
+  checkpoint.checkpointSha256 = sha256Hex(jcs(checkpoint))
+  return checkpoint
+}
+
+function makeAnchor({ id, checkpoint, epoch, keyId, privateKey }) {
+  const anchor = {
+    anchorDomain: 'cir/v1.1-anchor',
+    logicalId: id,
+    expectedCheckpointSeq: checkpoint.checkpointSeq,
+    expectedCheckpointSha256: checkpoint.checkpointSha256,
+    anchorEpoch: epoch,
+    trustKeyId: keyId
+  }
+  anchor.trustProof = proof(anchor, privateKey)
+  anchor.anchorSha256 = sha256Hex(jcs(anchor))
+  return anchor
+}
+
+function makeCurrentChainFixture({ headVersion = 1, checkpointHeadVersion = headVersion } = {}) {
+  const id = 'CONCEPT-TRUSTED'
+  const keys = generateKeyPairSync('ed25519')
+  const registry = {
+    keys: {
+      'active-1': { status: 'active', publicKey: keys.publicKey, validFrom: '2025-01-01T00:00:00.000Z' }
+    },
+    anchorStates: {}
+  }
+  const records = [makeRecord(id, 1)]
+  for (let version = 2; version <= headVersion; version++) {
+    records.push(makeRecord(id, version, records[records.length - 1]))
+  }
+  const expectedHead = headVersion === checkpointHeadVersion
+    ? records.at(-1)
+    : { version: checkpointHeadVersion, recordSha256: 'a'.repeat(64) }
+  const checkpoint = makeCheckpoint({
+    id, seq: 1, head: expectedHead, keyId: 'active-1', privateKey: keys.privateKey
+  })
+  const anchor = makeAnchor({
+    id, checkpoint, epoch: 1, keyId: 'active-1', privateKey: keys.privateKey
+  })
+  return { id, keys, registry, records, checkpoint, anchor }
+}
 
 test('CIR-001 D1/D2: JCS hash-chain validation detects tampering, gaps, broken links, and invalid genesis', () => {
   const v1Base = { id: 'CONCEPT-1', type: 'concept', version: 1, supersedesId: null, previousVersionHash: null, name: 'CACL' }
@@ -27,7 +100,144 @@ test('CIR-001 D1/D2: JCS hash-chain validation detects tampering, gaps, broken l
   const v3 = { ...v3Base, recordSha256: computeRecordSha256(v3Base) }
   assert.equal(validateHashChain([v1, v3]).error, 'ERR_MISSING_VERSION')
   assert.equal(validateHashChain([v1, { ...v2Base, previousVersionHash: '0'.repeat(64), recordSha256: computeRecordSha256({ ...v2Base, previousVersionHash: '0'.repeat(64) }) }]).error, 'ERR_BROKEN_CHAIN')
+  const invalidGenesisBase = { ...v2Base, previousVersionHash: null }
+  assert.equal(validateHashChain([v1, { ...invalidGenesisBase, recordSha256: computeRecordSha256(invalidGenesisBase) }]).error, 'ERR_INVALID_GENESIS')
   assert.equal(validateHashChain([{ ...v1Base, supersedesId: 'OTHER', recordSha256: computeRecordSha256({ ...v1Base, supersedesId: 'OTHER' }) }]).error, 'ERR_INVALID_GENESIS')
+})
+
+test('CIR-001 D2-R1: current chain accepts active signatures and checkpoints only the computed head', () => {
+  const fixture = makeCurrentChainFixture({ headVersion: 2 })
+  const result = validateCurrentChain(
+    fixture.id, fixture.records, [fixture.checkpoint], fixture.anchor, fixture.registry
+  )
+
+  assert.equal(result.ok, true)
+  assert.equal(result.head.version, 2)
+  assert.equal(fixture.registry.anchorStates[fixture.id].highestAcceptedAnchorEpoch, 1)
+
+  const mismatch = makeCurrentChainFixture({ headVersion: 1, checkpointHeadVersion: 2 })
+  assert.equal(
+    validateCurrentChain(mismatch.id, mismatch.records, [mismatch.checkpoint], mismatch.anchor, mismatch.registry).error,
+    'ERR_HEAD_CHECKPOINT_MISMATCH'
+  )
+})
+
+test('CIR-001 D2-R1: anchor domain, signatures, and anchor epoch fail closed', () => {
+  const fixture = makeCurrentChainFixture()
+  const wrongDomain = { ...fixture.anchor, anchorDomain: 'cir/v1.1-checkpoint' }
+  assert.equal(
+    validateCurrentChain(fixture.id, fixture.records, [fixture.checkpoint], wrongDomain, fixture.registry).error,
+    'ERR_UNTRUSTED_CHECKPOINT'
+  )
+
+  assert.equal(
+    validateCurrentChain(fixture.id, fixture.records, [{ ...fixture.checkpoint, trustProof: 'invalid' }], fixture.anchor, fixture.registry).error,
+    'ERR_UNTRUSTED_CHECKPOINT'
+  )
+
+  assert.equal(
+    validateCurrentChain(fixture.id, fixture.records, [fixture.checkpoint], fixture.anchor, fixture.registry).ok,
+    true
+  )
+  assert.equal(
+    validateCurrentChain(fixture.id, fixture.records, [fixture.checkpoint], fixture.anchor, fixture.registry).ok,
+    true
+  )
+  const currentOlderEpoch = makeAnchor({
+    id: fixture.id,
+    checkpoint: fixture.checkpoint,
+    epoch: 1,
+    keyId: 'active-1',
+    privateKey: fixture.keys.privateKey
+  })
+  const newer = makeAnchor({
+    id: fixture.id,
+    checkpoint: fixture.checkpoint,
+    epoch: 2,
+    keyId: 'active-1',
+    privateKey: fixture.keys.privateKey
+  })
+  assert.equal(
+    validateCurrentChain(fixture.id, fixture.records, [fixture.checkpoint], newer, fixture.registry).ok,
+    true
+  )
+  const conflictingSameEpoch = {
+    ...newer,
+    expectedCheckpointSha256: 'b'.repeat(64)
+  }
+  conflictingSameEpoch.trustProof = proof({
+    anchorDomain: conflictingSameEpoch.anchorDomain,
+    logicalId: conflictingSameEpoch.logicalId,
+    expectedCheckpointSeq: conflictingSameEpoch.expectedCheckpointSeq,
+    expectedCheckpointSha256: conflictingSameEpoch.expectedCheckpointSha256,
+    anchorEpoch: conflictingSameEpoch.anchorEpoch,
+    trustKeyId: conflictingSameEpoch.trustKeyId
+  }, fixture.keys.privateKey)
+  conflictingSameEpoch.anchorSha256 = sha256Hex(jcs(Object.fromEntries(
+    Object.entries(conflictingSameEpoch).filter(([field]) => field !== 'anchorSha256')
+  )))
+  assert.equal(
+    validateCurrentChain(fixture.id, fixture.records, [fixture.checkpoint], conflictingSameEpoch, fixture.registry).error,
+    'ERR_STALE_ANCHOR'
+  )
+  assert.equal(
+    validateCurrentChain(fixture.id, fixture.records, [fixture.checkpoint], currentOlderEpoch, fixture.registry).error,
+    'ERR_STALE_ANCHOR'
+  )
+})
+
+test('CIR-001 D2-R1: retired keys are limited to issued historical checkpoints and compromised keys are rejected', () => {
+  const id = 'CONCEPT-ROTATED-KEY'
+  const retired = generateKeyPairSync('ed25519')
+  const active = generateKeyPairSync('ed25519')
+  const authority = generateKeyPairSync('ed25519')
+  const record1 = makeRecord(id, 1)
+  const record2 = makeRecord(id, 2, record1)
+  const checkpoint1 = makeCheckpoint({
+    id, seq: 1, head: record1, keyId: 'retired-1', privateKey: retired.privateKey,
+    signedAt: '2024-01-01T00:00:00.000Z'
+  })
+  const checkpoint2 = makeCheckpoint({
+    id, seq: 2, head: record2, previous: checkpoint1, keyId: 'active-1', privateKey: active.privateKey
+  })
+  const issuance = {
+    issuanceDomain: 'cir/v1.1-issuance',
+    logicalId: id,
+    checkpointSeq: checkpoint1.checkpointSeq,
+    checkpointSha256: checkpoint1.checkpointSha256,
+    trustKeyId: checkpoint1.trustKeyId,
+    signedAt: checkpoint1.signedAt,
+    issuanceSequence: 1,
+    authorityKeyId: 'authority-1'
+  }
+  issuance.anchorAuthorityProof = proof(issuance, authority.privateKey)
+  const registry = {
+    keys: {
+      'retired-1': { status: 'retired', publicKey: retired.publicKey, validFrom: '2023-01-01T00:00:00.000Z', retiredAt: '2025-01-01T00:00:00.000Z' },
+      'active-1': { status: 'active', publicKey: active.publicKey, validFrom: '2025-01-01T00:00:00.000Z' },
+      'authority-1': { status: 'active', publicKey: authority.publicKey, validFrom: '2023-01-01T00:00:00.000Z' }
+    },
+    issuanceRecords: [issuance],
+    anchorStates: {}
+  }
+  const anchor = makeAnchor({
+    id, checkpoint: checkpoint2, epoch: 1, keyId: 'active-1', privateKey: active.privateKey
+  })
+  assert.equal(validateCurrentChain(id, [record1, record2], [checkpoint1, checkpoint2], anchor, registry).ok, true)
+
+  const compromisedRegistry = {
+    keys: {
+      'retired-1': { status: 'revoked_compromised', publicKey: retired.publicKey },
+      'active-1': registry.keys['active-1'],
+      'authority-1': registry.keys['authority-1']
+    },
+    issuanceRecords: [issuance],
+    anchorStates: {}
+  }
+  assert.equal(
+    validateCurrentChain(id, [record1, record2], [checkpoint1, checkpoint2], anchor, compromisedRegistry).error,
+    'ERR_UNTRUSTED_CHECKPOINT'
+  )
 })
 
 test('CIR-001 D2: Unicode NFKC alias normalization and unpaired surrogate rejection', () => {

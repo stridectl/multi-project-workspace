@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, createHmac, timingSafeEqual, verify } from 'node:crypto'
 
 /**
  * RFC 8785 JCS-compatible canonical JSON serializer for CIR-001 records and manifests.
@@ -33,6 +33,8 @@ export function validateHashChain(records) {
       return { ok: false, error: 'ERR_INVALID_GENESIS' }
     }
     if (r.version > 1) {
+      if (r.previousVersionHash === null) return { ok: false, error: 'ERR_INVALID_GENESIS' }
+      if (r.supersedesId === null) return { ok: false, error: 'ERR_INVALID_SUPERSEDES' }
       const prev = sorted[i - 1]
       if (r.version === prev.version) return { ok: false, error: 'ERR_DUPLICATE_VERSION' }
       if (r.version !== prev.version + 1) return { ok: false, error: 'ERR_MISSING_VERSION' }
@@ -41,6 +43,247 @@ export function validateHashChain(records) {
     }
   }
   return { ok: true, head: sorted[sorted.length - 1] }
+}
+
+function proofPayload(record, fields) {
+  return Object.fromEntries(fields.map((field) => [field, record[field]]))
+}
+
+function lookupTrustKey(registry, keyId) {
+  const keys = registry?.keys ?? registry
+  if (keys instanceof Map) return keys.get(keyId)
+  if (Array.isArray(keys)) return keys.find((key) => key?.trustKeyId === keyId || key?.keyId === keyId || key?.id === keyId)
+  return keys && typeof keys === 'object' ? keys[keyId] : undefined
+}
+
+function decodeProof(proof) {
+  if (typeof proof !== 'string' || proof.length === 0) return null
+  if (/^[0-9a-f]{64}$/i.test(proof)) return Buffer.from(proof, 'hex')
+  if (!/^[A-Za-z0-9_-]+$/.test(proof)) return null
+  const decoded = Buffer.from(proof, 'base64url')
+  return decoded.length > 0 && decoded.toString('base64url') === proof ? decoded : null
+}
+
+function verifyTrustProof(payload, proof, key) {
+  const signature = decodeProof(proof)
+  if (!signature) return false
+  const bytes = Buffer.from(jcs(payload), 'utf8')
+  const hmacSecret = key?.hmacSecret ?? key?.secret
+  if (hmacSecret !== undefined) {
+    try {
+      const digest = createHmac('sha256', hmacSecret).update(bytes).digest()
+      return signature.length === digest.length && timingSafeEqual(signature, digest)
+    } catch {
+      return false
+    }
+  }
+  const publicKey = key?.publicKey ?? key?.key
+  if (!publicKey) return false
+  try {
+    return verify(key?.hashAlgorithm ?? null, bytes, publicKey, signature)
+  } catch {
+    return false
+  }
+}
+
+function keyCanVerify(key, signedAt, historical = false) {
+  if (!key || !['active', 'retired', 'revoked_compromised'].includes(key.status)) return false
+  if (key.status === 'revoked_compromised') return false
+  const signedTime = Date.parse(signedAt)
+  const validFrom = Date.parse(key.validFrom)
+  if (!Number.isFinite(signedTime) || !Number.isFinite(validFrom) || signedTime < validFrom) return false
+  if (key.status === 'active') return true
+  return historical && key.retiredAt && Number.isFinite(Date.parse(key.retiredAt)) &&
+    signedTime < Date.parse(key.retiredAt)
+}
+
+const ANCHOR_FIELDS = ['anchorDomain', 'logicalId', 'expectedCheckpointSeq', 'expectedCheckpointSha256', 'anchorEpoch', 'trustKeyId']
+const CHECKPOINT_FIELDS = ['checkpointDomain', 'logicalId', 'checkpointSeq', 'expectedHeadVersion', 'expectedHeadSha256', 'previousCheckpointSha256', 'signedAt', 'trustKeyId']
+const ISSUANCE_FIELDS = ['issuanceDomain', 'logicalId', 'checkpointSeq', 'checkpointSha256', 'trustKeyId', 'signedAt', 'issuanceSequence', 'authorityKeyId']
+
+function validateRetiredCheckpoint(checkpoint, key, registry) {
+  const issuanceRecords = registry?.issuanceRecords || []
+  if (!Array.isArray(issuanceRecords)) return false
+  const issuance = issuanceRecords.find((record) =>
+    record?.logicalId === checkpoint.logicalId &&
+    record?.checkpointSeq === checkpoint.checkpointSeq &&
+    record?.checkpointSha256 === checkpoint.checkpointSha256 &&
+    record?.trustKeyId === checkpoint.trustKeyId &&
+    record?.signedAt === checkpoint.signedAt
+  )
+  if (!issuance || issuance.issuanceDomain !== 'cir/v1.1-issuance' ||
+      !Number.isSafeInteger(issuance.issuanceSequence) || issuance.issuanceSequence < 1 ||
+      !keyCanVerify(key, checkpoint.signedAt, true) ||
+      Date.parse(checkpoint.signedAt) >= Date.parse(key.retiredAt)) return false
+
+  const authority = lookupTrustKey(registry, issuance.authorityKeyId)
+  if (authority?.status !== 'active' || !keyCanVerify(authority, issuance.signedAt) || !verifyTrustProof(
+    proofPayload(issuance, ISSUANCE_FIELDS),
+    issuance.anchorAuthorityProof,
+    authority
+  )) return false
+
+  const validSequences = issuanceRecords
+    .filter((record) => record?.logicalId === checkpoint.logicalId)
+    .map((record) => record.issuanceSequence)
+  return validSequences.every(Number.isSafeInteger) &&
+    validSequences.every((sequence, index) => index === 0 || sequence > validSequences[index - 1])
+}
+
+/**
+ * CIR-001 D2-R1: Validate the current record chain against an independently anchored checkpoint log.
+ * trustKeyRegistry may include mutable verifier state as `anchorStates`, keyed by logicalId.
+ */
+export function validateCurrentChain(id, records, checkpointLogForId, trustedLogHeadAnchor, trustKeyRegistry) {
+  if (!Array.isArray(checkpointLogForId) || checkpointLogForId.length === 0) {
+    return { ok: false, error: 'ERR_MISSING_HEAD_CHECKPOINT' }
+  }
+  if (!trustedLogHeadAnchor) return { ok: false, error: 'ERR_MISSING_HEAD_CHECKPOINT' }
+
+  const anchor = trustedLogHeadAnchor
+  if (anchor.anchorDomain !== 'cir/v1.1-anchor' || anchor.logicalId !== id ||
+      !Number.isSafeInteger(anchor.expectedCheckpointSeq) || anchor.expectedCheckpointSeq < 1 ||
+      !Number.isSafeInteger(anchor.anchorEpoch) || anchor.anchorEpoch < 1 ||
+      !/^[0-9a-f]{64}$/.test(anchor.expectedCheckpointSha256 || '') ||
+      anchor.anchorSha256 !== sha256Hex(jcs(Object.fromEntries(
+        Object.entries(anchor).filter(([field]) => field !== 'anchorSha256')
+      )))) {
+    return { ok: false, error: 'ERR_UNTRUSTED_CHECKPOINT' }
+  }
+  const anchorKey = lookupTrustKey(trustKeyRegistry, anchor.trustKeyId)
+  if (anchorKey?.status !== 'active' || !Number.isFinite(Date.parse(anchorKey.validFrom)) ||
+      !verifyTrustProof(proofPayload(anchor, ANCHOR_FIELDS), anchor.trustProof, anchorKey)) {
+    return { ok: false, error: 'ERR_UNTRUSTED_CHECKPOINT' }
+  }
+
+  const stateStore = trustKeyRegistry?.anchorStates
+  if (trustKeyRegistry && Object.hasOwn(trustKeyRegistry, 'anchorStates') &&
+      (!stateStore || typeof stateStore !== 'object' || Array.isArray(stateStore))) {
+    return { ok: false, error: 'ERR_ANCHOR_STATE_UNTRUSTED' }
+  }
+  const prior = stateStore?.[id]
+  if (prior !== undefined && (!prior || prior.logicalId !== id ||
+      !Number.isSafeInteger(prior.highestAcceptedAnchorEpoch) ||
+      !Number.isSafeInteger(prior.acceptedCheckpointSeq) ||
+      !Number.isSafeInteger(prior.acceptedRegistryHeadVersion) ||
+      !/^[0-9a-f]{64}$/.test(prior.acceptedAnchorSha256 || '') ||
+      !/^[0-9a-f]{64}$/.test(prior.acceptedCheckpointSha256 || '') ||
+      !/^[0-9a-f]{64}$/.test(prior.acceptedRegistryHeadSha256 || ''))) {
+    return { ok: false, error: 'ERR_ANCHOR_STATE_UNTRUSTED' }
+  }
+  if (prior && (anchor.anchorEpoch < prior.highestAcceptedAnchorEpoch ||
+      (anchor.anchorEpoch === prior.highestAcceptedAnchorEpoch &&
+        anchor.anchorSha256 !== prior.acceptedAnchorSha256))) {
+    return { ok: false, error: 'ERR_STALE_ANCHOR' }
+  }
+
+  if (checkpointLogForId.some((checkpoint) => !checkpoint || typeof checkpoint !== 'object')) {
+    return { ok: false, error: 'ERR_UNTRUSTED_CHECKPOINT' }
+  }
+  const sortedCheckpoints = [...checkpointLogForId].sort((a, b) => a.checkpointSeq - b.checkpointSeq)
+  if (sortedCheckpoints.length !== anchor.expectedCheckpointSeq) {
+    return { ok: false, error: 'ERR_CHECKPOINT_ANCHOR_MISMATCH' }
+  }
+  for (let index = 0; index < sortedCheckpoints.length; index++) {
+    const checkpoint = sortedCheckpoints[index]
+    if (!checkpoint || checkpoint.logicalId !== id ||
+        checkpoint.checkpointDomain !== 'cir/v1.1-checkpoint' ||
+        checkpoint.checkpointSeq !== index + 1 ||
+        !Number.isSafeInteger(checkpoint.expectedHeadVersion) || checkpoint.expectedHeadVersion < 1 ||
+        !/^[0-9a-f]{64}$/.test(checkpoint.expectedHeadSha256 || '') ||
+        (index === 0 ? checkpoint.previousCheckpointSha256 !== null :
+          checkpoint.previousCheckpointSha256 !== sortedCheckpoints[index - 1].checkpointSha256) ||
+        checkpoint.checkpointSha256 !== sha256Hex(jcs(Object.fromEntries(
+          Object.entries(checkpoint).filter(([field]) => field !== 'checkpointSha256')
+        )))) {
+      return { ok: false, error: 'ERR_UNTRUSTED_CHECKPOINT' }
+    }
+
+    const checkpointKey = lookupTrustKey(trustKeyRegistry, checkpoint.trustKeyId)
+    const isCurrent = index === sortedCheckpoints.length - 1
+    const signedPayload = proofPayload(checkpoint, CHECKPOINT_FIELDS)
+    const trusted = checkpointKey?.status === 'active'
+      ? keyCanVerify(checkpointKey, checkpoint.signedAt) &&
+        verifyTrustProof(signedPayload, checkpoint.trustProof, checkpointKey)
+      : !isCurrent && checkpointKey?.status === 'retired' &&
+        validateRetiredCheckpoint(checkpoint, checkpointKey, trustKeyRegistry) &&
+        verifyTrustProof(signedPayload, checkpoint.trustProof, checkpointKey)
+    if (!trusted) return { ok: false, error: 'ERR_UNTRUSTED_CHECKPOINT' }
+
+    if (index > 0) {
+      const previous = sortedCheckpoints[index - 1]
+      if (checkpoint.expectedHeadVersion < previous.expectedHeadVersion ||
+          (checkpoint.expectedHeadVersion === previous.expectedHeadVersion &&
+            checkpoint.expectedHeadSha256 !== previous.expectedHeadSha256)) {
+        return { ok: false, error: 'ERR_HEAD_CHECKPOINT_ROLLBACK' }
+      }
+    }
+  }
+
+  const latest = sortedCheckpoints[sortedCheckpoints.length - 1]
+  if (latest.checkpointSeq !== anchor.expectedCheckpointSeq ||
+      latest.checkpointSha256 !== anchor.expectedCheckpointSha256) {
+    return { ok: false, error: 'ERR_CHECKPOINT_ANCHOR_MISMATCH' }
+  }
+
+  if (prior) {
+    if (anchor.anchorEpoch === prior.highestAcceptedAnchorEpoch &&
+        (latest.checkpointSeq !== prior.acceptedCheckpointSeq ||
+          latest.checkpointSha256 !== prior.acceptedCheckpointSha256 ||
+          latest.expectedHeadVersion !== prior.acceptedRegistryHeadVersion ||
+          latest.expectedHeadSha256 !== prior.acceptedRegistryHeadSha256)) {
+      return { ok: false, error: 'ERR_ANCHOR_STATE_UNTRUSTED' }
+    }
+    if (anchor.anchorEpoch > prior.highestAcceptedAnchorEpoch &&
+        (latest.checkpointSeq < prior.acceptedCheckpointSeq ||
+          (latest.checkpointSeq === prior.acceptedCheckpointSeq &&
+            latest.checkpointSha256 !== prior.acceptedCheckpointSha256) ||
+          latest.expectedHeadVersion < prior.acceptedRegistryHeadVersion ||
+          (latest.expectedHeadVersion === prior.acceptedRegistryHeadVersion &&
+            latest.expectedHeadSha256 !== prior.acceptedRegistryHeadSha256))) {
+      return { ok: false, error: 'ERR_HEAD_CHECKPOINT_ROLLBACK' }
+    }
+  }
+
+  if (!Array.isArray(records) || records.some((record) => record?.id !== id)) {
+    return { ok: false, error: 'ERR_NOT_FOUND' }
+  }
+  const versions = records.map((record) => record.version)
+  if (versions.some((version) => !Number.isSafeInteger(version) || version < 1)) {
+    return { ok: false, error: 'ERR_INVALID_GENESIS' }
+  }
+  if (new Set(versions).size !== versions.length) {
+    return { ok: false, error: 'ERR_DUPLICATE_VERSION' }
+  }
+  const chain = validateHashChain(records)
+  if (!chain.ok) return chain
+  if (chain.head.version !== latest.expectedHeadVersion ||
+      chain.head.recordSha256 !== latest.expectedHeadSha256) {
+    return { ok: false, error: 'ERR_HEAD_CHECKPOINT_MISMATCH' }
+  }
+
+  if (trustKeyRegistry && typeof trustKeyRegistry === 'object') {
+    try {
+      trustKeyRegistry.anchorStates = {
+        ...(trustKeyRegistry.anchorStates || {}),
+        [id]: {
+          logicalId: id,
+          highestAcceptedAnchorEpoch: anchor.anchorEpoch,
+          acceptedAnchorSha256: anchor.anchorSha256,
+          acceptedCheckpointSeq: latest.checkpointSeq,
+          acceptedCheckpointSha256: latest.checkpointSha256,
+          acceptedRegistryHeadVersion: latest.expectedHeadVersion,
+          acceptedRegistryHeadSha256: latest.expectedHeadSha256
+        }
+      }
+    } catch {
+      return { ok: false, error: 'ERR_ANCHOR_STATE_UNTRUSTED' }
+    }
+  } else {
+    return { ok: false, error: 'ERR_ANCHOR_STATE_UNTRUSTED' }
+  }
+
+  return { ok: true, head: chain.head, checkpoint: latest, anchor }
 }
 
 /**
