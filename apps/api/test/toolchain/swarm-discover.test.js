@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { discoverCandidates, syncDiscoveredToQueue } from '../../../../scripts/swarm-discover.mjs'
+import { discoverCandidates, discoverGithubIssues, syncDiscoveredToQueue } from '../../../../scripts/swarm-discover.mjs'
 import { readQueue, selectNextTask } from '../../src/toolchain/dispatch/job-queue.js'
 
 test('discoverCandidates emits disc-unpushed-commits only when unpushed commits exist', () => {
@@ -67,6 +67,101 @@ test('discoverCandidates ranks seed tasks and syncDiscoveredToQueue deduplicates
 
     const next = selectNextTask(readQueue(dir))
     assert.strictEqual(next.taskId, 'task-high')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('discoverGithubIssues fails closed on non-github remote, missing gh, and bad output', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-discover-gh-'))
+  const runGit = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' })
+  try {
+    runGit('init', '-q')
+    runGit('remote', 'add', 'origin', 'https://gitlab.com/example/repo.git')
+    assert.deepStrictEqual(discoverGithubIssues({ repoDir: dir, exec: () => 'https://gitlab.com/example/repo.git' }), [])
+
+    // Lookalike host evilgithub.com must be rejected (host must be exactly github.com).
+    runGit('remote', 'set-url', 'origin', 'https://evilgithub.com/example/repo.git')
+    assert.deepStrictEqual(discoverGithubIssues({ repoDir: dir, exec: () => 'https://evilgithub.com/example/repo.git' }), [])
+    runGit('remote', 'set-url', 'origin', 'git@evilgithub.com:example/repo.git')
+    assert.deepStrictEqual(discoverGithubIssues({ repoDir: dir, exec: () => 'git@evilgithub.com:example/repo.git' }), [])
+    runGit('remote', 'set-url', 'origin', 'ssh://git@evilgithub.com/example/repo.git')
+    assert.deepStrictEqual(discoverGithubIssues({ repoDir: dir, exec: () => 'ssh://git@evilgithub.com/example/repo.git' }), [])
+
+    runGit('remote', 'set-url', 'origin', 'git@github.com:example/repo.git')
+    const ghUnavailable = () => { throw new Error('spawn gh ENOENT') }
+    assert.deepStrictEqual(discoverGithubIssues({ repoDir: dir, exec: ghUnavailable }), [])
+
+    const badJson = () => '<html>gh exploded</html>'
+    assert.deepStrictEqual(discoverGithubIssues({ repoDir: dir, exec: badJson }), [])
+
+    const noRepo = () => { throw new Error('fatal: not a git repository') }
+    assert.deepStrictEqual(discoverGithubIssues({ repoDir: join(dir, 'missing'), exec: noRepo }), [])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('discoverGithubIssues maps gh JSON output to disc-issue-<number> candidates', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-discover-gh-map-'))
+  try {
+    const ghJson = JSON.stringify([
+      { number: 42, title: 'Fix dispatcher lock', labels: [{ name: 'bug' }, { name: 'P1' }], url: 'https://github.com/example/repo/issues/42' },
+      { number: 7, title: 'Add docs', labels: [], url: 'https://github.com/example/repo/issues/7' },
+      { number: 'bogus', title: 'skipped', labels: [], url: '' }
+    ])
+    const ghExec = (cmd, args) => {
+      if (cmd === 'git') return 'git@github.com:example/repo.git\n'
+      assert.strictEqual(cmd, 'gh')
+      assert.ok(args.includes('--json'))
+      return ghJson
+    }
+    const candidates = discoverCandidates({
+      repoDir: dir,
+      splitBrain: false,
+      githubIssues: true,
+      ghExec
+    })
+    const issue42 = candidates.find((c) => c.taskId === 'disc-issue-42')
+    assert.ok(issue42, 'expected disc-issue-42 candidate')
+    assert.strictEqual(issue42.source, 'github_issue')
+    assert.ok(issue42.summary.includes('Fix dispatcher lock'))
+    assert.ok(issue42.summary.includes('bug, P1'))
+    assert.strictEqual(issue42.url, 'https://github.com/example/repo/issues/42')
+    assert.deepStrictEqual(issue42.jobs.map((j) => j.type), ['plan', 'build', 'review'])
+    assert.ok(candidates.find((c) => c.taskId === 'disc-issue-7'))
+    assert.ok(!candidates.some((c) => c.taskId.startsWith('disc-issue-') && !/^disc-issue-\d+$/.test(c.taskId)))
+
+    // Explicit array bypasses gh entirely.
+    const direct = discoverCandidates({
+      repoDir: dir,
+      splitBrain: false,
+      githubIssues: [{ number: 9, title: 'Direct issue', labels: ['triage'], url: 'u' }]
+    })
+    assert.strictEqual(direct.find((c) => c.taskId === 'disc-issue-9').summary, 'Direct issue [triage]')
+
+    // Explicit array entries with malformed issue numbers are skipped, not coerced.
+    const malformed = discoverCandidates({
+      repoDir: dir,
+      splitBrain: false,
+      githubIssues: [
+        { number: 'bogus', title: 'string number' },
+        { number: 3.5, title: 'float number' },
+        { number: 0, title: 'zero' },
+        { number: -2, title: 'negative' },
+        { number: 12, title: 'Valid issue' }
+      ]
+    })
+    assert.ok(!malformed.some((c) => c.taskId.startsWith('disc-issue-') && c.taskId !== 'disc-issue-12'))
+    assert.ok(malformed.find((c) => c.taskId === 'disc-issue-12'))
+
+    // githubIssues: false skips discovery.
+    const off = discoverCandidates({ repoDir: dir, splitBrain: false, githubIssues: false, ghExec })
+    assert.ok(!off.some((c) => c.taskId.startsWith('disc-issue-')))
+
+    // Default exec against a non-GitHub temp repo must not fail (or emit issues).
+    const plain = discoverCandidates({ repoDir: dir, splitBrain: false })
+    assert.ok(!plain.some((c) => c.taskId.startsWith('disc-issue-')))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

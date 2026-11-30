@@ -143,6 +143,66 @@ export function discoverExternalRoots({ externalRoots = [], env = process.env } 
   return { candidates, inventories, candidateCount: candidates.length }
 }
 
+/**
+ * Parse a git remote URL and return true only when the host is exactly
+ * github.com. Supports https://github.com/owner/repo, ssh://git@github.com/...,
+ * and scp-style git@github.com:owner/repo. Rejects lookalike hosts such as
+ * evilgithub.com.
+ */
+export function isGithubRemote(remoteUrl) {
+  if (typeof remoteUrl !== 'string' || !remoteUrl.trim()) return false
+  const url = remoteUrl.trim()
+  // scp-style: [user@]host:path (no scheme)
+  const scpMatch = /^(?:[^@/]+@)?([^/:]+):(?![/]).+$/.exec(url)
+  if (scpMatch) return scpMatch[1].toLowerCase() === 'github.com'
+  try {
+    const parsed = new URL(url)
+    return parsed.hostname.toLowerCase() === 'github.com'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * GitHub Issues discovery. Queries open issues via `gh issue list` and maps each
+ * into a disc-issue-<number> candidate. Fails closed: any missing gh binary,
+ * timeout, non-github remote or malformed output yields an empty list rather
+ * than an error, so discovery never breaks on repos without GitHub.
+ */
+export function discoverGithubIssues({ repoDir = process.cwd(), maxIssues = 10, exec = execFileSync } = {}) {
+  if (!repoDir || !maxIssues || maxIssues < 1) return []
+  let remoteUrl = ''
+  try {
+    remoteUrl = exec('git', ['-C', repoDir, 'remote', 'get-url', 'origin'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 5000
+    }).trim()
+  } catch {
+    return []
+  }
+  if (!isGithubRemote(remoteUrl)) return []
+  let raw = ''
+  try {
+    raw = exec('gh', [
+      'issue', 'list',
+      '--state', 'open',
+      '--limit', String(Math.floor(maxIssues)),
+      '--json', 'number,title,labels,url'
+    ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 15000, cwd: repoDir })
+  } catch {
+    return []
+  }
+  let issues
+  try {
+    issues = JSON.parse(raw)
+  } catch {
+    return []
+  }
+  if (!Array.isArray(issues)) return []
+  return issues.filter((i) => i && Number.isFinite(i.number))
+}
+
 function safeGit(repoDir, args) {
   try {
     return execFileSync('git', ['-C', repoDir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).trim()
@@ -193,7 +253,10 @@ export function discoverCandidates({
   maxTodos = 5,
   env = process.env,
   splitBrain = true,
-  externalRoots = []
+  externalRoots = [],
+  githubIssues = true,
+  maxIssues = 10,
+  ghExec = execFileSync
 } = {}) {
   const root = resolve(repoDir)
   const candidates = []
@@ -252,6 +315,33 @@ export function discoverCandidates({
         jobs: [{ type: 'plan' }, { type: 'build' }, { type: 'review' }]
       })
     })
+  }
+
+  // GitHub Issues discovery (opt-out via githubIssues: false). Fails closed to
+  // an empty list, so non-GitHub repos add nothing.
+  if (githubIssues !== false) {
+    const issues = Array.isArray(githubIssues)
+      ? githubIssues
+      : discoverGithubIssues({ repoDir: root, maxIssues, exec: ghExec })
+    for (const issue of issues) {
+      const num = issue?.number
+      if (!Number.isInteger(num) || num <= 0) continue
+      const labels = Array.isArray(issue.labels)
+        ? issue.labels.map((l) => (typeof l === 'object' && l ? l.name : String(l))).filter(Boolean)
+        : []
+      candidates.push({
+        taskId: `disc-issue-${num}`,
+        source: 'github_issue',
+        priority: 'P2',
+        blocker: false,
+        costTier: 'local',
+        readOnly: true,
+        labels,
+        url: issue.url || '',
+        summary: `${issue.title || `Issue #${num}`}${labels.length ? ` [${labels.join(', ')}]` : ''}`.slice(0, 160),
+        jobs: [{ type: 'plan' }, { type: 'build' }, { type: 'review' }]
+      })
+    }
   }
 
   for (const s of seedTasks) {
