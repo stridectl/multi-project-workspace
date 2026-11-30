@@ -9,7 +9,9 @@ import {
   validateRenderProfile,
   validateExclusions,
   buildPromptRenderArtifact,
-  replayTranslation
+  replayTranslation,
+  resolveByAlias,
+  detectOpenConflicts
 } from '../../src/toolchain/dispatch/cir-registry.js'
 
 test('CIR-001 D1/D2: JCS hash-chain validation detects tampering, gaps, broken links, and invalid genesis', () => {
@@ -87,4 +89,25 @@ test('CIR-001 D2-R2: fail-closed historical replay rejects missing raw input, by
   const missingPin = replayTranslation(translation, { rawInputs: { 'RAW-1': { rawText } }, recordsById: { 'INTERP-1': [] } })
   assert.equal(missingPin.error, 'ERR_REPLAY_PINNED_REF_FAILED')
   assert.equal(missingPin.cause, 'missing_pinned_record')
+})
+
+test('CIR-001 D2 §4.2-4.5: alias resolution and conflict preservation', () => {
+  const concepts = [
+    { id: 'C-2', version: 1, status: 'verified', name: 'Role Rotation', aliases: ['CACL'] },
+    { id: 'C-1', version: 1, status: 'verified', name: 'Context Asymmetry', aliases: ['CACL'] },
+    { id: 'C-OLD', version: 1, status: 'deprecated', name: 'Old Term', aliases: ['legacy'] }
+  ]
+  assert.equal(resolveByAlias('legacy', concepts).error, 'ERR_ALIAS_NOT_FOUND')
+  const amb = resolveByAlias('  cacl ', concepts)
+  assert.equal(amb.resolutionState, 'ambiguous_alias')
+  assert.deepEqual(amb.matches.map((m) => m.id), ['C-1', 'C-2'])
+
+  const resolvedCase = [{ id: 'I-1', status: 'verified', conflictState: 'resolved_by_case', conflictsWith: ['I-0'], extractedIntents: ['INT-1'], constraints: ['c1'] }]
+  assert.equal(detectOpenConflicts(resolvedCase).hasOpenConflicts, false)
+
+  const incompatible = [
+    { id: 'I-1', status: 'proposed', conflictState: 'none', extractedIntents: ['INT-1'], constraints: ['c1'] },
+    { id: 'I-2', status: 'proposed', conflictState: 'none', extractedIntents: ['INT-2'], constraints: ['c1'] }
+  ]
+  assert.equal(detectOpenConflicts(incompatible).hasOpenConflicts, true)
 })

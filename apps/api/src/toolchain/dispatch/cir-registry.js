@@ -160,3 +160,39 @@ export function replayTranslation(translation, registry) {
   }
   return { ok: true, translation }
 }
+
+/**
+ * D2 §4.2 & §4.4: Deterministic alias resolution over active current concept versions.
+ */
+export function resolveByAlias(alias, concepts) {
+  const key = normalizeAlias(alias)
+  if (!key) return { ok: false, error: 'ERR_ALIAS_NOT_FOUND' }
+  const active = (concepts || []).filter((c) => c.status !== 'deprecated' && c.status !== 'superseded')
+  const matches = active.filter((c) => {
+    const names = [c.name, ...(c.aliases || [])].map((n) => normalizeAlias(n))
+    return names.includes(key)
+  })
+  matches.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : a.version - b.version))
+  if (matches.length === 0) return { ok: false, error: 'ERR_ALIAS_NOT_FOUND' }
+  if (matches.length > 1) return { ok: true, resolutionState: 'ambiguous_alias', matches }
+  return { ok: true, resolutionState: 'resolved', match: matches[0] }
+}
+
+/**
+ * D2 §4.5: Conflict preservation & mechanical incompatibility check.
+ */
+export function detectOpenConflicts(interpretations) {
+  const active = (interpretations || []).filter((i) => i.status !== 'deprecated' && i.status !== 'superseded')
+  if (active.some((i) => i.conflictState === 'open')) return { hasOpenConflicts: true, reason: 'explicit_open_conflict' }
+  if (active.length <= 1) return { hasOpenConflicts: false, reason: null }
+  const sig = (i) => jcs({
+    intents: [...new Set(i.extractedIntents || [])].sort(),
+    constraints: [...new Set((i.constraints || []).map((c) => c.replace(/\s+/g, ' ').trim()))].sort(),
+    blocking: [...new Set((i.ambiguities || []).filter((a) => a.blocking).map((a) => a.id))].sort()
+  })
+  const first = sig(active[0])
+  for (let idx = 1; idx < active.length; idx++) {
+    if (sig(active[idx]) !== first) return { hasOpenConflicts: true, reason: 'mechanically_incompatible' }
+  }
+  return { hasOpenConflicts: false, reason: null }
+}
