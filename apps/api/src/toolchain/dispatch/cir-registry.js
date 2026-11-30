@@ -196,3 +196,31 @@ export function detectOpenConflicts(interpretations) {
   }
   return { hasOpenConflicts: false, reason: null }
 }
+
+/**
+ * D2 §4.3: Exact ID & preferVerified version selection.
+ * verificationState === 'operator_confirmed' is the sole authoritative verification signal.
+ */
+export function resolveById(id, records, { version = null, preferVerified = false } = {}) {
+  const matching = (records || []).filter((r) => r && r.id === id)
+  if (matching.length === 0) return { ok: false, error: 'ERR_NOT_FOUND' }
+  const chain = validateHashChain(matching)
+  if (!chain.ok) return { ok: false, error: chain.error }
+
+  if (version !== null && version !== undefined) {
+    const exact = matching.find((r) => r.version === version)
+    return exact ? { ok: true, record: exact, fallbackToUnverified: false } : { ok: false, error: 'ERR_NOT_FOUND' }
+  }
+
+  const active = matching
+    .filter((r) => r.status !== 'deprecated' && r.status !== 'superseded')
+    .sort((a, b) => b.version - a.version)
+  if (active.length === 0) return { ok: false, error: 'ERR_NOT_FOUND' }
+
+  if (preferVerified) {
+    const verified = active.find((r) => r.verificationState === 'operator_confirmed')
+    if (verified) return { ok: true, record: verified, fallbackToUnverified: false }
+    return { ok: true, record: active[0], fallbackToUnverified: true }
+  }
+  return { ok: true, record: active[0], fallbackToUnverified: false }
+}

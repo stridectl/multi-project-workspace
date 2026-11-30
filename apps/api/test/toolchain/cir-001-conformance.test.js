@@ -11,7 +11,8 @@ import {
   buildPromptRenderArtifact,
   replayTranslation,
   resolveByAlias,
-  detectOpenConflicts
+  detectOpenConflicts,
+  resolveById
 } from '../../src/toolchain/dispatch/cir-registry.js'
 
 test('CIR-001 D1/D2: JCS hash-chain validation detects tampering, gaps, broken links, and invalid genesis', () => {
@@ -110,4 +111,21 @@ test('CIR-001 D2 §4.2-4.5: alias resolution and conflict preservation', () => {
     { id: 'I-2', status: 'proposed', conflictState: 'none', extractedIntents: ['INT-2'], constraints: ['c1'] }
   ]
   assert.equal(detectOpenConflicts(incompatible).hasOpenConflicts, true)
+})
+
+test('CIR-001 D2 §4.3: resolveById preferVerified precedence and fallbackToUnverified', () => {
+  const v1Base = { id: 'C-10', type: 'concept', version: 1, supersedesId: null, previousVersionHash: null, status: 'proposed', verificationState: 'operator_confirmed' }
+  const v1 = { ...v1Base, recordSha256: computeRecordSha256(v1Base) }
+  const v2Base = { id: 'C-10', type: 'concept', version: 2, supersedesId: 'C-10', previousVersionHash: v1.recordSha256, status: 'verified', verificationState: 'inferred' }
+  const v2 = { ...v2Base, recordSha256: computeRecordSha256(v2Base) }
+
+  // Default selects highest active version (v2)
+  assert.equal(resolveById('C-10', [v1, v2]).record.version, 2)
+  // preferVerified selects v1 (operator_confirmed) over v2 (inferred even with legacy status=verified)
+  const pref = resolveById('C-10', [v1, v2], { preferVerified: true })
+  assert.equal(pref.record.version, 1)
+  assert.equal(pref.fallbackToUnverified, false)
+
+  // Missing id fails closed
+  assert.equal(resolveById('C-NONE', [v1, v2]).error, 'ERR_NOT_FOUND')
 })
