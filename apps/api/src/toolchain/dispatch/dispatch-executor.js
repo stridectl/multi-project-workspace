@@ -8,6 +8,7 @@ import { classifyOutcome } from './outcome-classifier.js'
 import { parseIsoStrict } from './portability.js'
 
 const MAX_CAPTURED_OUTPUT_CHARS = 4000
+const MAX_PLAN_OUTPUT_CHARS = 128000
 
 /** Redact credentials and sensitive token/key patterns before surfacing child output. */
 export function redactSensitiveOutput(text) {
@@ -233,11 +234,13 @@ export async function runDispatch({
       let stderrRaw = ''
       child.stdout?.on('data', (chunk) => { stdoutRaw += chunk })
       child.stderr?.on('data', (chunk) => { stderrRaw += chunk })
+      const isPlanMode = Boolean(roConfigDir) || plan.role === 'planner' || plan.agent === 'plan'
+      const stdoutMaxChars = isPlanMode ? MAX_PLAN_OUTPUT_CHARS : MAX_CAPTURED_OUTPUT_CHARS
       child.on('close', (code, signal) => {
         resolve({
           exitCode: code,
           signal,
-          stdout: boundOutput(stdoutRaw),
+          stdout: boundOutput(stdoutRaw, stdoutMaxChars),
           stderr: boundOutput(stderrRaw),
           stderrTail: boundOutput(stderrRaw, 2000)
         })
