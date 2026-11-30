@@ -20,7 +20,7 @@ export function normalizeExecutionRequest(plannerPlan, { prompt, cwd } = {}) {
     plan: {
       schemaVersion: 'v1.1', decidedAt: plannerPlan.decidedAt, idempotencyKey: plannerPlan.idempotencyKey,
       action, compositeKey: selected.compositeKey, sessionId: selected.sessionId, cli: selected.cli,
-      model: selected.model, provider: selected.provider, prompt, cwd,
+      role: selected.role ?? null, model: selected.model, provider: selected.provider, prompt, cwd,
       leaseTtlMs: selected.lease?.ttlMs,
       cliArtifactBoundary: { mergeNativeArtifacts: false }
     }
