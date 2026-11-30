@@ -230,7 +230,12 @@ while (true) {
       registryObj = JSON.parse(readFileSync(opts.registry, 'utf8'))
     }
   } catch {}
-  const poolResolution = resolveTaskQuotaPool(nextTask, { registry: registryObj })
+  const poolResolution = resolveTaskQuotaPool(nextTask, {
+    registry: registryObj,
+    excludePools: ['local-llama-cpp'],
+    allowBillablePools: Boolean(opts['allow-billable-pools']),
+    rotationIndex: ticks.length
+  })
   if (!poolResolution.ok) {
     ticks.push({
       tick: ticks.length + 1,

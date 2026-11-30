@@ -253,14 +253,48 @@ function isPoolAvailable(pool, registry, nowMs) {
  * Resolve the quota pool for a queued task.
  * - Honors explicit `task.pinned.quotaPool` (or `task.pinned.compositeKey` prefix).
  * - Validates registration, tier policy, and availability; never silently falls back on a pin.
- * - Preserves automatic tier-based routing when no pin is specified.
+ * - For unpinned tasks, round-robins across all healthy, non-excluded, non-billingGuard
+ *   registered pools permitted by `task.costTier` (excluding `local-llama-cpp` by default).
  */
-export function resolveTaskQuotaPool(task, { registry = null, nowMs = Date.now() } = {}) {
+export function resolveTaskQuotaPool(task, {
+  registry = null,
+  nowMs = Date.now(),
+  excludePools = ['local-llama-cpp'],
+  allowBillablePools = false,
+  rotationIndex = 0
+} = {}) {
   const pinnedQuotaPool = typeof task?.pinned?.quotaPool === 'string' ? task.pinned.quotaPool.trim() : ''
   const pinnedCompositePool = typeof task?.pinned?.compositeKey === 'string' ? task.pinned.compositeKey.split(':')[0].trim() : ''
   const requestedPool = pinnedQuotaPool || pinnedCompositePool || null
 
   if (!requestedPool) {
+    const excluded = new Set(Array.isArray(excludePools) ? excludePools : [])
+    const taskTier = normalizeTier(task?.costTier)
+    if (registry && Array.isArray(registry.sessions) && registry.sessions.length > 0) {
+      const seen = new Set()
+      const candidates = []
+      for (const s of registry.sessions) {
+        const pool = typeof s?.quotaPool === 'string' ? s.quotaPool.trim() : ''
+        if (!pool || seen.has(pool) || excluded.has(pool)) continue
+        seen.add(pool)
+        if (s?.billingGuard === true && !allowBillablePools) continue
+        const poolTier = resolvePoolTier(pool, registry)
+        if (taskTier && poolTier && poolTier.rank > taskTier.rank) continue
+        if (!isPoolAvailable(pool, registry, nowMs)) continue
+        candidates.push(pool)
+      }
+      if (candidates.length > 0) {
+        const idx = Math.abs(Number(rotationIndex) || 0) % candidates.length
+        return {
+          ok: true,
+          requestedPool: null,
+          selectedPool: candidates[idx],
+          decision: 'auto_round_robin',
+          reason: null,
+          eligiblePoolsCount: candidates.length
+        }
+      }
+    }
     const selectedPool =
       TIER_DEFAULT_POOL[task?.costTier] ||
       task?.costTier ||

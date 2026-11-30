@@ -50,15 +50,35 @@ describe('SWARM-PINNED-POOL-ROUTING-001: resolveTaskQuotaPool', () => {
     assert.equal(res.reason, null)
   })
 
-  it('preserves existing automatic routing when no pool pin is specified', () => {
-    const res = resolveTaskQuotaPool(
-      { taskId: 'T-2', costTier: 'daily' },
-      { registry: SAMPLE_REGISTRY }
+  it('round-robins across healthy non-excluded free pools and respects billingGuard when unpinned', () => {
+    const regWithLocalAndBilling = {
+      ...SAMPLE_REGISTRY,
+      sessions: [
+        { name: 'local-1', quotaPool: 'local-llama-cpp', status: 'idle' },
+        { name: 'paid-1', quotaPool: 'opencode-console-vercel', status: 'idle', billingGuard: true },
+        ...SAMPLE_REGISTRY.sessions
+      ]
+    }
+    const r0 = resolveTaskQuotaPool({ taskId: 'T-2a', costTier: 'daily' }, { registry: regWithLocalAndBilling, rotationIndex: 0 })
+    const r1 = resolveTaskQuotaPool({ taskId: 'T-2b', costTier: 'daily' }, { registry: regWithLocalAndBilling, rotationIndex: 1 })
+    assert.equal(r0.ok, true)
+    assert.equal(r0.decision, 'auto_round_robin')
+    assert.equal(r0.selectedPool, 'opencode-console-nvidia')
+    assert.equal(r1.selectedPool, 'opencode-tidepool-free')
+    assert.equal(r0.eligiblePoolsCount, 2)
+
+    // With allowBillablePools: true, billingGuard pool becomes eligible
+    const rBill = resolveTaskQuotaPool(
+      { taskId: 'T-2c', costTier: 'daily' },
+      { registry: regWithLocalAndBilling, allowBillablePools: true, rotationIndex: 0 }
     )
-    assert.equal(res.ok, true)
-    assert.equal(res.requestedPool, null)
-    assert.equal(res.selectedPool, 'opencode-tidepool-free')
-    assert.equal(res.decision, 'auto_routed')
+    assert.equal(rBill.selectedPool, 'opencode-console-vercel')
+
+    // Without registry, falls back to TIER_DEFAULT_POOL
+    const rFallback = resolveTaskQuotaPool({ taskId: 'T-2d', costTier: 'daily' }, { registry: null })
+    assert.equal(rFallback.ok, true)
+    assert.equal(rFallback.decision, 'auto_routed')
+    assert.equal(rFallback.selectedPool, 'opencode-tidepool-free')
   })
 
   it('fails closed on unknown pinned pool without fallback', () => {
