@@ -1,0 +1,49 @@
+// Only state-mutating module. Idempotent via append-only ledger; J3 bound to artifact SHA-256.
+import { createHash } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+const SHA256_RE = /^[0-9a-f]{64}$/;
+
+export function readLedger(path) {
+  if (!existsSync(path)) return [];
+  return readFileSync(path, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+}
+
+export function hashArtifact(path) {
+  return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
+
+export function dispatch(accepted, { ledgerPath, handlers, hashFile = hashArtifact }) {
+  mkdirSync(dirname(ledgerPath), { recursive: true });
+  const write = (e) => appendFileSync(ledgerPath, `${JSON.stringify(e)}\n`);
+  const results = [];
+  for (const d of accepted) {
+    const entries = readLedger(ledgerPath).filter((e) => e.id === d.id);
+    if (entries.some((e) => e.status === 'applied' || e.status === 'pending')) {
+      // pending without applied = crash mid-apply; do not re-apply blindly (at-most-once).
+      results.push({ id: d.id, status: 'duplicate' });
+      continue;
+    }
+    if (entries.some((e) => e.status === 'refused')) { results.push({ id: d.id, status: 'duplicate' }); continue; }
+    if (d.type === 'authorize_j3') {
+      let actual = null;
+      try { actual = hashFile(d.payload.target); } catch { /* unreadable */ }
+      if (!SHA256_RE.test(d.payload.sha256) || actual !== d.payload.sha256) {
+        write({ id: d.id, type: d.type, status: 'refused', reason: 'sha256_mismatch' });
+        results.push({ id: d.id, status: 'refused', reason: 'sha256_mismatch' });
+        continue;
+      }
+    }
+    write({ id: d.id, type: d.type, source: d.source, status: 'pending' });
+    try {
+      handlers[d.type](d);
+      write({ id: d.id, type: d.type, status: 'applied' });
+      results.push({ id: d.id, status: 'applied' });
+    } catch {
+      write({ id: d.id, type: d.type, status: 'failed' });
+      results.push({ id: d.id, status: 'failed' });
+    }
+  }
+  return results;
+}
