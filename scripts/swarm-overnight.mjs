@@ -22,6 +22,7 @@ import {
   evaluateOvernightGuard,
   checkPoolFiveHourAdmission,
   recordPoolCall,
+  resolveTaskQuotaPool,
   writeOvernightReport
 } from '../apps/api/src/toolchain/dispatch/overnight-supervisor.js'
 import { scanAndCompactLocalSessions } from '../apps/api/src/toolchain/dispatch/session-compactor.js'
@@ -222,26 +223,43 @@ while (true) {
     break
   }
 
-  const TIER_DEFAULT_POOL = {
-    weekly: 'agy-gemini',
-    monthly: 'github-copilot',
-    daily: 'opencode-tidepool-free',
-    local: 'local-llama-cpp'
+  let registryObj = null
+  try {
+    if (opts.registry && existsSync(opts.registry)) {
+      registryObj = JSON.parse(readFileSync(opts.registry, 'utf8'))
+    }
+  } catch {}
+  const poolResolution = resolveTaskQuotaPool(nextTask, { registry: registryObj })
+  if (!poolResolution.ok) {
+    ticks.push({
+      tick: ticks.length + 1,
+      taskId: nextTask.taskId,
+      pool: null,
+      requestedPool: poolResolution.requestedPool,
+      selectedPool: null,
+      routingDecision: poolResolution.decision,
+      status: poolResolution.decision,
+      reason: poolResolution.reason
+    })
+    stopReason = poolResolution.decision
+    consecutiveFailures++
+    break
   }
-  const pool =
-    nextTask.pinned?.compositeKey?.split(':')[0] ||
-    TIER_DEFAULT_POOL[nextTask.costTier] ||
-    nextTask.costTier ||
-    'local-llama-cpp'
+  const pool = poolResolution.selectedPool
+  const routingEvidence = {
+    requestedPool: poolResolution.requestedPool,
+    selectedPool: poolResolution.selectedPool,
+    routingDecision: poolResolution.decision
+  }
   const capCheck = checkPoolFiveHourAdmission(opts.stateDir, pool)
   if (!capCheck.admitted) {
-    ticks.push({ tick: ticks.length + 1, taskId: nextTask.taskId, pool, status: 'deferred_5h_cap', reason: capCheck.reason })
+    ticks.push({ tick: ticks.length + 1, taskId: nextTask.taskId, pool, ...routingEvidence, status: 'deferred_5h_cap', reason: capCheck.reason })
     stopReason = 'five_hour_cap_reached'
     break
   }
 
   if (!opts.execute) {
-    ticks.push({ tick: ticks.length + 1, taskId: nextTask.taskId, pool, status: 'dry_run_ok' })
+    ticks.push({ tick: ticks.length + 1, taskId: nextTask.taskId, pool, ...routingEvidence, status: 'dry_run_ok' })
     consecutiveFailures = 0
     continue
   }
@@ -298,7 +316,7 @@ while (true) {
     stateDir: opts.stateDir, runId: ledgerRunId, generation: ledgerLease.lock.generation,
     pid: ledgerLease.lock.pid, resource: 'quota-ledger'
   })
-  ticks.push({ tick: ticks.length + 1, taskId: nextTask.taskId, pool, status: ok ? 'ok' : 'failed', exitCode: res.status })
+  ticks.push({ tick: ticks.length + 1, taskId: nextTask.taskId, pool, ...routingEvidence, status: ok ? 'ok' : 'failed', exitCode: res.status })
   consecutiveFailures = ok ? 0 : consecutiveFailures + 1
 }
 

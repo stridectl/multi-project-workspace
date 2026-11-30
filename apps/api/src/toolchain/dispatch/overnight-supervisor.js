@@ -157,6 +157,163 @@ export function evaluateOvernightGuard({
   return { continue: true, reason: 'ok' }
 }
 
+export const TIER_DEFAULT_POOL = Object.freeze({
+  weekly: 'agy-gemini',
+  monthly: 'github-copilot',
+  daily: 'opencode-tidepool-free',
+  local: 'local-llama-cpp'
+})
+
+const TIER_RANK = Object.freeze({
+  local: 0,
+  t0: 0,
+  daily: 1,
+  t1: 1,
+  monthly: 2,
+  t2: 2,
+  weekly: 3,
+  t3: 3,
+  remote: 4,
+  t4: 4
+})
+
+const CADENCE_TIER_TO_NAME = Object.freeze({
+  localResourceGated: 'local',
+  dailyOrRollingRateLimited: 'daily',
+  monthlyPool: 'monthly',
+  weeklyPools: 'weekly',
+  remoteGpuPools: 'remote'
+})
+
+const UNAVAILABLE_SESSION_STATUSES = new Set(['disabled', 'exhausted', 'unavailable', 'cooldown', 'blocked'])
+
+function normalizeTier(tier) {
+  if (!tier) return null
+  const key = String(tier).trim().toLowerCase()
+  if (key in TIER_RANK) return { name: key, rank: TIER_RANK[key] }
+  return null
+}
+
+function resolvePoolTier(pool, registry) {
+  const cadence = registry?.routingPolicy?.quotaCadenceTiers
+  if (cadence && typeof cadence === 'object') {
+    for (const [bucket, tierName] of Object.entries(CADENCE_TIER_TO_NAME)) {
+      const list = cadence[bucket]
+      if (Array.isArray(list) && list.includes(pool)) {
+        return { name: tierName, rank: TIER_RANK[tierName] }
+      }
+    }
+  }
+  for (const [tierName, defaultPool] of Object.entries(TIER_DEFAULT_POOL)) {
+    if (defaultPool === pool) return { name: tierName, rank: TIER_RANK[tierName] }
+  }
+  return null
+}
+
+function isPoolRegistered(pool, registry) {
+  if (!registry || typeof registry !== 'object') return false
+  if (Array.isArray(registry.sessions) && registry.sessions.some((s) => s?.quotaPool === pool)) return true
+  if (Array.isArray(registry.quotaObservations) && registry.quotaObservations.some((o) => o?.quotaPool === pool)) return true
+  const cadence = registry.routingPolicy?.quotaCadenceTiers
+  if (cadence && typeof cadence === 'object') {
+    for (const list of Object.values(cadence)) {
+      if (Array.isArray(list) && list.includes(pool)) return true
+    }
+  }
+  return false
+}
+
+function isPoolAvailable(pool, registry, nowMs) {
+  const observations = Array.isArray(registry?.quotaObservations)
+    ? registry.quotaObservations.filter((o) => o?.quotaPool === pool)
+    : []
+  for (const obs of observations) {
+    if (obs.available === false || obs.disabled === true) return false
+    if (typeof obs.health === 'string' && UNAVAILABLE_SESSION_STATUSES.has(obs.health.toLowerCase())) return false
+    if (obs.cooldownUntil && Date.parse(obs.cooldownUntil) > nowMs) return false
+    if (obs.fiveHourRemainingPct === 0 || obs.weeklyRemainingPct === 0) return false
+  }
+  const sessions = Array.isArray(registry?.sessions)
+    ? registry.sessions.filter((s) => s?.quotaPool === pool)
+    : []
+  if (sessions.length > 0) {
+    const anyAvailable = sessions.some((s) => {
+      const status = String(s?.status || 'idle').toLowerCase()
+      if (UNAVAILABLE_SESSION_STATUSES.has(status)) return false
+      if (s?.cooldownUntil && Date.parse(s.cooldownUntil) > nowMs) return false
+      return true
+    })
+    if (!anyAvailable) return false
+  }
+  return true
+}
+
+/**
+ * Resolve the quota pool for a queued task.
+ * - Honors explicit `task.pinned.quotaPool` (or `task.pinned.compositeKey` prefix).
+ * - Validates registration, tier policy, and availability; never silently falls back on a pin.
+ * - Preserves automatic tier-based routing when no pin is specified.
+ */
+export function resolveTaskQuotaPool(task, { registry = null, nowMs = Date.now() } = {}) {
+  const pinnedQuotaPool = typeof task?.pinned?.quotaPool === 'string' ? task.pinned.quotaPool.trim() : ''
+  const pinnedCompositePool = typeof task?.pinned?.compositeKey === 'string' ? task.pinned.compositeKey.split(':')[0].trim() : ''
+  const requestedPool = pinnedQuotaPool || pinnedCompositePool || null
+
+  if (!requestedPool) {
+    const selectedPool =
+      TIER_DEFAULT_POOL[task?.costTier] ||
+      task?.costTier ||
+      'local-llama-cpp'
+    return {
+      ok: true,
+      requestedPool: null,
+      selectedPool,
+      decision: 'auto_routed',
+      reason: null
+    }
+  }
+
+  if (!isPoolRegistered(requestedPool, registry)) {
+    return {
+      ok: false,
+      requestedPool,
+      selectedPool: null,
+      decision: 'blocked_unknown_pinned_pool',
+      reason: `unknown_pinned_pool:${requestedPool}`
+    }
+  }
+
+  const taskTier = normalizeTier(task?.costTier)
+  const poolTier = resolvePoolTier(requestedPool, registry)
+  if (taskTier && poolTier && poolTier.rank > taskTier.rank) {
+    return {
+      ok: false,
+      requestedPool,
+      selectedPool: null,
+      decision: 'blocked_tier_violation',
+      reason: `pinned_pool_tier_exceeds_task_policy:${requestedPool}:${poolTier.name}>${taskTier.name}`
+    }
+  }
+
+  if (!isPoolAvailable(requestedPool, registry, nowMs)) {
+    return {
+      ok: false,
+      requestedPool,
+      selectedPool: null,
+      decision: 'deferred_unavailable_pinned_pool',
+      reason: `unavailable_pinned_pool:${requestedPool}`
+    }
+  }
+
+  return {
+    ok: true,
+    requestedPool,
+    selectedPool: requestedPool,
+    decision: 'pinned_pool_selected',
+    reason: null
+  }
+}
+
 export function writeOvernightReport(stateDir, report) {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   const target = join(stateDir, 'overnight-report.json')
