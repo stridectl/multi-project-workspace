@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { gracefulStop, reconcileResume } from './swarm-lifecycle.mjs';
 
 const SHA256_RE = /^[0-9a-f]{64}$/;
 
@@ -14,7 +15,21 @@ export function hashArtifact(path) {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
 }
 
-export function dispatch(accepted, { ledgerPath, handlers, hashFile = hashArtifact }) {
+export function createLifecycleHandlers({ stateRoot, drainSec = 60, fresh = false } = {}) {
+  return {
+    pause: (d) => gracefulStop({
+      ...(stateRoot ? { stateRoot } : {}),
+      drainSec,
+      reason: d.payload?.reason || 'remote_control_pause',
+    }),
+    resume: () => reconcileResume({
+      ...(stateRoot ? { stateRoot } : {}),
+      fresh,
+    }),
+  };
+}
+
+export function dispatch(accepted, { ledgerPath, handlers = {}, hashFile = hashArtifact }) {
   mkdirSync(dirname(ledgerPath), { recursive: true });
   const write = (e) => appendFileSync(ledgerPath, `${JSON.stringify(e)}\n`);
   const results = [];

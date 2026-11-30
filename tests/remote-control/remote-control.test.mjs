@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, createHash } from 'node:crypto';
-import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseDirectives, signingInput } from '../../scripts/remote-control-parser.mjs';
@@ -95,15 +95,55 @@ test('Dropbox control.json source and --dry-run poll CLI', () => {
     assert.equal(missing.error, 'control_file_missing')
 
     const ctrlPath = join(dir, 'control.json')
-    writeFileSync(ctrlPath, JSON.stringify({ directives: [{ id: 'd1', action: 'pause' }] }))
+    writeFileSync(ctrlPath, JSON.stringify({ directives: [mk({ id: 'd1', type: 'pause', payload: { reason: 'test' } })] }))
+    const allowlistPath = join(dir, 'allowlist.json')
+    writeFileSync(allowlistPath, JSON.stringify({ phone: { publicKey: publicKey.export({ type: 'spki', format: 'pem' }) } }))
     const r = spawnSync(process.execPath, [
       join(process.cwd(), 'scripts', 'remote-control-poll.mjs'),
-      '--control-file', ctrlPath, '--dry-run', '--json'
+      '--control-file', ctrlPath, '--allowlist-file', allowlistPath,
+      '--dry-run', '--json', '--now', '2026-01-01T12:00:00Z'
     ], { encoding: 'utf8' })
     assert.equal(r.status, 0)
     const out = JSON.parse(r.stdout)
     assert.equal(out.mode, 'dry-run')
     assert.equal(out.directivesFound, 1)
+    assert.equal(out.accepted.length, 1)
+    assert.equal(out.dispatched.length, 0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('poll execute applies pause and resume, and conflicting modes are rejected', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rc-execute-'))
+  const stateDir = join(dir, 'state')
+  try {
+    const pauseRaw = mk({ id: 'pause-1', type: 'pause', payload: { reason: 'remote test' } })
+    const resumeRaw = mk({ id: 'resume-1', type: 'resume', payload: { reason: 'remote test complete' } })
+    const ctrlPath = join(dir, 'control.json')
+    writeFileSync(ctrlPath, JSON.stringify({ directives: [pauseRaw, resumeRaw] }))
+    const allowlistPath = join(dir, 'allowlist.json')
+    writeFileSync(allowlistPath, JSON.stringify({ phone: { publicKey: publicKey.export({ type: 'spki', format: 'pem' }) } }))
+
+    const executed = spawnSync(process.execPath, [
+      join(process.cwd(), 'scripts', 'remote-control-poll.mjs'),
+      '--control-file', ctrlPath, '--allowlist-file', allowlistPath,
+      '--execute', '--state-dir', stateDir, '--drain', '0', '--json',
+      '--now', '2026-01-01T12:00:00Z'
+    ], { encoding: 'utf8' })
+    assert.equal(executed.status, 0)
+    const out = JSON.parse(executed.stdout)
+    assert.equal(out.mode, 'execute')
+    assert.deepEqual(out.dispatched.map((r) => r.status), ['applied', 'applied'])
+    assert.equal(existsSync(join(stateDir, 'overnight', 'STOP_SWARM')), false)
+    assert.equal(existsSync(join(stateDir, 'overnight', 'remote-control-ledger.jsonl')), true)
+
+    const conflict = spawnSync(process.execPath, [
+      join(process.cwd(), 'scripts', 'remote-control-poll.mjs'),
+      '--control-file', ctrlPath, '--dry-run', '--execute', '--json'
+    ], { encoding: 'utf8' })
+    assert.equal(conflict.status, 2)
+    assert.equal(JSON.parse(conflict.stdout).error, 'conflicting_mode_flags')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
