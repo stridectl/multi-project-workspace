@@ -8,7 +8,8 @@ import {
   normalizeAlias,
   validateRenderProfile,
   validateExclusions,
-  buildPromptRenderArtifact
+  buildPromptRenderArtifact,
+  replayTranslation
 } from '../../src/toolchain/dispatch/cir-registry.js'
 
 test('CIR-001 D1/D2: JCS hash-chain validation detects tampering, gaps, broken links, and invalid genesis', () => {
@@ -62,4 +63,28 @@ test('CIR-001 D3 (cir/v1.1-d3r5): RenderProfile permutation, explicitExclusions 
   const renderManifestSha256 = sha256Hex(jcs(manifestPayload))
   const renderArtifactId = `RENDER-TRANS-1-v1-${renderManifestSha256.slice(0, 12)}`
   assert.match(renderArtifactId, /^RENDER-TRANS-1-v1-[0-9a-f]{12}$/)
+})
+
+test('CIR-001 D2-R2: fail-closed historical replay rejects missing raw input, byte mismatch, and missing/tampered pins', () => {
+  const rawText = 'Parent holds warm context.'
+  const rawHash = sha256Hex(rawText)
+  const interpBase = { id: 'INTERP-1', type: 'interpretation', version: 1, supersedesId: null, previousVersionHash: null, rawInputId: 'RAW-1', rawInputSha256: rawHash }
+  const interp = { ...interpBase, recordSha256: computeRecordSha256(interpBase) }
+  const translation = {
+    pinnedRefs: {
+      rawInputId: 'RAW-1',
+      rawInputSha256: rawHash,
+      interpretation: { id: 'INTERP-1', version: 1, recordSha256: interp.recordSha256 },
+      concepts: [],
+      intents: [],
+      reasons: []
+    }
+  }
+  const okReg = { rawInputs: { 'RAW-1': { rawText } }, recordsById: { 'INTERP-1': [interp] } }
+  assert.equal(replayTranslation(translation, okReg).ok, true)
+  assert.equal(replayTranslation(translation, { rawInputs: {}, recordsById: {} }).error, 'ERR_REPLAY_RAW_INPUT_UNAVAILABLE')
+  assert.equal(replayTranslation(translation, { rawInputs: { 'RAW-1': { rawText: rawText + '\n' } }, recordsById: {} }).error, 'ERR_REPLAY_HASH_MISMATCH')
+  const missingPin = replayTranslation(translation, { rawInputs: { 'RAW-1': { rawText } }, recordsById: { 'INTERP-1': [] } })
+  assert.equal(missingPin.error, 'ERR_REPLAY_PINNED_REF_FAILED')
+  assert.equal(missingPin.cause, 'missing_pinned_record')
 })

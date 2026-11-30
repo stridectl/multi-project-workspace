@@ -128,3 +128,35 @@ export function buildPromptRenderArtifact({
   }
   return { ...base, renderArtifactSha256: sha256Hex(jcs(base)) }
 }
+
+/**
+ * D2-R2: Fail-closed historical replay of a pinned translation.
+ */
+export function replayTranslation(translation, registry) {
+  const raw = registry.rawInputs?.[translation.pinnedRefs.rawInputId]
+  if (!raw) return { ok: false, error: 'ERR_REPLAY_RAW_INPUT_UNAVAILABLE' }
+  if (sha256Hex(raw.rawText) !== translation.pinnedRefs.rawInputSha256) {
+    return { ok: false, error: 'ERR_REPLAY_HASH_MISMATCH' }
+  }
+  const allRefs = [
+    translation.pinnedRefs.interpretation,
+    ...(translation.pinnedRefs.concepts || []),
+    ...(translation.pinnedRefs.intents || []),
+    ...(translation.pinnedRefs.reasons || [])
+  ]
+  for (const ref of allRefs) {
+    const versions = registry.recordsById?.[ref.id] || []
+    const exact = versions.find((r) => r.version === ref.version)
+    if (!exact) {
+      return { ok: false, error: 'ERR_REPLAY_PINNED_REF_FAILED', cause: 'missing_pinned_record', ref }
+    }
+    const prefix = validateHashChain(versions.filter((r) => r.version <= ref.version))
+    if (!prefix.ok) {
+      return { ok: false, error: 'ERR_REPLAY_PINNED_REF_FAILED', cause: prefix.error, ref }
+    }
+    if (exact.recordSha256 !== ref.recordSha256) {
+      return { ok: false, error: 'ERR_REPLAY_PINNED_REF_FAILED', cause: 'pinned_hash_mismatch', ref }
+    }
+  }
+  return { ok: true, translation }
+}
