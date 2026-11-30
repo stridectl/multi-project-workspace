@@ -223,6 +223,20 @@ export function discoverCandidates({
     })
   }
 
+  const unpushed = safeGit(root, ['log', '--oneline', '@{u}..HEAD'])
+  if (unpushed) {
+    const commits = unpushed.split(/\r?\n/).filter(Boolean)
+    candidates.push({
+      taskId: 'disc-unpushed-commits',
+      source: 'git_unpushed',
+      priority: 'P2',
+      blocker: false,
+      costTier: 'local',
+      summary: `Push ${commits.length} unpushed commit(s): ${commits.slice(0, 3).join(' | ')}`.slice(0, 160),
+      jobs: [{ type: 'plan' }, { type: 'review' }, { type: 'publish' }]
+    })
+  }
+
   const todos = safeGit(root, ['grep', '-n', '-I', '-E', 'FIXME|TODO', '--', 'scripts/', 'apps/api/src/toolchain/', ':!scripts/swarm-discover.mjs'])
   if (todos) {
     const lines = todos.split(/\r?\n/).filter(Boolean).slice(0, maxTodos)
