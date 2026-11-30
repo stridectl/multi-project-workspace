@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, createHash } from 'node:crypto';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseDirectives, signingInput } from '../../scripts/remote-control-parser.mjs';
@@ -99,6 +99,23 @@ test('dispatcher holds an exclusive lock for the dispatch loop', () => {
     writeFileSync(lockPath, 'held\n');
     assert.throws(() => dispatch([], { ledgerPath, handlers }), { code: 'EEXIST' });
     assert.equal(existsSync(lockPath), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+test('dispatcher reclaims a stale lock', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rc-stale-lock-'));
+  const ledgerPath = join(dir, 'l.jsonl');
+  const lockPath = `${ledgerPath}.lock`;
+  try {
+    writeFileSync(lockPath, 'abandoned\n');
+    const stale = new Date(Date.now() - 61_000);
+    utimesSync(lockPath, stale, stale);
+    assert.deepEqual(
+      dispatch([{ id: 'reclaimed', type: 'pause', payload: {} }], { ledgerPath, handlers: { pause() {} } }),
+      [{ id: 'reclaimed', status: 'applied' }]
+    );
+    assert.equal(existsSync(lockPath), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -1,10 +1,31 @@
 // Only state-mutating module. Idempotent via append-only ledger; J3 bound to artifact SHA-256.
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { gracefulStop, reconcileResume } from './swarm-lifecycle.mjs';
 
 const SHA256_RE = /^[0-9a-f]{64}$/;
+const LOCK_TTL_MS = 60_000;
+
+function acquireLock(lockPath) {
+  const create = () => writeFileSync(lockPath, `${process.pid}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+  try {
+    create();
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    let lockStat;
+    try {
+      lockStat = statSync(lockPath);
+    } catch (statError) {
+      if (statError.code !== 'ENOENT') throw statError;
+      create();
+      return;
+    }
+    if (Date.now() - lockStat.mtimeMs < LOCK_TTL_MS) throw error;
+    unlinkSync(lockPath);
+    create();
+  }
+}
 
 export function readLedger(path) {
   if (!existsSync(path)) return [];
@@ -32,7 +53,7 @@ export function createLifecycleHandlers({ stateRoot, drainSec = 60, fresh = fals
 export function dispatch(accepted, { ledgerPath, handlers = {}, hashFile = hashArtifact }) {
   mkdirSync(dirname(ledgerPath), { recursive: true });
   const lockPath = `${ledgerPath}.lock`;
-  writeFileSync(lockPath, `${process.pid}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+  acquireLock(lockPath);
   try {
     const seenIds = new Set(
       readLedger(ledgerPath)
