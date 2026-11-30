@@ -77,6 +77,32 @@ test('dispatcher idempotent and j3 hash-bound', () => {
   assert.equal(n, 2);
   assert.ok(readLedger(ledgerPath).some((e) => e.status === 'pending'));
 });
+test('dispatcher holds an exclusive lock for the dispatch loop', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rc-lock-'));
+  const ledgerPath = join(dir, 'l.jsonl');
+  const lockPath = `${ledgerPath}.lock`;
+  const handlers = {
+    pause: () => {
+      assert.equal(existsSync(lockPath), true);
+      assert.throws(
+        () => dispatch([{ id: 'nested', type: 'pause', payload: {} }], { ledgerPath, handlers }),
+        { code: 'EEXIST' }
+      );
+    },
+  };
+  try {
+    assert.deepEqual(
+      dispatch([{ id: 'outer', type: 'pause', payload: {} }], { ledgerPath, handlers }),
+      [{ id: 'outer', status: 'applied' }]
+    );
+    assert.equal(existsSync(lockPath), false);
+    writeFileSync(lockPath, 'held\n');
+    assert.throws(() => dispatch([], { ledgerPath, handlers }), { code: 'EEXIST' });
+    assert.equal(existsSync(lockPath), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 test('parser purity', () => {
   const src = readFileSync(new URL('../../scripts/remote-control-parser.mjs', import.meta.url), 'utf8');
   const imports = [...src.matchAll(/from '([^']+)'/g)].map((m) => m[1]);

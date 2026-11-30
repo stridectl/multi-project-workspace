@@ -1,6 +1,6 @@
 // Only state-mutating module. Idempotent via append-only ledger; J3 bound to artifact SHA-256.
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { gracefulStop, reconcileResume } from './swarm-lifecycle.mjs';
 
@@ -31,34 +31,45 @@ export function createLifecycleHandlers({ stateRoot, drainSec = 60, fresh = fals
 
 export function dispatch(accepted, { ledgerPath, handlers = {}, hashFile = hashArtifact }) {
   mkdirSync(dirname(ledgerPath), { recursive: true });
-  const write = (e) => appendFileSync(ledgerPath, `${JSON.stringify(e)}\n`);
-  const results = [];
-  for (const d of accepted) {
-    const entries = readLedger(ledgerPath).filter((e) => e.id === d.id);
-    if (entries.some((e) => e.status === 'applied' || e.status === 'pending')) {
-      // pending without applied = crash mid-apply; do not re-apply blindly (at-most-once).
-      results.push({ id: d.id, status: 'duplicate' });
-      continue;
-    }
-    if (entries.some((e) => e.status === 'refused')) { results.push({ id: d.id, status: 'duplicate' }); continue; }
-    if (d.type === 'authorize_j3') {
-      let actual = null;
-      try { actual = hashFile(d.payload.target); } catch { /* unreadable */ }
-      if (!SHA256_RE.test(d.payload.sha256) || actual !== d.payload.sha256) {
-        write({ id: d.id, type: d.type, status: 'refused', reason: 'sha256_mismatch' });
-        results.push({ id: d.id, status: 'refused', reason: 'sha256_mismatch' });
+  const lockPath = `${ledgerPath}.lock`;
+  writeFileSync(lockPath, `${process.pid}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+  try {
+    const seenIds = new Set(
+      readLedger(ledgerPath)
+        .filter((e) => e.status === 'applied' || e.status === 'pending' || e.status === 'refused')
+        .map((e) => e.id)
+    );
+    const write = (e) => appendFileSync(ledgerPath, `${JSON.stringify(e)}\n`);
+    const results = [];
+    for (const d of accepted) {
+      if (seenIds.has(d.id)) {
+        // pending without applied = crash mid-apply; do not re-apply blindly (at-most-once).
+        results.push({ id: d.id, status: 'duplicate' });
         continue;
       }
+      if (d.type === 'authorize_j3') {
+        let actual = null;
+        try { actual = hashFile(d.payload.target); } catch { /* unreadable */ }
+        if (!SHA256_RE.test(d.payload.sha256) || actual !== d.payload.sha256) {
+          write({ id: d.id, type: d.type, status: 'refused', reason: 'sha256_mismatch' });
+          seenIds.add(d.id);
+          results.push({ id: d.id, status: 'refused', reason: 'sha256_mismatch' });
+          continue;
+        }
+      }
+      write({ id: d.id, type: d.type, source: d.source, status: 'pending' });
+      seenIds.add(d.id);
+      try {
+        handlers[d.type](d);
+        write({ id: d.id, type: d.type, status: 'applied' });
+        results.push({ id: d.id, status: 'applied' });
+      } catch {
+        write({ id: d.id, type: d.type, status: 'failed' });
+        results.push({ id: d.id, status: 'failed' });
+      }
     }
-    write({ id: d.id, type: d.type, source: d.source, status: 'pending' });
-    try {
-      handlers[d.type](d);
-      write({ id: d.id, type: d.type, status: 'applied' });
-      results.push({ id: d.id, status: 'applied' });
-    } catch {
-      write({ id: d.id, type: d.type, status: 'failed' });
-      results.push({ id: d.id, status: 'failed' });
-    }
+    return results;
+  } finally {
+    unlinkSync(lockPath);
   }
-  return results;
 }
