@@ -12,6 +12,8 @@ import {
   validateExclusions,
   buildPromptRenderArtifact,
   replayTranslation,
+  validateEpistemicTransition,
+  createSemanticDiscrepancy,
   resolveByAlias,
   detectOpenConflicts,
   resolveById
@@ -300,6 +302,53 @@ test('CIR-001 D2-R2: fail-closed historical replay rejects missing raw input, by
   const missingPin = replayTranslation(translation, { rawInputs: { 'RAW-1': { rawText } }, recordsById: { 'INTERP-1': [] } })
   assert.equal(missingPin.error, 'ERR_REPLAY_PINNED_REF_FAILED')
   assert.equal(missingPin.cause, 'missing_pinned_record')
+})
+
+test('CIR-001 D1 §2.2: epistemic promotions require evidence and authorization', () => {
+  const hypothesis = { epistemicClass: 'hypothesis' }
+  const fact = { epistemicClass: 'fact', verificationState: 'operator_confirmed' }
+  assert.equal(validateEpistemicTransition(hypothesis, fact, []).error, 'ERR_EPISTEMIC_TRANSITION_REQUIRES_EMPIRICAL_EVIDENCE')
+  assert.equal(
+    validateEpistemicTransition(hypothesis, { epistemicClass: 'fact' }, ['observed in production']).error,
+    'ERR_EPISTEMIC_TRANSITION_REQUIRES_OPERATOR_CONFIRMATION'
+  )
+  assert.equal(validateEpistemicTransition(hypothesis, fact, ['observed in production']).ok, true)
+
+  const proposal = { epistemicClass: 'proposal' }
+  assert.equal(
+    validateEpistemicTransition(proposal, { epistemicClass: 'decision' }).error,
+    'ERR_EPISTEMIC_TRANSITION_REQUIRES_CASE_REF_OR_CONFIRMATION'
+  )
+  assert.equal(validateEpistemicTransition(proposal, { epistemicClass: 'decision', relationships: { caseRefs: ['CASE-1'] } }).ok, true)
+  assert.equal(validateEpistemicTransition(proposal, { epistemicClass: 'decision', verificationState: 'operator_confirmed' }).ok, true)
+})
+
+test('CIR-001 D1 §3.6: semantic discrepancy pins correction provenance and starts open', () => {
+  const discrepancy = createSemanticDiscrepancy({
+    targetRecord: { id: 'INTERP-1', version: 2, recordSha256: 'a'.repeat(64), ignored: true },
+    rawInputId: 'RAW-1',
+    rawInputSha256: 'b'.repeat(64),
+    discrepancyKind: 'dropped_constraint',
+    operatorNote: 'Preserve the isolation constraint.'
+  })
+
+  assert.deepEqual(discrepancy, {
+    type: 'semantic_discrepancy',
+    targetRecord: { id: 'INTERP-1', version: 2, recordSha256: 'a'.repeat(64) },
+    rawInputId: 'RAW-1',
+    rawInputSha256: 'b'.repeat(64),
+    discrepancyKind: 'dropped_constraint',
+    operatorNote: 'Preserve the isolation constraint.',
+    proposedReplacement: null,
+    resolutionState: 'open'
+  })
+  assert.throws(() => createSemanticDiscrepancy({
+    targetRecord: { id: 'INTERP-1', version: 2, recordSha256: 'not-a-hash' },
+    rawInputId: 'RAW-1',
+    rawInputSha256: 'b'.repeat(64),
+    discrepancyKind: 'dropped_constraint',
+    operatorNote: 'Correction.'
+  }), /ERR_INVALID_SEMANTIC_DISCREPANCY_TARGET/)
 })
 
 test('CIR-001 D2 §4.2-4.5: alias resolution and conflict preservation', () => {

@@ -405,6 +405,76 @@ export function replayTranslation(translation, registry) {
 }
 
 /**
+ * D1 §2.2: Guard epistemic promotions that require evidence or explicit authorization.
+ */
+export function validateEpistemicTransition(current, next, evidence) {
+  const operatorConfirmed = next?.verificationState === 'operator_confirmed'
+  if (current?.epistemicClass === 'hypothesis' && next?.epistemicClass === 'fact') {
+    const hasEvidence = (Array.isArray(evidence) && evidence.length > 0) ||
+      (typeof evidence === 'string' && evidence.trim().length > 0) ||
+      (evidence !== null && typeof evidence === 'object' && Object.keys(evidence).length > 0)
+    if (!hasEvidence) return { ok: false, error: 'ERR_EPISTEMIC_TRANSITION_REQUIRES_EMPIRICAL_EVIDENCE' }
+    if (!operatorConfirmed) return { ok: false, error: 'ERR_EPISTEMIC_TRANSITION_REQUIRES_OPERATOR_CONFIRMATION' }
+  }
+  if (current?.epistemicClass === 'proposal' && next?.epistemicClass === 'decision') {
+    const caseRefs = next.relationships?.caseRefs ?? next.caseRefs
+    if ((!Array.isArray(caseRefs) || caseRefs.length === 0) && !operatorConfirmed) {
+      return { ok: false, error: 'ERR_EPISTEMIC_TRANSITION_REQUIRES_CASE_REF_OR_CONFIRMATION' }
+    }
+  }
+  return { ok: true }
+}
+
+/**
+ * D1 §3.6: Create an immutable correction-provenance record for a pinned target.
+ */
+export function createSemanticDiscrepancy({
+  targetRecord,
+  rawInputId,
+  rawInputSha256,
+  discrepancyKind,
+  operatorNote
+}) {
+  const discrepancyKinds = [
+    'misinterpreted_term',
+    'dropped_constraint',
+    'unauthorized_scope',
+    'conflicting_intent',
+    'other'
+  ]
+  if (!targetRecord || typeof targetRecord.id !== 'string' || targetRecord.id.length === 0 ||
+      !Number.isSafeInteger(targetRecord.version) || targetRecord.version < 1 ||
+      typeof targetRecord.recordSha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(targetRecord.recordSha256)) {
+    throw new TypeError('ERR_INVALID_SEMANTIC_DISCREPANCY_TARGET')
+  }
+  if (typeof rawInputId !== 'string' || rawInputId.length === 0 ||
+      typeof rawInputSha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(rawInputSha256)) {
+    throw new TypeError('ERR_INVALID_SEMANTIC_DISCREPANCY_RAW_INPUT')
+  }
+  if (!discrepancyKinds.includes(discrepancyKind)) {
+    throw new TypeError('ERR_INVALID_SEMANTIC_DISCREPANCY_KIND')
+  }
+  if (typeof operatorNote !== 'string' || operatorNote.trim().length === 0) {
+    throw new TypeError('ERR_INVALID_SEMANTIC_DISCREPANCY_OPERATOR_NOTE')
+  }
+
+  return {
+    type: 'semantic_discrepancy',
+    targetRecord: {
+      id: targetRecord.id,
+      version: targetRecord.version,
+      recordSha256: targetRecord.recordSha256
+    },
+    rawInputId,
+    rawInputSha256,
+    discrepancyKind,
+    operatorNote,
+    proposedReplacement: null,
+    resolutionState: 'open'
+  }
+}
+
+/**
  * D2 §4.2 & §4.4: Deterministic alias resolution over active current concept versions.
  */
 export function resolveByAlias(alias, concepts) {
