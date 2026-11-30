@@ -7,23 +7,41 @@ import { gracefulStop, reconcileResume } from './swarm-lifecycle.mjs';
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const LOCK_TTL_MS = 60_000;
 
-function acquireLock(lockPath) {
-  const create = () => writeFileSync(lockPath, `${process.pid}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+export function acquireLock(lockPath, { create: createLock = null, stat = statSync } = {}) {
+  const create = createLock || (() => writeFileSync(lockPath, `${process.pid}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 }));
   try {
     create();
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
     let lockStat;
     try {
-      lockStat = statSync(lockPath);
+      lockStat = stat(lockPath);
     } catch (statError) {
       if (statError.code !== 'ENOENT') throw statError;
       create();
       return;
     }
     if (Date.now() - lockStat.mtimeMs < LOCK_TTL_MS) throw error;
-    unlinkSync(lockPath);
-    create();
+    const reclaimGuardPath = `${lockPath}.reclaim.lock`;
+    writeFileSync(reclaimGuardPath, `${process.pid}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+    try {
+      try {
+        lockStat = stat(lockPath);
+      } catch (statError) {
+        if (statError.code !== 'ENOENT') throw statError;
+        create();
+        return;
+      }
+      if (Date.now() - lockStat.mtimeMs < LOCK_TTL_MS) throw error;
+      unlinkSync(lockPath);
+      create();
+    } finally {
+      try {
+        unlinkSync(reclaimGuardPath);
+      } catch {
+        // Guard cleanup must not mask a lock-reclaim error.
+      }
+    }
   }
 }
 

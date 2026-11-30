@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, createHash } from 'node:crypto';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, utimesSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, utimesSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseDirectives, signingInput } from '../../scripts/remote-control-parser.mjs';
 import { fetchDiscussion49 } from '../../scripts/remote-control-sources.mjs';
-import { dispatch, readLedger } from '../../scripts/remote-control-dispatcher.mjs';
+import { dispatch, readLedger, acquireLock } from '../../scripts/remote-control-dispatcher.mjs';
 
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 const other = generateKeyPairSync('ed25519');
@@ -120,6 +120,54 @@ test('dispatcher reclaims a stale lock', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+test('acquireLock reclaims a stale lockfile under an exclusive guard', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rc-reclaim-'));
+  const lockPath = join(dir, 'l.jsonl.lock');
+  try {
+    // Fresh lock held by another worker -> EEXIST.
+    writeFileSync(lockPath, 'other\n');
+    assert.throws(() => acquireLock(lockPath), { code: 'EEXIST' });
+
+    // A stale lock is removed only while holding its exclusive reclaim guard.
+    const stale = new Date(Date.now() - 61_000);
+    utimesSync(lockPath, stale, stale);
+    acquireLock(lockPath);
+    assert.equal(readFileSync(lockPath, 'utf8'), `${process.pid}\n`);
+    assert.equal(existsSync(`${lockPath}.reclaim.lock`), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('acquireLock preserves a fresh replacement lock found during reclaim', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rc-reclaim-race-'));
+  const lockPath = join(dir, 'l.jsonl.lock');
+  try {
+    writeFileSync(lockPath, 'abandoned\n');
+    const stale = new Date(Date.now() - 61_000);
+    utimesSync(lockPath, stale, stale);
+    let statCalls = 0;
+    assert.throws(
+      () => acquireLock(lockPath, {
+        stat: (path) => {
+          statCalls++;
+          if (path === lockPath && statCalls === 2) {
+            // Replace the stale lock after the initial stat and before reclaim.
+            unlinkSync(lockPath);
+            writeFileSync(lockPath, 'fresh winner\n');
+          }
+          return statSync(path);
+        },
+      }),
+      { code: 'EEXIST' }
+    );
+    assert.equal(readFileSync(lockPath, 'utf8'), 'fresh winner\n');
+    assert.deepEqual(readdirSync(dir).filter((f) => f.endsWith('.reclaim.lock')), []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('parser purity', () => {
   const src = readFileSync(new URL('../../scripts/remote-control-parser.mjs', import.meta.url), 'utf8');
   const imports = [...src.matchAll(/from '([^']+)'/g)].map((m) => m[1]);
