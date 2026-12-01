@@ -77,14 +77,20 @@
         "cloudflare-workers-ai",
         "nous-hermes-free",
         "kilo-gateway",
-        "local-llama-cpp"
+        "local-llama-cpp",
+        "colab-gpu",
+        "kaggle-gpu",
+        "kaggle-tpu",
+        "kaggle-ai-models"
       ],
       "clis": [
         "cline",
         "curl",
         "hermes",
         "kilo",
-        "llama-cli"
+        "llama-cli",
+        "colab",
+        "kaggle"
       ],
       "reviewIncludes": [
         "discover",

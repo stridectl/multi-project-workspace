@@ -71,7 +71,10 @@ test('opencodeFallbackModelsForPool rotates within a known pool and excludes its
     opencodeFallbackModelsForPool('opencode-console-groq', 'console-groq/openai/gpt-oss-120b'),
     ['console-groq/qwen/qwen3.8-27b', 'console-groq/openai/gpt-oss-20b', 'console-groq/allam-2-7b']
   )
-  assert.deepEqual(opencodeFallbackModelsForPool('opencode-vercel-ai-gateway', 'unknown'), [])
+  assert.deepEqual(
+    opencodeFallbackModelsForPool('opencode-vercel-ai-gateway', 'console-vercel-ai-gateway/nvidia/nemotron-3.5-lightning-free'),
+    ['console-vercel-ai-gateway/reflection/beam-free']
+  )
   assert.deepEqual(opencodeFallbackModelsForPool('unregistered-pool', null), [])
   assert.deepEqual(opencodeFallbackModelsForPool('constructor', null), [])
 })

@@ -3,7 +3,7 @@
 - **Monthly Tier (Weekend Review):** `vibe` (`mistral-vibe`), `copilot` (`github-copilot`), `codex` (`openai-codex`)
 - **Weekly Tier (Daily Review, 2 AGY Pools):** `agy-gemini`, `agy-claude-gpt`
 - **Daily Tier (Hourly Review, 6 OpenCode Pools):** `opencode-console-opencode`, `opencode-console-google`, `opencode-console-groq`, `opencode-console-nvidia`, `opencode-console-openrouter`, `opencode-console-vercel`
-- **Light / Other Tasks:** `cline-free` (`cline`), `cloudflare-workers-ai`, `nous-hermes-free`, `kilo-gateway`, `local-llama-cpp`
+- **Light / Other Tasks:** `cline-free` (`cline`), `colab-gpu` (`colab`), `kaggle-gpu` / `kaggle-tpu` / `kaggle-ai-models` (`kaggle`), `cloudflare-workers-ai`, `nous-hermes-free`, `kilo-gateway`, `local-llama-cpp`
 
 ## Week 1 (Dec 1-6): Swarm Reliability & Sibling Routing Hardening (`PLAN-2026-12-W1` -> `agy-gemini`)
 - `PLAN-2026-12-W1-D1` (2026-12-01, `opencode-console-opencode`, hourly review): Validate resolveSiblingCli across live queue runs
