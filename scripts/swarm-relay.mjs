@@ -788,11 +788,33 @@ export const OPENCODE_POOL_FALLBACK_MODELS = Object.freeze({
   'opencode-console-vercel': Object.freeze([])
 })
 
+// All 6 opencode pools have distinct daily quotas and share the same opencode CLI,
+// so the same resumeSessionId can be reused across pools before failing over to hermes/direct.
+export const OPENCODE_POOL_PRIMARY_MODELS = Object.freeze({
+  'opencode-console-opencode': 'opencode/deepseek-v4.1-flash-free',
+  'opencode-console-groq': 'console-groq/openai/gpt-oss-120b',
+  'opencode-console-nvidia': 'console-nvidia/deepseek-ai/deepseek-v4.1-flash',
+  'opencode-console-openrouter': 'console-openrouter/openrouter/free',
+  'opencode-console-google': 'console-google/gemini-3.8-flash',
+  'opencode-vercel-ai-gateway': 'console-vercel-ai-gateway/nvidia/nemotron-3.5-lightning-free'
+})
+
 export function opencodeFallbackModelsForPool(pool, primaryModel) {
   const poolExceptions = Object.hasOwn(OPENCODE_MODEL_EXCEPTIONS, pool) ? OPENCODE_MODEL_EXCEPTIONS[pool] : null
   if (!poolExceptions || !primaryModel) return []
   const alts = Object.hasOwn(poolExceptions, primaryModel) ? poolExceptions[primaryModel] : null
   return alts ? [...alts] : []
+}
+
+export function opencodeCrossPoolFailovers(currentPool, budgets = null) {
+  const normalized = currentPool === 'opencode-console-vercel' ? 'opencode-vercel-ai-gateway' : currentPool
+  const candidates = []
+  for (const [pool, model] of Object.entries(OPENCODE_POOL_PRIMARY_MODELS)) {
+    if (pool === normalized) continue
+    if (budgets && budgets[pool] && budgets[pool].admitted === false) continue
+    candidates.push({ pool, model })
+  }
+  return candidates
 }
 
 export function buildSiblingCommand(sibling, { prompt, model = null, cwd = null, readOnly = true, usageJson = false, resumeSessionId = null } = {}) {
@@ -1815,6 +1837,50 @@ export async function runRelay(argv) {
           }
           recordAttempt({
             model: altModel,
+            status: `exit_${altCode ?? 'null'}`,
+            exitCode: altCode,
+            signal: altRes.signal || null,
+            error: altRes.error ? String(altRes.error.code || altRes.error.message) : null,
+            res: altRes,
+            usage: attemptUsage('opencode', altRes)
+          })
+        }
+        if (opencodeRecovered) continue
+
+        // Cross-pool opencode-console-* failover (distinct daily quotas, same sessionId) before hermes/direct.
+        const crossPools = opencodeCrossPoolFailovers(choice.pool, budgets).slice(0, 2)
+        for (const alt of crossPools) {
+          const altCmd = buildSiblingCommand('opencode', {
+            prompt,
+            model: alt.model,
+            cwd,
+            readOnly: readOnlyWindow,
+            usageJson: usageJsonWindow,
+            resumeSessionId
+          })
+          const altRes = await runChild({
+            command: altCmd.command, args: altCmd.args, cwd, stallKillSec: opts.stallKillSec, windowStartMs: Date.now(),
+            horizonDeadlineMs: opts.clampToHorizon ? horizonDeadlineMs : null,
+            echoStdout: !opts.json,
+            env: { ...childEnvBase }
+          })
+          const altCode = typeof altRes.status === 'number' ? altRes.status : null
+          if (!altRes.error && altCode === 0) {
+            windowTelemetry.answeredModel = alt.model
+            recordAttempt({ model: alt.model, status: 'ok', exitCode: 0, signal: altRes.signal || null, usage: attemptUsage('opencode', altRes) })
+            entry.status = 'ok_after_opencode_pool_failover'
+            entry.opencodePoolFailover = {
+              fromPool: choice.pool,
+              toPool: alt.pool,
+              model: alt.model,
+              reusedSessionId: resumeSessionId || null
+            }
+            flushWindowReport()
+            opencodeRecovered = true
+            break
+          }
+          recordAttempt({
+            model: alt.model,
             status: `exit_${altCode ?? 'null'}`,
             exitCode: altCode,
             signal: altRes.signal || null,

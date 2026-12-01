@@ -6,7 +6,8 @@ import { homedir, tmpdir } from 'node:os'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import Database from 'better-sqlite3'
-import { buildRelayPlan, buildSiblingCommand, opencodeFallbackModelsForPool, buildAssignment, buildSiblingPrompt, parseModelMap, parseCommandOverride, resolveWindowStatus, isSuccessfulWindowStatus, w5CleanupReportPath, headDriftReason, installForbidCommitHook, removeForbidCommitHook, evaluateReviewGate, reviewGateReason, computeHorizonDeadlineMs, effectiveWindowBudgetMs, parseSiblingVerdict, buildReviewBrief, pickFocusedTest, buildBuildBrief, applyPublishGate, roundBaseSha, resolveNextTaskId, advanceTaskAfterCheckpoint, classifyFailure, classifyFailureTail, runChild } from '../../../scripts/swarm-relay.mjs'
+import { buildRelayPlan, buildSiblingCommand, opencodeFallbackModelsForPool,
+  opencodeCrossPoolFailovers, buildAssignment, buildSiblingPrompt, parseModelMap, parseCommandOverride, resolveWindowStatus, isSuccessfulWindowStatus, w5CleanupReportPath, headDriftReason, installForbidCommitHook, removeForbidCommitHook, evaluateReviewGate, reviewGateReason, computeHorizonDeadlineMs, effectiveWindowBudgetMs, parseSiblingVerdict, buildReviewBrief, pickFocusedTest, buildBuildBrief, applyPublishGate, roundBaseSha, resolveNextTaskId, advanceTaskAfterCheckpoint, classifyFailure, classifyFailureTail, runChild } from '../../../scripts/swarm-relay.mjs'
 import { computeEvidenceFingerprint, reconcileStaleDiscoveredTasks, parseSeedPayload, discoverSplitBrainChecks, scanWorkspaceIndex, discoverExternalRoots } from '../../../scripts/swarm-discover.mjs'
 import { scanExternalProjects, scanSplitBrainHazards } from '../../../apps/api/src/toolchain/dispatch/split-brain-scanner.js'
 import { buildExecutiveBrief } from '../../../scripts/swarm-brief.mjs'
@@ -73,6 +74,20 @@ test('opencodeFallbackModelsForPool only retries verified model-level quota exce
   assert.deepEqual(opencodeFallbackModelsForPool('opencode-vercel-ai-gateway', 'console-vercel-ai-gateway/nvidia/nemotron-3.5-lightning-free'), [])
   assert.deepEqual(opencodeFallbackModelsForPool('unregistered-pool', null), [])
   assert.deepEqual(opencodeFallbackModelsForPool('constructor', null), [])
+})
+
+test('opencodeCrossPoolFailovers rotates across distinct opencode-console-* pools and skips unadmitted ones', () => {
+  const all = opencodeCrossPoolFailovers('opencode-console-opencode')
+  assert.equal(all.length, 5)
+  assert.ok(!all.some((c) => c.pool === 'opencode-console-opencode'))
+  assert.deepEqual(all[0], { pool: 'opencode-console-groq', model: 'console-groq/openai/gpt-oss-120b' })
+
+  const filtered = opencodeCrossPoolFailovers('opencode-console-vercel', {
+    'opencode-console-groq': { admitted: false },
+    'opencode-console-nvidia': { admitted: true }
+  })
+  assert.ok(!filtered.some((c) => c.pool === 'opencode-vercel-ai-gateway' || c.pool === 'opencode-console-groq'))
+  assert.ok(filtered.some((c) => c.pool === 'opencode-console-nvidia'))
 })
 
 test('buildSiblingCommand applies copilot permissions and places model before prompt', () => {
