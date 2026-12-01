@@ -17,6 +17,7 @@
  */
 import { rankTasks, scoreTask } from '../apps/api/src/toolchain/dispatch/task-prioritizer.js'
 import { dirname, resolve } from 'node:path'
+import { statePaths } from './swarm-state-paths.mjs'
 import { fileURLToPath } from 'node:url'
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
@@ -170,7 +171,7 @@ export async function gatherLiveWork({ env = process.env } = {}) {
     const { existsSync } = await import('node:fs')
     const { join } = await import('node:path')
     const { homedir } = await import('node:os')
-    const stateDir = env.SWARM_STATE_DIR || join(homedir(), '.local/state/curl-ai-bridge')
+    const stateDir = statePaths(env).root
     const stateCasesDb = join(stateDir, 'queue/cases/cases.sqlite')
     if (existsSync(stateCasesDb)) {
       const { DatabaseSync } = await import('node:sqlite')

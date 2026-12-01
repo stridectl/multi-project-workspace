@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { resolveDefaultProject } from './env.mjs'
 import { createDatabase } from '../apps/api/src/database.js'
 
 function parse(argv) {
@@ -22,7 +23,7 @@ try {
   const db = createDatabase(values.database)
   try {
     const result = db.registerTaskBootstrap({
-      task: { title: values.title, description: values.description ?? '', project: 'curl-ai-bridge' },
+      task: { title: values.title, description: values.description ?? '', project: resolveDefaultProject() },
       authorizationRef: values['authorization-ref'],
       idempotencyKey: values['idempotency-key'],
       expectedGeneration

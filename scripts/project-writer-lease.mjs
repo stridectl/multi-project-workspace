@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { resolveDefaultProject } from './env.mjs'
 // Local-only CLI for project-wide fenced writer leases. No provider or network calls.
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -141,9 +142,9 @@ async function runCli() {
   try {
     const leases = db.writerLeases
     if (command === 'status') {
-      console.log(JSON.stringify(leases.status(opt('project', 'curl-ai-bridge')), null, 2))
+      console.log(JSON.stringify(leases.status(opt('project', resolveDefaultProject())), null, 2))
     } else if (command === 'reclaim-expired') {
-      console.log(JSON.stringify(leases.reclaimExpired(opt('project', 'curl-ai-bridge')), null, 2))
+      console.log(JSON.stringify(leases.reclaimExpired(opt('project', resolveDefaultProject())), null, 2))
     } else if (command === 'acquire') {
       const taskId = Number(required('task'))
       const task = db.db.prepare(

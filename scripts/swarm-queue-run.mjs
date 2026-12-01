@@ -49,7 +49,7 @@ const fail = (msg) => { process.stderr.write(`swarm-queue-run: ${msg}\n`); proce
 // Importing the module (tests use buildFailureTelemetry) must not exit on missing args.
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 const queueDir = opts['queue-dir'] ? resolve(opts['queue-dir']) : null
-if (isMain && !queueDir) fail('missing --queue-dir <dir>')
+if (isMain && !queueDir) queueDir = statePaths(process.env).queueDir
 // Resolve the wrapper relative to this script's own directory, not process.cwd():
 // under `npm --workspace apps/api test` the cwd is apps/api, and a cwd-relative path
 // would spawn a missing module (exit 1 "Cannot find module") that failure telemetry

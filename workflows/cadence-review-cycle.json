@@ -33,10 +33,6 @@
       "id": "execute",
       "action": "queue",
       "args": [
-        "--queue-dir",
-        "/home/sunilkr/.local/state/curl-ai-bridge/queue",
-        "--registry",
-        "/home/sunilkr/.local/state/curl-ai-bridge/sessions/swarm-sessions.json",
         "--repository",
         "multi-project-workspace+curl-ai-bridge",
         "--json"

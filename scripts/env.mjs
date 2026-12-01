@@ -115,3 +115,7 @@ export function loadWorkspaceEnv({
   }
   return parsed
 }
+
+export function resolveDefaultProject(env = process.env) {
+  return String(env.SWARM_DEFAULT_PROJECT || env.WORKSPACE_DEFAULT_PROJECT || 'curl-ai-bridge').trim() || 'curl-ai-bridge'
+}

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { resolveDefaultProject } from './env.mjs'
 // Portable, read-only reconciliation of task progress evidence.
 import Database from 'better-sqlite3'
 import { resolve } from 'node:path'
@@ -95,7 +96,7 @@ function findCycles(taskIds, edges) {
   return cycles.map(({ cycle }) => cycle)
 }
 
-export function reconcileConnection(connection, { project = 'curl-ai-bridge', taskIds: requestedIds = null, from = null, to = null } = {}) {
+export function reconcileConnection(connection, { project = resolveDefaultProject(), taskIds: requestedIds = null, from = null, to = null } = {}) {
   const conditions = ['project = ?']
   const values = [project]
   if (Array.isArray(requestedIds) && requestedIds.length) {
@@ -193,7 +194,7 @@ export function reconcileConnection(connection, { project = 'curl-ai-bridge', ta
 }
 
 function parseArgs(argv) {
-  const result = { project: 'curl-ai-bridge', format: 'json' }
+  const result = { project: resolveDefaultProject(), format: 'json' }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === '--help' || arg === '-h') { result.help = true; continue }

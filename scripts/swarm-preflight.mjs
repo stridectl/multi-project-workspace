@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { statePaths } from './swarm-state-paths.mjs'
 /**
  * Zero-LLM ($0 token) pre-implementation redundancy scan + canonical translation layer (WFL-C-309).
  *
@@ -212,7 +213,7 @@ export function getDefaultLogDirs() {
     join(home, '.vibe'),
     join(home, '.codex'),
     join(home, '.local', 'share', 'opencode'),
-    join(home, '.local', 'state', 'curl-ai-bridge', 'sessions'),
+    statePaths(process.env).sessionsDir,
     join(home, '.gemini', 'antigravity-cli', 'brain')
   ]
 }
