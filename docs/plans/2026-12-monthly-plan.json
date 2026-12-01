@@ -16,6 +16,14 @@
         "vibe",
         "copilot",
         "codex"
+      ],
+      "reviewIncludes": [
+        "discover",
+        "register_tasks_cases",
+        "plan",
+        "build",
+        "review",
+        "self_improve"
       ]
     },
     "weekly": {
@@ -27,6 +35,14 @@
       ],
       "clis": [
         "agy"
+      ],
+      "reviewIncludes": [
+        "discover",
+        "register_tasks_cases",
+        "plan",
+        "build",
+        "review",
+        "self_improve"
       ]
     },
     "daily": {
@@ -43,6 +59,14 @@
       "clis": [
         "opencode",
         "curl"
+      ],
+      "reviewIncludes": [
+        "discover",
+        "register_tasks_cases",
+        "plan",
+        "build",
+        "review",
+        "self_improve"
       ]
     },
     "light": {
@@ -61,6 +85,14 @@
         "hermes",
         "kilo",
         "llama-cli"
+      ],
+      "reviewIncludes": [
+        "discover",
+        "register_tasks_cases",
+        "plan",
+        "build",
+        "review",
+        "self_improve"
       ]
     }
   },
@@ -356,5 +388,23 @@
         }
       ]
     }
-  ]
+  ],
+  "reviewPipeline": [
+    "discover",
+    "register_tasks_cases",
+    "plan",
+    "build",
+    "review",
+    "self_improve"
+  ],
+  "selfImprove": {
+    "enabled": true,
+    "workflowFile": "workflows/cadence-review-cycle.json",
+    "builtinWorkflow": "governed-cycle",
+    "actions": [
+      "measure --apply",
+      "improve --apply",
+      "lessons --apply"
+    ]
+  }
 }

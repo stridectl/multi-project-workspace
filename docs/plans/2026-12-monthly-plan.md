@@ -39,3 +39,7 @@
 - `PLAN-2026-12-W4-D5` (2026-12-25, `opencode-console-google`, hourly review): Draft January 2027 cadence baseline
 - `PLAN-2026-12-W4-D6` (2026-12-26, `opencode-console-groq`, hourly review): Weekend review prep & release checklist
 - `PLAN-2026-12-W4-D7` (2026-12-27, `opencode-console-nvidia`, hourly review): Weekend monthly-tier review (vibe + copilot + codex) & Dec 28-31 wrap-up
+
+## Review Pipeline & Self-Improvement
+- **Every Review (Weekend / Daily / Hourly / Light):** `discover` -> `register` (tasks/cases tracking) -> `plan` -> `build` -> `review` -> `self_improve`.
+- **Self-Improving Workflow (`workflows/cadence-review-cycle.json`):** Runs `discover --apply` -> `case-solve --sandbox` -> `schedule --simulate` -> `queue` -> `measure --apply` -> `improve --apply` -> `lessons --apply`.

@@ -1,0 +1,66 @@
+{
+  "schema": "workflow/v1",
+  "id": "cadence-review-cycle",
+  "title": "Closed-loop cadence review: discover + register tasks/cases -> solve -> schedule -> plan/build/review -> measure -> self-improve",
+  "steps": [
+    {
+      "id": "discover",
+      "action": "discover",
+      "args": [
+        "--mode",
+        "rediscover",
+        "--apply"
+      ],
+      "when": "any"
+    },
+    {
+      "id": "solve",
+      "action": "case-solve",
+      "args": [
+        "--sandbox"
+      ],
+      "when": "any"
+    },
+    {
+      "id": "schedule",
+      "action": "schedule",
+      "args": [
+        "--simulate"
+      ],
+      "when": "any"
+    },
+    {
+      "id": "execute",
+      "action": "queue",
+      "args": [
+        "--json"
+      ],
+      "when": "any"
+    },
+    {
+      "id": "measure",
+      "action": "measure",
+      "args": [
+        "--apply"
+      ],
+      "when": "any",
+      "evidence": "ledger"
+    },
+    {
+      "id": "improve",
+      "action": "improve",
+      "args": [
+        "--apply"
+      ],
+      "when": "any"
+    },
+    {
+      "id": "lessons",
+      "action": "lessons",
+      "args": [
+        "--apply"
+      ],
+      "when": "any"
+    }
+  ]
+}
