@@ -82,10 +82,20 @@ test('opencodeCrossPoolFailovers rotates across distinct opencode-console-* pool
   assert.ok(!all.some((c) => c.pool === 'opencode-console-opencode'))
   assert.deepEqual(all[0], { pool: 'opencode-console-groq', model: 'console-groq/openai/gpt-oss-120b' })
 
+  const fromNvidia = opencodeCrossPoolFailovers('opencode-console-nvidia')
+  assert.deepEqual(fromNvidia.map((c) => c.pool), [
+    'opencode-console-openrouter',
+    'opencode-console-google',
+    'opencode-vercel-ai-gateway',
+    'opencode-console-opencode',
+    'opencode-console-groq'
+  ])
+
   const filtered = opencodeCrossPoolFailovers('opencode-console-vercel', {
     'opencode-console-groq': { admitted: false },
     'opencode-console-nvidia': { admitted: true }
   })
+  assert.equal(filtered[0].pool, 'opencode-console-opencode')
   assert.ok(!filtered.some((c) => c.pool === 'opencode-vercel-ai-gateway' || c.pool === 'opencode-console-groq'))
   assert.ok(filtered.some((c) => c.pool === 'opencode-console-nvidia'))
 })

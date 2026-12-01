@@ -808,9 +808,13 @@ export function opencodeFallbackModelsForPool(pool, primaryModel) {
 
 export function opencodeCrossPoolFailovers(currentPool, budgets = null) {
   const normalized = currentPool === 'opencode-console-vercel' ? 'opencode-vercel-ai-gateway' : currentPool
+  const entries = Object.entries(OPENCODE_POOL_PRIMARY_MODELS)
+  const startIdx = entries.findIndex(([pool]) => pool === normalized)
+  const ordered = startIdx >= 0
+    ? [...entries.slice(startIdx + 1), ...entries.slice(0, startIdx)]
+    : entries
   const candidates = []
-  for (const [pool, model] of Object.entries(OPENCODE_POOL_PRIMARY_MODELS)) {
-    if (pool === normalized) continue
+  for (const [pool, model] of ordered) {
     if (budgets && budgets[pool] && budgets[pool].admitted === false) continue
     candidates.push({ pool, model })
   }
