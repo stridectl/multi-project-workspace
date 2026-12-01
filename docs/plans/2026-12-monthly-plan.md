@@ -43,3 +43,10 @@
 ## Review Pipeline & Self-Improvement
 - **Every Review (Weekend / Daily / Hourly / Light):** `discover` -> `register` (tasks/cases tracking) -> `plan` -> `build` -> `review` -> `self_improve`.
 - **Self-Improving Workflow (`workflows/cadence-review-cycle.json`):** Runs `discover --apply` -> `case-solve --sandbox` -> `schedule --simulate` -> `queue` -> `measure --apply` -> `improve --apply` -> `lessons --apply`.
+
+## Failover Lanes & 1-Hour Rotation
+- **Rotation Policy:** `3,600,000 ms` (1 hour) max continuous slice per pool for prompt-cache affinity; quota-unavailable pools are skipped until reset.
+- **Lane 1 (Daily, OpenCode 6-Pool Ring):** `opencode-console-opencode` -> `opencode-console-groq` -> `opencode-console-nvidia` -> `opencode-console-openrouter` -> `opencode-console-google` -> `opencode-vercel-ai-gateway` -> `opencode-console-opencode` (with verified intra-pool exception `opencode/deepseek-v4.1-flash-free` -> `opencode/big-pickle`).
+- **Lane 2 ($0 / Light Ring):** `cline-free` -> `nous-hermes-free` -> `kilo-gateway` -> `gemini-api-key` -> `cloudflare-workers-ai` -> `cline-free`.
+- **Lane 3 (Weekly, AGY Ring):** `agy-gemini` -> `agy-claude-gpt` -> `agy-gemini`.
+- **Lane 4 (Monthly Ring):** `mistral-vibe` -> `codex-exec` (`openai-codex`) -> `github-copilot` -> `mistral-vibe`.
