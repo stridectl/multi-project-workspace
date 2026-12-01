@@ -432,6 +432,11 @@
     "lane3": [
       "agy-gemini",
       "agy-claude-gpt"
+    ],
+    "lane4": [
+      "mistral-vibe",
+      "codex-exec",
+      "github-copilot"
     ]
   }
 }

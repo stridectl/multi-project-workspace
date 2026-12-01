@@ -854,6 +854,28 @@ export function lane3FailoverForPool(currentPool, budgets = null) {
   return ordered.filter((e) => !(budgets && budgets[e.pool] && budgets[e.pool].admitted === false))
 }
 
+// Lane 4 (monthly circular failover ring):
+// mistral-vibe -> codex-exec / openai-codex -> github-copilot -> mistral-vibe
+export const LANE4_FAILOVER_RING = Object.freeze([
+  Object.freeze({ pool: 'mistral-vibe', sibling: 'vibe' }),
+  Object.freeze({ pool: 'codex-exec', sibling: 'codex' }),
+  Object.freeze({ pool: 'github-copilot', sibling: 'copilot' })
+])
+
+export function lane4FailoverForPool(currentPool, budgets = null) {
+  const normalized = currentPool === 'openai-codex' ? 'codex-exec' : currentPool
+  const startIdx = LANE4_FAILOVER_RING.findIndex((e) => e.pool === normalized)
+  const ordered = startIdx >= 0
+    ? [...LANE4_FAILOVER_RING.slice(startIdx + 1), ...LANE4_FAILOVER_RING.slice(0, startIdx)]
+    : [...LANE4_FAILOVER_RING]
+  return ordered.filter((e) => {
+    if (!budgets) return true
+    if (budgets[e.pool] && budgets[e.pool].admitted === false) return false
+    if (e.pool === 'codex-exec' && budgets['openai-codex'] && budgets['openai-codex'].admitted === false) return false
+    return true
+  })
+}
+
 export function buildSiblingCommand(sibling, { prompt, model = null, cwd = null, readOnly = true, usageJson = false, resumeSessionId = null } = {}) {
   const override = process.env[envBinName(sibling)]
   const workdir = cwd || process.cwd()
@@ -1932,10 +1954,14 @@ export async function runRelay(argv) {
 
       // Self-healing failover: Lane 2 circular ring (cline-free -> nous-hermes-free -> kilo-gateway -> gemini-api-key -> cloudflare-workers-ai -> cline-free),
       // preserving gemini-api -> hermes immediate fallback for existing gemini-api rotation guarantees.
+      const lane4Pools = new Set(['mistral-vibe', 'codex-exec', 'openai-codex', 'github-copilot'])
+      const lane4Next = lane4Pools.has(choice.pool)
+        ? lane4FailoverForPool(choice.pool, budgets)[0] || null
+        : null
       const lane3Next = (choice.pool === 'agy-gemini' || choice.pool === 'agy-claude-gpt')
         ? lane3FailoverForPool(choice.pool, budgets)[0] || null
         : null
-      const lane2Next = lane3Next || (choice.sibling === 'gemini-api'
+      const lane2Next = lane4Next || lane3Next || (choice.sibling === 'gemini-api'
         ? { pool: 'nous-hermes-free', sibling: 'hermes' }
         : (lane2FailoverForPool(choice.pool, budgets)[0] || { pool: 'nous-hermes-free', sibling: 'hermes' }))
       const fallbackSibling = lane2Next.sibling

@@ -9,7 +9,8 @@ import Database from 'better-sqlite3'
 import { buildRelayPlan, buildSiblingCommand, opencodeFallbackModelsForPool,
   opencodeCrossPoolFailovers,
   lane2FailoverForPool,
-  lane3FailoverForPool, buildAssignment, buildSiblingPrompt, parseModelMap, parseCommandOverride, resolveWindowStatus, isSuccessfulWindowStatus, w5CleanupReportPath, headDriftReason, installForbidCommitHook, removeForbidCommitHook, evaluateReviewGate, reviewGateReason, computeHorizonDeadlineMs, effectiveWindowBudgetMs, parseSiblingVerdict, buildReviewBrief, pickFocusedTest, buildBuildBrief, applyPublishGate, roundBaseSha, resolveNextTaskId, advanceTaskAfterCheckpoint, classifyFailure, classifyFailureTail, runChild } from '../../../scripts/swarm-relay.mjs'
+  lane3FailoverForPool,
+  lane4FailoverForPool, buildAssignment, buildSiblingPrompt, parseModelMap, parseCommandOverride, resolveWindowStatus, isSuccessfulWindowStatus, w5CleanupReportPath, headDriftReason, installForbidCommitHook, removeForbidCommitHook, evaluateReviewGate, reviewGateReason, computeHorizonDeadlineMs, effectiveWindowBudgetMs, parseSiblingVerdict, buildReviewBrief, pickFocusedTest, buildBuildBrief, applyPublishGate, roundBaseSha, resolveNextTaskId, advanceTaskAfterCheckpoint, classifyFailure, classifyFailureTail, runChild } from '../../../scripts/swarm-relay.mjs'
 import { computeEvidenceFingerprint, reconcileStaleDiscoveredTasks, parseSeedPayload, discoverSplitBrainChecks, scanWorkspaceIndex, discoverExternalRoots } from '../../../scripts/swarm-discover.mjs'
 import { scanExternalProjects, scanSplitBrainHazards } from '../../../apps/api/src/toolchain/dispatch/split-brain-scanner.js'
 import { buildExecutiveBrief } from '../../../scripts/swarm-brief.mjs'
@@ -126,6 +127,25 @@ test('lane3FailoverForPool rotates circularly between agy-gemini and agy-claude-
   assert.deepEqual(
     lane3FailoverForPool('agy-gemini', { 'agy-claude-gpt': { admitted: false } }),
     []
+  )
+})
+
+test('lane4FailoverForPool rotates circularly across mistral-vibe -> codex-exec/openai-codex -> github-copilot', () => {
+  assert.deepEqual(
+    lane4FailoverForPool('mistral-vibe').map((e) => e.pool),
+    ['codex-exec', 'github-copilot']
+  )
+  assert.deepEqual(
+    lane4FailoverForPool('openai-codex').map((e) => e.pool),
+    ['github-copilot', 'mistral-vibe']
+  )
+  assert.deepEqual(
+    lane4FailoverForPool('github-copilot').map((e) => e.pool),
+    ['mistral-vibe', 'codex-exec']
+  )
+  assert.deepEqual(
+    lane4FailoverForPool('mistral-vibe', { 'openai-codex': { admitted: false } }).map((e) => e.pool),
+    ['github-copilot']
   )
 })
 
