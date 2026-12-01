@@ -764,13 +764,53 @@ export function parseCommandOverride(str) {
  */
 const MODEL_FLAG = Object.freeze({ __default: '--model', codex: '-m' })
 
+export const OPENCODE_POOL_FALLBACK_MODELS = Object.freeze({
+  'opencode-tidepool-free': Object.freeze([
+    'opencode/deepseek-v4.1-flash-free',
+    'opencode/big-pickle',
+    'opencode/beam-free',
+    'opencode/flint-40b-free',
+    'opencode/hy4-flash-free'
+  ]),
+  'opencode-console-openrouter': Object.freeze([
+    'console-openrouter/openrouter/free',
+    'console-openrouter/nvidia/nemotron-3-ultra-550b-a55b:free',
+    'console-openrouter/nvidia/nemotron-3.5-lightning:free',
+    'console-openrouter/google/gemma-4-31b-it:free',
+    'console-openrouter/cohere/north-mini-code:free'
+  ]),
+  'opencode-console-nvidia': Object.freeze([
+    'console-nvidia/deepseek-ai/deepseek-v4.1-flash',
+    'console-nvidia/nvidia/nemotron-3-ultra-550b-a55b',
+    'console-nvidia/nvidia/nemotron-3.5-lightning-30b-a3b',
+    'console-nvidia/minimaxai/minimax-m3.1-flash',
+    'console-nvidia/z-ai/glm-5.3-flash'
+  ]),
+  'opencode-console-groq': Object.freeze([
+    'console-groq/openai/gpt-oss-120b',
+    'console-groq/qwen/qwen3.8-27b',
+    'console-groq/openai/gpt-oss-20b',
+    'console-groq/allam-2-7b'
+  ]),
+  // No free-model rotation roster is currently defined for the Vercel gateway.
+  'opencode-vercel-ai-gateway': Object.freeze([])
+})
+
+export function opencodeFallbackModelsForPool(pool, primaryModel) {
+  const models = Object.hasOwn(OPENCODE_POOL_FALLBACK_MODELS, pool) ? OPENCODE_POOL_FALLBACK_MODELS[pool] : null
+  if (!models?.length) return []
+  const primaryIndex = models.indexOf(primaryModel)
+  if (primaryIndex < 0) return [...models]
+  return [...models.slice(primaryIndex + 1), ...models.slice(0, primaryIndex)]
+}
+
 export function buildSiblingCommand(sibling, { prompt, model = null, cwd = null, readOnly = true, usageJson = false, resumeSessionId = null } = {}) {
   const override = process.env[envBinName(sibling)]
   const workdir = cwd || process.cwd()
   let base
   if (override && override.trim()) base = parseCommandOverride(override)
   else if (sibling === 'hermes') base = ['hermes', '-z']
-  else if (sibling === 'opencode') base = ['opencode', 'run', '--standalone', '--model', 'opencode/deepseek-v4.1-flash-free', ...(usageJson ? ['--format', 'json'] : []), ...(resumeSessionId ? ['-s', String(resumeSessionId)] : [])]
+  else if (sibling === 'opencode') base = ['opencode', 'run', '--standalone', ...(!model ? ['--model', 'opencode/deepseek-v4.1-flash-free'] : []), ...(usageJson ? ['--format', 'json'] : []), ...(resumeSessionId ? ['-s', String(resumeSessionId)] : [])]
   else if (sibling === 'direct') base = [process.execPath, resolve(new URL('./swarm-direct.mjs', import.meta.url).pathname), '--provider', 'cloudflare', '--prompt']
   else if (sibling === 'direct-graphn') base = [process.execPath, resolve(new URL('./swarm-direct.mjs', import.meta.url).pathname), '--provider', 'graphn', '--prompt']
   else if (sibling === 'direct-vercel') base = [process.execPath, resolve(new URL('./swarm-direct.mjs', import.meta.url).pathname), '--provider', 'vercel', '--prompt']
@@ -1748,6 +1788,48 @@ export async function runRelay(argv) {
           error: altRes.error ? String(altRes.error.code || altRes.error.message) : null,
           res: altRes
         })
+      }
+
+      if (choice.sibling === 'opencode') {
+        const fallbackModels = opencodeFallbackModelsForPool(choice.pool, windowTelemetry.primaryModel).slice(0, 2)
+        for (const altModel of fallbackModels) {
+          const altCmd = buildSiblingCommand('opencode', {
+            prompt,
+            model: altModel,
+            cwd,
+            readOnly: readOnlyWindow,
+            usageJson: usageJsonWindow,
+            resumeSessionId
+          })
+          const altRes = await runChild({
+            command: altCmd.command, args: altCmd.args, cwd, stallKillSec: opts.stallKillSec, windowStartMs: Date.now(),
+            horizonDeadlineMs: opts.clampToHorizon ? horizonDeadlineMs : null,
+            echoStdout: !opts.json,
+            env: { ...childEnvBase }
+          })
+          const altCode = typeof altRes.status === 'number' ? altRes.status : null
+          if (!altRes.error && altCode === 0) {
+            windowTelemetry.answeredModel = altModel
+            recordAttempt({ model: altModel, status: 'ok', exitCode: 0, signal: altRes.signal || null, usage: attemptUsage('opencode', altRes) })
+            entry.status = 'ok_after_model_retry'
+            entry.modelRetry = {
+              primaryModel: windowTelemetry.primaryModel,
+              alternateModel: altModel,
+              attempts: windowTelemetry.attemptedModels.map((a) => ({ ...a }))
+            }
+            flushWindowReport()
+            continue
+          }
+          recordAttempt({
+            model: altModel,
+            status: `exit_${altCode ?? 'null'}`,
+            exitCode: altCode,
+            signal: altRes.signal || null,
+            error: altRes.error ? String(altRes.error.code || altRes.error.message) : null,
+            res: altRes,
+            usage: attemptUsage('opencode', altRes)
+          })
+        }
       }
 
       // Self-healing failover: retry once with an alternate $0 sibling (hermes or direct)

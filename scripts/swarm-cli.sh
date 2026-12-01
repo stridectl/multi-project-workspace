@@ -4,6 +4,12 @@ set -euo pipefail
 # Resolve this script's own physical directory through symlinks (e.g. ~/.local/bin/swarm -> entry/swarm -> scripts/swarm-cli.sh).
 SWARM_CLI_SOURCE="$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")"
 SWARM_CLI_DIR="$(CDPATH= cd -- "$(dirname -- "$SWARM_CLI_SOURCE")" && pwd -P)"
+for CLI_BIN_DIR in "$HOME/.opencode/bin" "$HOME/.kilo/bin"; do
+  if [ -d "$CLI_BIN_DIR" ]; then
+    PATH="$CLI_BIN_DIR${PATH:+:$PATH}"
+  fi
+done
+export PATH
 MPW_DIR="${MPW_DIR:-$(dirname -- "$SWARM_CLI_DIR")}"
 SWARM_WORKSPACE_ROOT="${SWARM_WORKSPACE_ROOT:-$(dirname -- "$MPW_DIR")}"
 # SWARM-PORTABLE-001: one env contract for every state path. SWARM_STATE_DIR wins so a

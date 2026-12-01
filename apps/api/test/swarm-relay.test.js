@@ -6,7 +6,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import Database from 'better-sqlite3'
-import { buildRelayPlan, buildSiblingCommand, buildAssignment, buildSiblingPrompt, parseModelMap, parseCommandOverride, resolveWindowStatus, isSuccessfulWindowStatus, w5CleanupReportPath, headDriftReason, installForbidCommitHook, removeForbidCommitHook, evaluateReviewGate, reviewGateReason, computeHorizonDeadlineMs, effectiveWindowBudgetMs, parseSiblingVerdict, buildReviewBrief, pickFocusedTest, buildBuildBrief, applyPublishGate, roundBaseSha, resolveNextTaskId, advanceTaskAfterCheckpoint, classifyFailure, classifyFailureTail, runChild } from '../../../scripts/swarm-relay.mjs'
+import { buildRelayPlan, buildSiblingCommand, opencodeFallbackModelsForPool, buildAssignment, buildSiblingPrompt, parseModelMap, parseCommandOverride, resolveWindowStatus, isSuccessfulWindowStatus, w5CleanupReportPath, headDriftReason, installForbidCommitHook, removeForbidCommitHook, evaluateReviewGate, reviewGateReason, computeHorizonDeadlineMs, effectiveWindowBudgetMs, parseSiblingVerdict, buildReviewBrief, pickFocusedTest, buildBuildBrief, applyPublishGate, roundBaseSha, resolveNextTaskId, advanceTaskAfterCheckpoint, classifyFailure, classifyFailureTail, runChild } from '../../../scripts/swarm-relay.mjs'
 import { computeEvidenceFingerprint, reconcileStaleDiscoveredTasks, parseSeedPayload, discoverSplitBrainChecks, scanWorkspaceIndex, discoverExternalRoots } from '../../../scripts/swarm-discover.mjs'
 import { scanExternalProjects, scanSplitBrainHazards } from '../../../apps/api/src/toolchain/dispatch/split-brain-scanner.js'
 import { buildExecutiveBrief } from '../../../scripts/swarm-brief.mjs'
@@ -53,6 +53,27 @@ test('buildSiblingCommand supports agy, hermes, opencode, direct, and gemini-api
   assert.deepEqual(geminiCmd.args, ['generate', 'hello'])
   const geminiModeled = buildSiblingCommand('gemini-api', { prompt: 'hello', model: 'gemini-flash-latest' })
   assert.deepEqual(geminiModeled.args, ['generate', '--model', 'gemini-flash-latest', 'hello'])
+})
+
+test('buildSiblingCommand uses one explicit opencode model flag for fallback models', () => {
+  const cmd = buildSiblingCommand('opencode', { prompt: 'hello', model: 'opencode/big-pickle' })
+  assert.equal(cmd.command, 'opencode')
+  assert.deepEqual(cmd.args, ['run', '--standalone', '--model', 'opencode/big-pickle', 'hello'])
+  assert.equal(cmd.args.filter((arg) => arg === '--model').length, 1)
+})
+
+test('opencodeFallbackModelsForPool rotates within a known pool and excludes its primary model', () => {
+  assert.deepEqual(
+    opencodeFallbackModelsForPool('opencode-tidepool-free', 'opencode/deepseek-v4.1-flash-free'),
+    ['opencode/big-pickle', 'opencode/beam-free', 'opencode/flint-40b-free', 'opencode/hy4-flash-free']
+  )
+  assert.deepEqual(
+    opencodeFallbackModelsForPool('opencode-console-groq', 'console-groq/openai/gpt-oss-120b'),
+    ['console-groq/qwen/qwen3.8-27b', 'console-groq/openai/gpt-oss-20b', 'console-groq/allam-2-7b']
+  )
+  assert.deepEqual(opencodeFallbackModelsForPool('opencode-vercel-ai-gateway', 'unknown'), [])
+  assert.deepEqual(opencodeFallbackModelsForPool('unregistered-pool', null), [])
+  assert.deepEqual(opencodeFallbackModelsForPool('constructor', null), [])
 })
 
 test('buildSiblingCommand applies copilot permissions and places model before prompt', () => {
