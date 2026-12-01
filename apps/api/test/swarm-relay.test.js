@@ -64,7 +64,7 @@ test('buildSiblingCommand uses one explicit opencode model flag for fallback mod
 
 test('opencodeFallbackModelsForPool rotates within a known pool and excludes its primary model', () => {
   assert.deepEqual(
-    opencodeFallbackModelsForPool('opencode-tidepool-free', 'opencode/deepseek-v4.1-flash-free'),
+    opencodeFallbackModelsForPool('opencode-console-opencode', 'opencode/deepseek-v4.1-flash-free'),
     ['opencode/big-pickle', 'opencode/beam-free', 'opencode/flint-40b-free', 'opencode/hy4-flash-free']
   )
   assert.deepEqual(

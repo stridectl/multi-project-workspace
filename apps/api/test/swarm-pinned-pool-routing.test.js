@@ -9,7 +9,7 @@ import { resolveTaskQuotaPool, formatPlanPrompt, spawnWithGroupTimeout, persistP
 const SAMPLE_REGISTRY = {
   sessions: [
     { name: 'nvidia-1', quotaPool: 'opencode-console-nvidia', status: 'idle' },
-    { name: 'tidepool-1', quotaPool: 'opencode-tidepool-free', status: 'idle' },
+    { name: 'tidepool-1', quotaPool: 'opencode-console-opencode', status: 'idle' },
     { name: 'copilot-1', quotaPool: 'github-copilot', status: 'idle' },
     { name: 'agy-1', quotaPool: 'agy-gemini', status: 'idle' },
     { name: 'disabled-1', quotaPool: 'opencode-console-groq', status: 'disabled' }
@@ -21,7 +21,7 @@ const SAMPLE_REGISTRY = {
     quotaCadenceTiers: {
       localResourceGated: ['local-llama-cpp'],
       dailyOrRollingRateLimited: [
-        'opencode-tidepool-free',
+        'opencode-console-opencode',
         'opencode-console-nvidia',
         'opencode-console-groq',
         'opencode-console-google'
@@ -64,7 +64,7 @@ describe('SWARM-PINNED-POOL-ROUTING-001: resolveTaskQuotaPool', () => {
     assert.equal(r0.ok, true)
     assert.equal(r0.decision, 'auto_round_robin')
     assert.equal(r0.selectedPool, 'opencode-console-nvidia')
-    assert.equal(r1.selectedPool, 'opencode-tidepool-free')
+    assert.equal(r1.selectedPool, 'opencode-console-opencode')
     assert.equal(r0.eligiblePoolsCount, 2)
 
     // With allowBillablePools: true, billingGuard pool becomes eligible
@@ -78,7 +78,7 @@ describe('SWARM-PINNED-POOL-ROUTING-001: resolveTaskQuotaPool', () => {
     const rFallback = resolveTaskQuotaPool({ taskId: 'T-2d', costTier: 'daily' }, { registry: null })
     assert.equal(rFallback.ok, true)
     assert.equal(rFallback.decision, 'auto_routed')
-    assert.equal(rFallback.selectedPool, 'opencode-tidepool-free')
+    assert.equal(rFallback.selectedPool, 'opencode-console-opencode')
   })
 
   it('fails closed on unknown pinned pool without fallback', () => {

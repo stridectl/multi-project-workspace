@@ -43,7 +43,7 @@ export const DEFAULT_SIBLING_POOL = Object.freeze({
   'direct-vercel': 'vercel-ai-gateway',
   'direct-graphn': 'graphn-ai',
   'gemini-api': 'gemini-api-key',
-  opencode: 'opencode-tidepool-free',
+  opencode: 'opencode-console-opencode',
   'opencode-google': 'opencode-console-google',
   'opencode-nvidia': 'opencode-console-nvidia',
   'opencode-openrouter': 'opencode-console-openrouter',
@@ -66,7 +66,7 @@ export const DEFAULT_SIBLING_POOL = Object.freeze({
 
 /** All 6 OpenCode quota pools (in rotation order). */
 export const OPENCODE_POOLS = Object.freeze([
-  'opencode-tidepool-free',
+  'opencode-console-opencode',
   'opencode-console-google',
   'opencode-console-nvidia',
   'opencode-console-openrouter',
@@ -86,12 +86,12 @@ export const POOL_POLICY = Object.freeze({
   'vercel-ai-gateway': { cap5h: null, limitKnown: false },
   'graphn-ai': { cap5h: null, limitKnown: false },
   'gemini-api-key': { cap5h: null, limitKnown: true, dailyLimit: 50 },
-  // #317 audit: opencode-tidepool-free (served by console-opencode) and
+  // #317 audit: opencode-console-opencode (served by console-opencode) and
   // mistral-vibe behave like github-copilot — MONTHLY quotas, not daily —
   // per the live translation evidence (2026-11-29 operator session). Numeric
   // caps are NOT invented here; quotaWindow records the real reset window so
   // downstream consumers stop assuming daily/weekly semantics.
-  'opencode-tidepool-free': { cap5h: null, limitKnown: true, quotaWindow: 'month', dailyLimit: 100 },
+  'opencode-console-opencode': { cap5h: null, limitKnown: true, quotaWindow: 'month', dailyLimit: 100 },
   'opencode-console-google': { cap5h: null, limitKnown: true, dailyLimit: 100 },
   'opencode-console-nvidia': { cap5h: null, limitKnown: false },
   'opencode-console-openrouter': { cap5h: null, limitKnown: false },
@@ -137,7 +137,7 @@ export function readLiveSqliteQuota({ databasePath = null, env = process.env } =
       if (t.includes('argon')) return 'agy-gemini'
       if (t.startsWith('agy@') || t === 'agy') return 'agy-gemini'
       if (t.startsWith('gemini-api')) return 'gemini-api-key'
-      if (t.startsWith('opencode')) return 'opencode-tidepool-free'
+      if (t.startsWith('opencode')) return 'opencode-console-opencode'
       return null
     }
 
@@ -235,7 +235,7 @@ export const ENTITY_ROSTER = Object.freeze({
   cline: { pool: 'cline-free', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
   vibe: { pool: 'mistral-vibe', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
   codex: { pool: 'codex-exec', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
-  opencode: { pool: 'opencode-tidepool-free', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
+  opencode: { pool: 'opencode-console-opencode', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
   // #317 audit: this sibling's dedicated rotation pool (was vercel-ai-gateway,
   // aliasing it with direct-vercel and hiding its separate quota).
   'opencode-vercel': { pool: 'opencode-vercel-ai-gateway', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
@@ -335,7 +335,7 @@ export function evaluateCopilotMonthly({
  * Path: <stateRoot>/quota/monthly-quotas.json
  *   { "github-copilot": { "remainingPct": 18, "resetsAt": "2026-12-01", ... }, ... }
  */
-export const MONTHLY_QUOTA_POOLS = Object.freeze(['github-copilot', 'mistral-vibe', 'opencode-tidepool-free'])
+export const MONTHLY_QUOTA_POOLS = Object.freeze(['github-copilot', 'mistral-vibe', 'opencode-console-opencode'])
 
 export function evaluateMonthlyPool({
   quotaPool = 'github-copilot',

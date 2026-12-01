@@ -162,7 +162,7 @@ export function evaluateOvernightGuard({
 export const TIER_DEFAULT_POOL = Object.freeze({
   weekly: 'agy-gemini',
   monthly: 'github-copilot',
-  daily: 'opencode-tidepool-free',
+  daily: 'opencode-console-opencode',
   local: 'local-llama-cpp'
 })
 

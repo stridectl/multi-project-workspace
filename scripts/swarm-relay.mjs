@@ -240,7 +240,7 @@ export function inheritPersistedSessions(ringState, persisted) {
  *  - the slot carries a sessionId + last-ok timestamp no older than
  *    RESUME_MAX_AGE_MS (conservative recency; resume is cheap — worst case it
  *    behaves like a fresh call, so we do NOT require a known pool TTL; pools
- *    with measured caching but unpublished TTLs, like opencode-tidepool-free,
+ *    with measured caching but unpublished TTLs, like opencode-console-opencode,
  *    still resume).
  */
 export const RESUME_MAX_AGE_MS = 30 * 60 * 1000
@@ -765,7 +765,7 @@ export function parseCommandOverride(str) {
 const MODEL_FLAG = Object.freeze({ __default: '--model', codex: '-m' })
 
 export const OPENCODE_POOL_FALLBACK_MODELS = Object.freeze({
-  'opencode-tidepool-free': Object.freeze([
+  'opencode-console-opencode': Object.freeze([
     'opencode/deepseek-v4.1-flash-free',
     'opencode/big-pickle',
     'opencode/beam-free',

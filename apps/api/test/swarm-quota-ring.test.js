@@ -53,7 +53,7 @@ test('selectSlot substitutes the next admitted sibling when the preferred one is
 
   assert.equal(poolForSibling('direct'), 'cloudflare-workers-ai')
   assert.equal(poolForSibling('gemini-api'), 'gemini-api-key')
-  assert.equal(poolForSibling('opencode'), 'opencode-tidepool-free')
+  assert.equal(poolForSibling('opencode'), 'opencode-console-opencode')
   assert.equal(poolForSibling('agy'), 'agy-gemini')
   assert.equal(poolForSibling('copilot'), 'github-copilot')
 })
@@ -116,7 +116,7 @@ test('resolveRing applies the tier1-ring preset and rejects unknown presets', ()
   const plan = buildRelayPlan({ preset: 'tier1-ring', windows: 4, reportDir: '/tmp/relay-preset' })
   assert.equal(plan.siblings.length, 4)
   assert.equal(plan.windows, 4)
-  assert.equal(plan.assignments[3].pool, 'opencode-tidepool-free')
+  assert.equal(plan.assignments[3].pool, 'opencode-console-opencode')
 })
 
 test('k5-pipeline-ring preset rotates 5-stage jobs (discover->case-solve->build->review->publish), cline W3 write mode, direct-vercel W4, and Round 6 Copilot guest W5', () => {
@@ -393,13 +393,13 @@ test('pool registry is internally consistent: roster <-> DEFAULT_SIBLING_POOL <-
   }
 })
 
-test('monthly-quota pools are annotated with quotaWindow month (opencode-tidepool-free, mistral-vibe)', () => {
-  assert.equal(POOL_POLICY['opencode-tidepool-free'].quotaWindow, 'month')
+test('monthly-quota pools are annotated with quotaWindow month (opencode-console-opencode, mistral-vibe)', () => {
+  assert.equal(POOL_POLICY['opencode-console-opencode'].quotaWindow, 'month')
   assert.equal(POOL_POLICY['mistral-vibe'].quotaWindow, 'month')
   assert.equal(POOL_POLICY['github-copilot'].quotaWindow, undefined) // cap5h:1 already encodes its 5h pacing
   // budgets projection still admits them by default (no invented numeric cap)
   const budgets = loadPoolBudgets({})
-  assert.equal(budgets['opencode-tidepool-free'].admitted, true)
+  assert.equal(budgets['opencode-console-opencode'].admitted, true)
   assert.equal(budgets['mistral-vibe'].admitted, true)
 })
 

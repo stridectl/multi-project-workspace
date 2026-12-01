@@ -100,7 +100,7 @@ test('evaluateFiveHourCap enforces copilot=1/5h, agy=4/5h per pool, and uncapped
     assert.strictEqual(evaluateFiveHourCap({ quotaPool: agyPool, callsInWindow: 4 }).admitted, false)
   }
 
-  for (const openPool of ['opencode-tidepool-free', 'opencode-console-google', 'local-llama-cpp', 'cline-free']) {
+  for (const openPool of ['opencode-console-opencode', 'opencode-console-google', 'local-llama-cpp', 'cline-free']) {
     const res = evaluateFiveHourCap({ quotaPool: openPool, callsInWindow: 25 })
     assert.strictEqual(res.admitted, true)
     assert.strictEqual(res.cap, null)

@@ -49,7 +49,7 @@
       "reviewCadence": "hourly",
       "resetPeriod": "daily",
       "pools": [
-        "opencode-tidepool-free",
+        "opencode-console-opencode",
         "opencode-console-google",
         "opencode-console-groq",
         "opencode-console-nvidia",
@@ -122,7 +122,7 @@
         {
           "id": "PLAN-2026-12-W1-D1",
           "date": "2026-12-01",
-          "assignedPool": "opencode-tidepool-free",
+          "assignedPool": "opencode-console-opencode",
           "reviewCadence": "hourly",
           "summary": "2026-12-01: Validate resolveSiblingCli across live queue runs"
         },
@@ -225,7 +225,7 @@
         {
           "id": "PLAN-2026-12-W2-D6",
           "date": "2026-12-12",
-          "assignedPool": "opencode-tidepool-free",
+          "assignedPool": "opencode-console-opencode",
           "reviewCadence": "hourly",
           "summary": "2026-12-12: Weekend review prep & regression check"
         },
@@ -293,7 +293,7 @@
         {
           "id": "PLAN-2026-12-W3-D5",
           "date": "2026-12-18",
-          "assignedPool": "opencode-tidepool-free",
+          "assignedPool": "opencode-console-opencode",
           "reviewCadence": "hourly",
           "summary": "2026-12-18: Audit cross-repo CI & schema parity"
         },
@@ -361,7 +361,7 @@
         {
           "id": "PLAN-2026-12-W4-D4",
           "date": "2026-12-24",
-          "assignedPool": "opencode-tidepool-free",
+          "assignedPool": "opencode-console-opencode",
           "reviewCadence": "hourly",
           "summary": "2026-12-24: Verify SQLite PRAGMA integrity_check across all state DBs"
         },
