@@ -133,7 +133,7 @@ export function createTask(dir, {
 
 /** Next actionable job for a task, or null when the task is waiting/exited. */
 export function nextPendingJob(task) {
-  if (TERMINAL_STATES.has(task.state)) return null
+  if (!task || TERMINAL_STATES.has(task.state) || !Array.isArray(task.jobs)) return null
   return task.jobs.find((j) => j.status === 'pending') ?? null
 }
 
