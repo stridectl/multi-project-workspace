@@ -412,5 +412,22 @@
       "improve --apply",
       "lessons --apply"
     ]
+  },
+  "failoverLanes": {
+    "lane1": [
+      "opencode-console-opencode",
+      "opencode-console-groq",
+      "opencode-console-nvidia",
+      "opencode-console-openrouter",
+      "opencode-console-google",
+      "opencode-vercel-ai-gateway"
+    ],
+    "lane2": [
+      "cline-free",
+      "nous-hermes-free",
+      "kilo-gateway",
+      "gemini-api-key",
+      "cloudflare-workers-ai"
+    ]
   }
 }

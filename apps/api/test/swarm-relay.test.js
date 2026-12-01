@@ -7,7 +7,8 @@ import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import Database from 'better-sqlite3'
 import { buildRelayPlan, buildSiblingCommand, opencodeFallbackModelsForPool,
-  opencodeCrossPoolFailovers, buildAssignment, buildSiblingPrompt, parseModelMap, parseCommandOverride, resolveWindowStatus, isSuccessfulWindowStatus, w5CleanupReportPath, headDriftReason, installForbidCommitHook, removeForbidCommitHook, evaluateReviewGate, reviewGateReason, computeHorizonDeadlineMs, effectiveWindowBudgetMs, parseSiblingVerdict, buildReviewBrief, pickFocusedTest, buildBuildBrief, applyPublishGate, roundBaseSha, resolveNextTaskId, advanceTaskAfterCheckpoint, classifyFailure, classifyFailureTail, runChild } from '../../../scripts/swarm-relay.mjs'
+  opencodeCrossPoolFailovers,
+  lane2FailoverForPool, buildAssignment, buildSiblingPrompt, parseModelMap, parseCommandOverride, resolveWindowStatus, isSuccessfulWindowStatus, w5CleanupReportPath, headDriftReason, installForbidCommitHook, removeForbidCommitHook, evaluateReviewGate, reviewGateReason, computeHorizonDeadlineMs, effectiveWindowBudgetMs, parseSiblingVerdict, buildReviewBrief, pickFocusedTest, buildBuildBrief, applyPublishGate, roundBaseSha, resolveNextTaskId, advanceTaskAfterCheckpoint, classifyFailure, classifyFailureTail, runChild } from '../../../scripts/swarm-relay.mjs'
 import { computeEvidenceFingerprint, reconcileStaleDiscoveredTasks, parseSeedPayload, discoverSplitBrainChecks, scanWorkspaceIndex, discoverExternalRoots } from '../../../scripts/swarm-discover.mjs'
 import { scanExternalProjects, scanSplitBrainHazards } from '../../../apps/api/src/toolchain/dispatch/split-brain-scanner.js'
 import { buildExecutiveBrief } from '../../../scripts/swarm-brief.mjs'
@@ -98,6 +99,24 @@ test('opencodeCrossPoolFailovers rotates across distinct opencode-console-* pool
   assert.equal(filtered[0].pool, 'opencode-console-opencode')
   assert.ok(!filtered.some((c) => c.pool === 'opencode-vercel-ai-gateway' || c.pool === 'opencode-console-groq'))
   assert.ok(filtered.some((c) => c.pool === 'opencode-console-nvidia'))
+})
+
+test('lane2FailoverForPool rotates circularly across cline-free -> nous-hermes-free -> kilo-gateway -> gemini-api-key -> cloudflare-workers-ai', () => {
+  const fromCline = lane2FailoverForPool('cline-free')
+  assert.deepEqual(fromCline.map((e) => e.pool), [
+    'nous-hermes-free',
+    'kilo-gateway',
+    'gemini-api-key',
+    'cloudflare-workers-ai'
+  ])
+
+  const fromCloudflare = lane2FailoverForPool('cloudflare-workers-ai')
+  assert.equal(fromCloudflare[0].pool, 'cline-free')
+
+  const skipped = lane2FailoverForPool('nous-hermes-free', { 'kilo-gateway': { admitted: false } })
+  assert.equal(skipped[0].pool, 'gemini-api-key')
+
+  assert.deepEqual(buildSiblingCommand('kilo', { prompt: 'hi' }), { command: 'kilo', args: ['run', 'hi'] })
 })
 
 test('buildSiblingCommand applies copilot permissions and places model before prompt', () => {

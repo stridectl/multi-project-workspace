@@ -821,12 +821,31 @@ export function opencodeCrossPoolFailovers(currentPool, budgets = null) {
   return candidates
 }
 
+// Lane 2 ($0 / light sibling circular failover ring):
+// cline-free -> nous-hermes-free -> kilo-gateway -> gemini-api-key -> cloudflare-workers-ai -> cline-free
+export const LANE2_FAILOVER_RING = Object.freeze([
+  Object.freeze({ pool: 'cline-free', sibling: 'cline' }),
+  Object.freeze({ pool: 'nous-hermes-free', sibling: 'hermes' }),
+  Object.freeze({ pool: 'kilo-gateway', sibling: 'kilo' }),
+  Object.freeze({ pool: 'gemini-api-key', sibling: 'gemini-api' }),
+  Object.freeze({ pool: 'cloudflare-workers-ai', sibling: 'direct' })
+])
+
+export function lane2FailoverForPool(currentPool, budgets = null) {
+  const startIdx = LANE2_FAILOVER_RING.findIndex((e) => e.pool === currentPool)
+  const ordered = startIdx >= 0
+    ? [...LANE2_FAILOVER_RING.slice(startIdx + 1), ...LANE2_FAILOVER_RING.slice(0, startIdx)]
+    : [LANE2_FAILOVER_RING[1], LANE2_FAILOVER_RING[2], LANE2_FAILOVER_RING[3], LANE2_FAILOVER_RING[4], LANE2_FAILOVER_RING[0]]
+  return ordered.filter((e) => !(budgets && budgets[e.pool] && budgets[e.pool].admitted === false))
+}
+
 export function buildSiblingCommand(sibling, { prompt, model = null, cwd = null, readOnly = true, usageJson = false, resumeSessionId = null } = {}) {
   const override = process.env[envBinName(sibling)]
   const workdir = cwd || process.cwd()
   let base
   if (override && override.trim()) base = parseCommandOverride(override)
   else if (sibling === 'hermes') base = ['hermes', '-z']
+  else if (sibling === 'kilo') base = ['kilo', 'run']
   else if (sibling === 'opencode') base = ['opencode', 'run', '--standalone', ...(!model ? ['--model', 'opencode/deepseek-v4.1-flash-free'] : []), ...(usageJson ? ['--format', 'json'] : []), ...(resumeSessionId ? ['-s', String(resumeSessionId)] : [])]
   else if (sibling === 'direct') base = [process.execPath, resolve(new URL('./swarm-direct.mjs', import.meta.url).pathname), '--provider', 'cloudflare', '--prompt']
   else if (sibling === 'direct-graphn') base = [process.execPath, resolve(new URL('./swarm-direct.mjs', import.meta.url).pathname), '--provider', 'graphn', '--prompt']
@@ -1896,9 +1915,13 @@ export async function runRelay(argv) {
         if (opencodeRecovered) continue
       }
 
-      // Self-healing failover: retry once with an alternate $0 sibling (hermes or direct)
-      const fallbackSibling = choice.sibling === 'hermes' ? 'direct' : 'hermes'
-      const fbPool = poolForSibling(fallbackSibling)
+      // Self-healing failover: Lane 2 circular ring (cline-free -> nous-hermes-free -> kilo-gateway -> gemini-api-key -> cloudflare-workers-ai -> cline-free),
+      // preserving gemini-api -> hermes immediate fallback for existing gemini-api rotation guarantees.
+      const lane2Next = choice.sibling === 'gemini-api'
+        ? { pool: 'nous-hermes-free', sibling: 'hermes' }
+        : (lane2FailoverForPool(choice.pool, budgets)[0] || { pool: 'nous-hermes-free', sibling: 'hermes' })
+      const fallbackSibling = lane2Next.sibling
+      const fbPool = lane2Next.pool || poolForSibling(fallbackSibling)
       const fbCmd = buildSiblingCommand(fallbackSibling, { prompt })
       const fbStartMs = Date.now()
       const fbRes = await runChild({
