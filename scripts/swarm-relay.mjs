@@ -839,6 +839,21 @@ export function lane2FailoverForPool(currentPool, budgets = null) {
   return ordered.filter((e) => !(budgets && budgets[e.pool] && budgets[e.pool].admitted === false))
 }
 
+// Lane 3 (weekly AGY circular failover ring):
+// agy-gemini -> agy-claude-gpt -> agy-gemini
+export const LANE3_FAILOVER_RING = Object.freeze([
+  Object.freeze({ pool: 'agy-gemini', sibling: 'agy' }),
+  Object.freeze({ pool: 'agy-claude-gpt', sibling: 'agy' })
+])
+
+export function lane3FailoverForPool(currentPool, budgets = null) {
+  const startIdx = LANE3_FAILOVER_RING.findIndex((e) => e.pool === currentPool)
+  const ordered = startIdx >= 0
+    ? [...LANE3_FAILOVER_RING.slice(startIdx + 1), ...LANE3_FAILOVER_RING.slice(0, startIdx)]
+    : [...LANE3_FAILOVER_RING]
+  return ordered.filter((e) => !(budgets && budgets[e.pool] && budgets[e.pool].admitted === false))
+}
+
 export function buildSiblingCommand(sibling, { prompt, model = null, cwd = null, readOnly = true, usageJson = false, resumeSessionId = null } = {}) {
   const override = process.env[envBinName(sibling)]
   const workdir = cwd || process.cwd()
@@ -1917,9 +1932,12 @@ export async function runRelay(argv) {
 
       // Self-healing failover: Lane 2 circular ring (cline-free -> nous-hermes-free -> kilo-gateway -> gemini-api-key -> cloudflare-workers-ai -> cline-free),
       // preserving gemini-api -> hermes immediate fallback for existing gemini-api rotation guarantees.
-      const lane2Next = choice.sibling === 'gemini-api'
+      const lane3Next = (choice.pool === 'agy-gemini' || choice.pool === 'agy-claude-gpt')
+        ? lane3FailoverForPool(choice.pool, budgets)[0] || null
+        : null
+      const lane2Next = lane3Next || (choice.sibling === 'gemini-api'
         ? { pool: 'nous-hermes-free', sibling: 'hermes' }
-        : (lane2FailoverForPool(choice.pool, budgets)[0] || { pool: 'nous-hermes-free', sibling: 'hermes' })
+        : (lane2FailoverForPool(choice.pool, budgets)[0] || { pool: 'nous-hermes-free', sibling: 'hermes' }))
       const fallbackSibling = lane2Next.sibling
       const fbPool = lane2Next.pool || poolForSibling(fallbackSibling)
       const fbCmd = buildSiblingCommand(fallbackSibling, { prompt })

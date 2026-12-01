@@ -428,6 +428,10 @@
       "kilo-gateway",
       "gemini-api-key",
       "cloudflare-workers-ai"
+    ],
+    "lane3": [
+      "agy-gemini",
+      "agy-claude-gpt"
     ]
   }
 }

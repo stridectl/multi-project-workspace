@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url'
 import Database from 'better-sqlite3'
 import { buildRelayPlan, buildSiblingCommand, opencodeFallbackModelsForPool,
   opencodeCrossPoolFailovers,
-  lane2FailoverForPool, buildAssignment, buildSiblingPrompt, parseModelMap, parseCommandOverride, resolveWindowStatus, isSuccessfulWindowStatus, w5CleanupReportPath, headDriftReason, installForbidCommitHook, removeForbidCommitHook, evaluateReviewGate, reviewGateReason, computeHorizonDeadlineMs, effectiveWindowBudgetMs, parseSiblingVerdict, buildReviewBrief, pickFocusedTest, buildBuildBrief, applyPublishGate, roundBaseSha, resolveNextTaskId, advanceTaskAfterCheckpoint, classifyFailure, classifyFailureTail, runChild } from '../../../scripts/swarm-relay.mjs'
+  lane2FailoverForPool,
+  lane3FailoverForPool, buildAssignment, buildSiblingPrompt, parseModelMap, parseCommandOverride, resolveWindowStatus, isSuccessfulWindowStatus, w5CleanupReportPath, headDriftReason, installForbidCommitHook, removeForbidCommitHook, evaluateReviewGate, reviewGateReason, computeHorizonDeadlineMs, effectiveWindowBudgetMs, parseSiblingVerdict, buildReviewBrief, pickFocusedTest, buildBuildBrief, applyPublishGate, roundBaseSha, resolveNextTaskId, advanceTaskAfterCheckpoint, classifyFailure, classifyFailureTail, runChild } from '../../../scripts/swarm-relay.mjs'
 import { computeEvidenceFingerprint, reconcileStaleDiscoveredTasks, parseSeedPayload, discoverSplitBrainChecks, scanWorkspaceIndex, discoverExternalRoots } from '../../../scripts/swarm-discover.mjs'
 import { scanExternalProjects, scanSplitBrainHazards } from '../../../apps/api/src/toolchain/dispatch/split-brain-scanner.js'
 import { buildExecutiveBrief } from '../../../scripts/swarm-brief.mjs'
@@ -117,6 +118,15 @@ test('lane2FailoverForPool rotates circularly across cline-free -> nous-hermes-f
   assert.equal(skipped[0].pool, 'gemini-api-key')
 
   assert.deepEqual(buildSiblingCommand('kilo', { prompt: 'hi' }), { command: 'kilo', args: ['run', 'hi'] })
+})
+
+test('lane3FailoverForPool rotates circularly between agy-gemini and agy-claude-gpt', () => {
+  assert.deepEqual(lane3FailoverForPool('agy-gemini').map((e) => e.pool), ['agy-claude-gpt'])
+  assert.deepEqual(lane3FailoverForPool('agy-claude-gpt').map((e) => e.pool), ['agy-gemini'])
+  assert.deepEqual(
+    lane3FailoverForPool('agy-gemini', { 'agy-claude-gpt': { admitted: false } }),
+    []
+  )
 })
 
 test('buildSiblingCommand applies copilot permissions and places model before prompt', () => {
