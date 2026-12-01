@@ -113,7 +113,9 @@ try {
   pythonDescriptor.runtime.pythonManager = 'uv';
   pythonDescriptor.dependencyInstall.command = 'npm ci && uv sync --frozen --project apps/python';
   writeFileSync(join(temp, 'workspace-repo.json'), JSON.stringify(pythonDescriptor, null, 2));
+  rmSync(join(temp, 'linked-descriptor.json'), { force: true });
   execFileSync('git', ['-C', temp, 'add', '.']);
+  execFileSync('git', ['-C', temp, 'commit', '-q', '-m', 'add python fixture']);
   const validPython = spawnSync(process.execPath, ['scripts/workspace-subtree.mjs', 'preflight', '--repo', temp], { cwd: root, encoding: 'utf8' });
   assert.equal(validPython.status, 0, validPython.stderr || validPython.stdout);
   rmSync(join(temp, 'apps/python/uv.lock'));

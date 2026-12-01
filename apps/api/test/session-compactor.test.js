@@ -50,6 +50,7 @@ describe('intelligent swarm session compaction policy', () => {
 
       const cmd = buildCliCommand({
         cli: 'opencode',
+        agent: 'build',
         model: 'gpt-oss-20b',
         provider: 'groq',
         sessionId: 'ses-123',

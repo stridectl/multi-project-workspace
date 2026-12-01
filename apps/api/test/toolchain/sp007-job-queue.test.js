@@ -221,11 +221,11 @@ test('dual-mode session pinning fails closed on unknown sessionId, incompatible 
     }))
     const run = (extra) => {
       const r = spawnSync(process.execPath, [
-        join(process.cwd(), 'scripts', 'swarm-run.mjs'),
+        fileURLToPath(new URL('../../../../scripts/swarm-run.mjs', import.meta.url)),
         '--registry', regPath, '--session-policy', 'pinned', '--plan-only',
         '--plan-cli', 'vibe', '--plan-prompt', 'test', '--work-item', 'T-PIN',
         '--dry-run', '--json', ...extra
-      ], { encoding: 'utf8' })
+      ], { cwd: fileURLToPath(new URL('../../../..', import.meta.url)), encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: dir } })
       return { status: r.status, json: JSON.parse(r.stdout || '{}') }
     }
     const rUnknown = run(['--plan-session', 'missing-sess', '--repository', '/tmp/repo-a'])
@@ -285,11 +285,11 @@ test('dual-mode session pinning: missing model/repo metadata, build-stage confli
 
     const run = (extra) => {
       const r = spawnSync(process.execPath, [
-        join(process.cwd(), 'scripts', 'swarm-run.mjs'),
+        fileURLToPath(new URL('../../../../scripts/swarm-run.mjs', import.meta.url)),
         '--registry', regPath, '--session-policy', 'pinned',
         '--plan-cli', 'vibe', '--plan-prompt', 'test', '--work-item', 'T-PIN2',
         '--dry-run', '--json', ...extra
-      ], { encoding: 'utf8' })
+      ], { cwd: fileURLToPath(new URL('../../../..', import.meta.url)), encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: dir } })
       return { status: r.status, json: JSON.parse(r.stdout || '{}') }
     }
 
@@ -328,9 +328,9 @@ test('dual-mode session pinning: missing model/repo metadata, build-stage confli
       queue: { revision: 1 }
     }))
     const qr = spawnSync(process.execPath, [
-      join(process.cwd(), 'scripts', 'swarm-queue-run.mjs'),
+      fileURLToPath(new URL('../../../../scripts/swarm-queue-run.mjs', import.meta.url)),
       '--queue-dir', dir, '--registry', regPath, '--repository', dir, '--dry-run', '--json'
-    ], { encoding: 'utf8' })
+    ], { cwd: fileURLToPath(new URL('../../../..', import.meta.url)), encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: dir } })
     assert.equal(qr.status, 0)
     const qOut = JSON.parse(qr.stdout || '{}')
     assert.equal(qOut.taskId, 'T-Q')
@@ -358,9 +358,9 @@ test('dual-mode session pinning: missing model/repo metadata, build-stage confli
     }))
     writeFileSync(join(dir, 'T-Q.json'), JSON.stringify({ ...savedTQ, state: 'done' }))
     const qrBuild = spawnSync(process.execPath, [
-      join(process.cwd(), 'scripts', 'swarm-queue-run.mjs'),
+      fileURLToPath(new URL('../../../../scripts/swarm-queue-run.mjs', import.meta.url)),
       '--queue-dir', dir, '--registry', regPath, '--repository', dir, '--dry-run', '--json'
-    ], { encoding: 'utf8' })
+    ], { cwd: fileURLToPath(new URL('../../../..', import.meta.url)), encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: dir } })
     const savedTBuild = readTask(dir, 'T-BUILD')
     const buildStdoutJson = JSON.parse(savedTBuild.jobs[2].result?.stdout || '{}')
     const buildGateRes = buildStdoutJson.gates.find((g) => g.gate === 'build')
