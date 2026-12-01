@@ -67,7 +67,7 @@ export function createSwarmGuiClient({
       const es = new EventSourceImpl(`${root}/events`)
       const forward = (type) => (ev) => {
         let data = ev?.data
-        try { data = JSON.parse(data) } catch {}
+        try { data = JSON.parse(data) } catch { /* keep raw event data */ }
         onEvent({ type, data })
       }
       es.addEventListener('connected', forward('connected'))

@@ -35,7 +35,7 @@ describe('swarm-gui client & panel', () => {
   })
 
   it('renders last-tick, timer, dropbox health, j1/j2/j3 badges with SHA-256, and gated verdict controls', async () => {
-    const fetchMock = vi.fn(async (url, init) => {
+    const fetchMock = vi.fn(async (url) => {
       const json = async () => {
         if (url.endsWith('/status')) return { ok: true, data: { killSwitch: 'clear' } }
         if (url.endsWith('/env')) return { ok: true, data: {} }
