@@ -792,8 +792,14 @@ export const OPENCODE_POOL_FALLBACK_MODELS = Object.freeze({
     'console-groq/openai/gpt-oss-20b',
     'console-groq/allam-2-7b'
   ]),
-  // No free-model rotation roster is currently defined for the Vercel gateway.
-  'opencode-vercel-ai-gateway': Object.freeze([])
+  'opencode-vercel-ai-gateway': Object.freeze([
+    'console-vercel-ai-gateway/nvidia/nemotron-3.5-lightning-free',
+    'console-vercel-ai-gateway/reflection/beam-free'
+  ]),
+  'opencode-console-vercel': Object.freeze([
+    'console-vercel-ai-gateway/nvidia/nemotron-3.5-lightning-free',
+    'console-vercel-ai-gateway/reflection/beam-free'
+  ])
 })
 
 export function opencodeFallbackModelsForPool(pool, primaryModel) {
