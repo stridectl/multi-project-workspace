@@ -764,50 +764,35 @@ export function parseCommandOverride(str) {
  */
 const MODEL_FLAG = Object.freeze({ __default: '--model', codex: '-m' })
 
+// Reality-grounded intra-pool model fallback exceptions: most opencode pools share
+// a single pool-level quota, so same-pool retries fail together. Only verified
+// model-level quota exceptions (where the primary model exhausts earlier than a
+// sibling model in the same pool) are listed here and expanded progressively as
+// live telemetry confirms them.
+export const OPENCODE_MODEL_EXCEPTIONS = Object.freeze({
+  'opencode-console-opencode': Object.freeze({
+    'opencode/deepseek-v4.1-flash-free': Object.freeze(['opencode/big-pickle'])
+  })
+})
+
+// Backward-compatible alias exporting the verified exception roster per pool.
 export const OPENCODE_POOL_FALLBACK_MODELS = Object.freeze({
   'opencode-console-opencode': Object.freeze([
     'opencode/deepseek-v4.1-flash-free',
-    'opencode/big-pickle',
-    'opencode/beam-free',
-    'opencode/flint-40b-free',
-    'opencode/hy4-flash-free'
+    'opencode/big-pickle'
   ]),
-  'opencode-console-openrouter': Object.freeze([
-    'console-openrouter/openrouter/free',
-    'console-openrouter/nvidia/nemotron-3-ultra-550b-a55b:free',
-    'console-openrouter/nvidia/nemotron-3.5-lightning:free',
-    'console-openrouter/google/gemma-4-31b-it:free',
-    'console-openrouter/cohere/north-mini-code:free'
-  ]),
-  'opencode-console-nvidia': Object.freeze([
-    'console-nvidia/deepseek-ai/deepseek-v4.1-flash',
-    'console-nvidia/nvidia/nemotron-3-ultra-550b-a55b',
-    'console-nvidia/nvidia/nemotron-3.5-lightning-30b-a3b',
-    'console-nvidia/minimaxai/minimax-m3.1-flash',
-    'console-nvidia/z-ai/glm-5.3-flash'
-  ]),
-  'opencode-console-groq': Object.freeze([
-    'console-groq/openai/gpt-oss-120b',
-    'console-groq/qwen/qwen3.8-27b',
-    'console-groq/openai/gpt-oss-20b',
-    'console-groq/allam-2-7b'
-  ]),
-  'opencode-vercel-ai-gateway': Object.freeze([
-    'console-vercel-ai-gateway/nvidia/nemotron-3.5-lightning-free',
-    'console-vercel-ai-gateway/reflection/beam-free'
-  ]),
-  'opencode-console-vercel': Object.freeze([
-    'console-vercel-ai-gateway/nvidia/nemotron-3.5-lightning-free',
-    'console-vercel-ai-gateway/reflection/beam-free'
-  ])
+  'opencode-console-openrouter': Object.freeze([]),
+  'opencode-console-nvidia': Object.freeze([]),
+  'opencode-console-groq': Object.freeze([]),
+  'opencode-vercel-ai-gateway': Object.freeze([]),
+  'opencode-console-vercel': Object.freeze([])
 })
 
 export function opencodeFallbackModelsForPool(pool, primaryModel) {
-  const models = Object.hasOwn(OPENCODE_POOL_FALLBACK_MODELS, pool) ? OPENCODE_POOL_FALLBACK_MODELS[pool] : null
-  if (!models?.length) return []
-  const primaryIndex = models.indexOf(primaryModel)
-  if (primaryIndex < 0) return [...models]
-  return [...models.slice(primaryIndex + 1), ...models.slice(0, primaryIndex)]
+  const poolExceptions = Object.hasOwn(OPENCODE_MODEL_EXCEPTIONS, pool) ? OPENCODE_MODEL_EXCEPTIONS[pool] : null
+  if (!poolExceptions || !primaryModel) return []
+  const alts = Object.hasOwn(poolExceptions, primaryModel) ? poolExceptions[primaryModel] : null
+  return alts ? [...alts] : []
 }
 
 export function buildSiblingCommand(sibling, { prompt, model = null, cwd = null, readOnly = true, usageJson = false, resumeSessionId = null } = {}) {
@@ -1798,6 +1783,7 @@ export async function runRelay(argv) {
 
       if (choice.sibling === 'opencode') {
         const fallbackModels = opencodeFallbackModelsForPool(choice.pool, windowTelemetry.primaryModel).slice(0, 2)
+        let opencodeRecovered = false
         for (const altModel of fallbackModels) {
           const altCmd = buildSiblingCommand('opencode', {
             prompt,
@@ -1824,7 +1810,8 @@ export async function runRelay(argv) {
               attempts: windowTelemetry.attemptedModels.map((a) => ({ ...a }))
             }
             flushWindowReport()
-            continue
+            opencodeRecovered = true
+            break
           }
           recordAttempt({
             model: altModel,
@@ -1836,6 +1823,7 @@ export async function runRelay(argv) {
             usage: attemptUsage('opencode', altRes)
           })
         }
+        if (opencodeRecovered) continue
       }
 
       // Self-healing failover: retry once with an alternate $0 sibling (hermes or direct)

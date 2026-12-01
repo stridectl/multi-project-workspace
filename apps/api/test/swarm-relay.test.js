@@ -62,19 +62,15 @@ test('buildSiblingCommand uses one explicit opencode model flag for fallback mod
   assert.equal(cmd.args.filter((arg) => arg === '--model').length, 1)
 })
 
-test('opencodeFallbackModelsForPool rotates within a known pool and excludes its primary model', () => {
+test('opencodeFallbackModelsForPool only retries verified model-level quota exceptions', () => {
   assert.deepEqual(
     opencodeFallbackModelsForPool('opencode-console-opencode', 'opencode/deepseek-v4.1-flash-free'),
-    ['opencode/big-pickle', 'opencode/beam-free', 'opencode/flint-40b-free', 'opencode/hy4-flash-free']
+    ['opencode/big-pickle']
   )
-  assert.deepEqual(
-    opencodeFallbackModelsForPool('opencode-console-groq', 'console-groq/openai/gpt-oss-120b'),
-    ['console-groq/qwen/qwen3.8-27b', 'console-groq/openai/gpt-oss-20b', 'console-groq/allam-2-7b']
-  )
-  assert.deepEqual(
-    opencodeFallbackModelsForPool('opencode-vercel-ai-gateway', 'console-vercel-ai-gateway/nvidia/nemotron-3.5-lightning-free'),
-    ['console-vercel-ai-gateway/reflection/beam-free']
-  )
+  // Other models/pools share pool-level quota, so no speculative same-pool retries:
+  assert.deepEqual(opencodeFallbackModelsForPool('opencode-console-opencode', 'opencode/big-pickle'), [])
+  assert.deepEqual(opencodeFallbackModelsForPool('opencode-console-groq', 'console-groq/openai/gpt-oss-120b'), [])
+  assert.deepEqual(opencodeFallbackModelsForPool('opencode-vercel-ai-gateway', 'console-vercel-ai-gateway/nvidia/nemotron-3.5-lightning-free'), [])
   assert.deepEqual(opencodeFallbackModelsForPool('unregistered-pool', null), [])
   assert.deepEqual(opencodeFallbackModelsForPool('constructor', null), [])
 })
