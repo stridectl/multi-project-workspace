@@ -10,7 +10,9 @@ import { buildRelayPlan, buildSiblingCommand, opencodeFallbackModelsForPool,
   opencodeCrossPoolFailovers,
   lane2FailoverForPool,
   lane3FailoverForPool,
-  lane4FailoverForPool, buildAssignment, buildSiblingPrompt, parseModelMap, parseCommandOverride, resolveWindowStatus, isSuccessfulWindowStatus, w5CleanupReportPath, headDriftReason, installForbidCommitHook, removeForbidCommitHook, evaluateReviewGate, reviewGateReason, computeHorizonDeadlineMs, effectiveWindowBudgetMs, parseSiblingVerdict, buildReviewBrief, pickFocusedTest, buildBuildBrief, applyPublishGate, roundBaseSha, resolveNextTaskId, advanceTaskAfterCheckpoint, classifyFailure, classifyFailureTail, runChild } from '../../../scripts/swarm-relay.mjs'
+  lane4FailoverForPool,
+  LANE_ROTATION_INTERVAL_MS,
+  selectLanePoolForTimeSlice, buildAssignment, buildSiblingPrompt, parseModelMap, parseCommandOverride, resolveWindowStatus, isSuccessfulWindowStatus, w5CleanupReportPath, headDriftReason, installForbidCommitHook, removeForbidCommitHook, evaluateReviewGate, reviewGateReason, computeHorizonDeadlineMs, effectiveWindowBudgetMs, parseSiblingVerdict, buildReviewBrief, pickFocusedTest, buildBuildBrief, applyPublishGate, roundBaseSha, resolveNextTaskId, advanceTaskAfterCheckpoint, classifyFailure, classifyFailureTail, runChild } from '../../../scripts/swarm-relay.mjs'
 import { computeEvidenceFingerprint, reconcileStaleDiscoveredTasks, parseSeedPayload, discoverSplitBrainChecks, scanWorkspaceIndex, discoverExternalRoots } from '../../../scripts/swarm-discover.mjs'
 import { scanExternalProjects, scanSplitBrainHazards } from '../../../apps/api/src/toolchain/dispatch/split-brain-scanner.js'
 import { buildExecutiveBrief } from '../../../scripts/swarm-brief.mjs'
@@ -147,6 +149,26 @@ test('lane4FailoverForPool rotates circularly across mistral-vibe -> codex-exec/
     lane4FailoverForPool('mistral-vibe', { 'openai-codex': { admitted: false } }).map((e) => e.pool),
     ['github-copilot']
   )
+})
+
+test('selectLanePoolForTimeSlice rotates every 1h within lane and skips quota-unavailable pools', () => {
+  assert.equal(LANE_ROTATION_INTERVAL_MS, 3_600_000)
+  // Hour 0 -> opencode-console-opencode, Hour 1 -> opencode-console-groq, Hour 2 -> opencode-console-nvidia
+  assert.equal(selectLanePoolForTimeSlice('opencode-console-opencode', { elapsedMs: 0 }).pool, 'opencode-console-opencode')
+  assert.equal(selectLanePoolForTimeSlice('opencode-console-opencode', { elapsedMs: 3_600_000 }).pool, 'opencode-console-groq')
+  assert.equal(selectLanePoolForTimeSlice('opencode-console-opencode', { elapsedMs: 2 * 3_600_000 }).pool, 'opencode-console-nvidia')
+
+  // Quota-unavailable pool is skipped until reset:
+  const skipped = selectLanePoolForTimeSlice('opencode-console-opencode', {
+    elapsedMs: 3_600_000,
+    budgets: { 'opencode-console-groq': { admitted: false } }
+  })
+  assert.equal(skipped.pool, 'opencode-console-nvidia')
+
+  // Works across Lane 4 (monthly) too:
+  assert.equal(selectLanePoolForTimeSlice('mistral-vibe', { elapsedMs: 3_600_000 }).pool, 'codex-exec')
+  assert.equal(selectLanePoolForTimeSlice('mistral-vibe', { elapsedMs: 2 * 3_600_000 }).pool, 'github-copilot')
+  assert.equal(selectLanePoolForTimeSlice('mistral-vibe', { elapsedMs: 3 * 3_600_000 }).pool, 'mistral-vibe')
 })
 
 test('buildSiblingCommand applies copilot permissions and places model before prompt', () => {

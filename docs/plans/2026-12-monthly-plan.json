@@ -437,6 +437,8 @@
       "mistral-vibe",
       "codex-exec",
       "github-copilot"
-    ]
+    ],
+    "rotationIntervalMs": 3600000,
+    "skipUnavailableUntilReset": true
   }
 }

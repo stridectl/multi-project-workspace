@@ -876,6 +876,58 @@ export function lane4FailoverForPool(currentPool, budgets = null) {
   })
 }
 
+export const LANE_ROTATION_INTERVAL_MS = 3_600_000
+
+function isPoolAdmittedInLane(pool, budgets) {
+  if (!budgets) return true
+  if (budgets[pool] && budgets[pool].admitted === false) return false
+  if (pool === 'codex-exec' && budgets['openai-codex'] && budgets['openai-codex'].admitted === false) return false
+  if (pool === 'opencode-vercel-ai-gateway' && budgets['opencode-console-vercel'] && budgets['opencode-console-vercel'].admitted === false) return false
+  return true
+}
+
+export function laneRingForPool(pool) {
+  const norm = pool === 'opencode-console-vercel'
+    ? 'opencode-vercel-ai-gateway'
+    : (pool === 'openai-codex' ? 'codex-exec' : pool)
+  if (Object.hasOwn(OPENCODE_POOL_PRIMARY_MODELS, norm)) {
+    return Object.entries(OPENCODE_POOL_PRIMARY_MODELS).map(([p, model]) => ({ pool: p, sibling: 'opencode', model }))
+  }
+  if (LANE2_FAILOVER_RING.some((e) => e.pool === norm)) {
+    return LANE2_FAILOVER_RING.map((e) => ({ pool: e.pool, sibling: e.sibling, model: null }))
+  }
+  if (LANE3_FAILOVER_RING.some((e) => e.pool === norm)) {
+    return LANE3_FAILOVER_RING.map((e) => ({ pool: e.pool, sibling: e.sibling, model: null }))
+  }
+  if (LANE4_FAILOVER_RING.some((e) => e.pool === norm)) {
+    return LANE4_FAILOVER_RING.map((e) => ({ pool: e.pool, sibling: e.sibling, model: null }))
+  }
+  return []
+}
+
+// Evenly distribute long-running sessions across a lane: rotate to the next admitted
+// pool every intervalMs (default 1 hour), skipping pools whose quota is unavailable until reset.
+export function selectLanePoolForTimeSlice(
+  currentPool,
+  { elapsedMs = null, sessionStartedAtMs = null, nowMs = Date.now(), intervalMs = LANE_ROTATION_INTERVAL_MS, budgets = null } = {}
+) {
+  const ring = laneRingForPool(currentPool)
+  if (!ring.length) return null
+  const norm = currentPool === 'opencode-console-vercel'
+    ? 'opencode-vercel-ai-gateway'
+    : (currentPool === 'openai-codex' ? 'codex-exec' : currentPool)
+  const baseIdx = Math.max(0, ring.findIndex((e) => e.pool === norm))
+  const orderedFromBase = [...ring.slice(baseIdx), ...ring.slice(0, baseIdx)]
+  const admitted = orderedFromBase.filter((e) => isPoolAdmittedInLane(e.pool, budgets))
+  if (!admitted.length) return null
+  const delta = elapsedMs !== null && elapsedMs !== undefined
+    ? Math.max(0, Number(elapsedMs) || 0)
+    : (typeof sessionStartedAtMs === 'number' ? Math.max(0, nowMs - sessionStartedAtMs) : 0)
+  const stepMs = Math.max(1, Number(intervalMs) || LANE_ROTATION_INTERVAL_MS)
+  const sliceIndex = Math.floor(delta / stepMs) % admitted.length
+  return admitted[sliceIndex]
+}
+
 export function buildSiblingCommand(sibling, { prompt, model = null, cwd = null, readOnly = true, usageJson = false, resumeSessionId = null } = {}) {
   const override = process.env[envBinName(sibling)]
   const workdir = cwd || process.cwd()
@@ -1510,6 +1562,16 @@ export async function runRelay(argv) {
       slot: ringState?.slots?.[assignment.siblingSlot] || null,
       nowIso: windowStartedAt
     })
+    const elapsedInRelayMs = Math.max(0, Date.now() - runStartedMs)
+    if (elapsedInRelayMs >= LANE_ROTATION_INTERVAL_MS && choice.pool) {
+      const sliced = selectLanePoolForTimeSlice(choice.pool, { elapsedMs: elapsedInRelayMs, budgets })
+      if (sliced && sliced.pool !== choice.pool) {
+        choice.pool = sliced.pool
+        choice.sibling = sliced.sibling
+        if (sliced.model) choice.model = sliced.model
+        entry.timeSliceRotation = { elapsedMs: elapsedInRelayMs, rotatedToPool: sliced.pool, sibling: sliced.sibling }
+      }
+    }
     const { command, args } = buildSiblingCommand(choice.sibling, { prompt, model: choice.model, cwd, readOnly: readOnlyWindow, usageJson: usageJsonWindow, resumeSessionId })
     const attemptUsage = (sibling, res) => (sibling === 'opencode' ? parseOpencodeUsage(res?.stdout) : null)
     // Defense in depth: a publish sibling that self-invokes `swarm checkpoint` is bound
