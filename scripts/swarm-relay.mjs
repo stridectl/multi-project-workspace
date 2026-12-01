@@ -1562,7 +1562,7 @@ export async function runRelay(argv) {
       slot: ringState?.slots?.[assignment.siblingSlot] || null,
       nowIso: windowStartedAt
     })
-    const elapsedInRelayMs = Math.max(0, Date.now() - runStartedMs)
+    const elapsedInRelayMs = Math.max(0, Date.now() - relayStartMs)
     if (elapsedInRelayMs >= LANE_ROTATION_INTERVAL_MS && choice.pool) {
       const sliced = selectLanePoolForTimeSlice(choice.pool, { elapsedMs: elapsedInRelayMs, budgets })
       if (sliced && sliced.pool !== choice.pool) {
