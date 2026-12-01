@@ -1,0 +1,360 @@
+{
+  "schema": "swarm-cadence-plan/v1",
+  "planId": "PLAN-2026-12",
+  "month": "2026-12",
+  "createdAt": "2026-12-01T02:53:55.079Z",
+  "tiers": {
+    "monthly": {
+      "reviewCadence": "weekend",
+      "resetPeriod": "monthly",
+      "pools": [
+        "openai-codex",
+        "github-copilot",
+        "mistral-vibe"
+      ],
+      "clis": [
+        "vibe",
+        "copilot",
+        "codex"
+      ]
+    },
+    "weekly": {
+      "reviewCadence": "daily",
+      "resetPeriod": "weekly",
+      "pools": [
+        "agy-gemini",
+        "agy-claude-gpt"
+      ],
+      "clis": [
+        "agy"
+      ]
+    },
+    "daily": {
+      "reviewCadence": "hourly",
+      "resetPeriod": "daily",
+      "pools": [
+        "opencode-tidepool-free",
+        "opencode-console-google",
+        "opencode-console-groq",
+        "opencode-console-nvidia",
+        "opencode-console-openrouter",
+        "opencode-console-vercel"
+      ],
+      "clis": [
+        "opencode",
+        "curl"
+      ]
+    },
+    "light": {
+      "reviewCadence": "light",
+      "resetPeriod": "free",
+      "pools": [
+        "cline-free",
+        "cloudflare-workers-ai",
+        "nous-hermes-free",
+        "kilo-gateway",
+        "local-llama-cpp"
+      ],
+      "clis": [
+        "cline",
+        "curl",
+        "hermes",
+        "kilo",
+        "llama-cli"
+      ]
+    }
+  },
+  "weeks": [
+    {
+      "id": "PLAN-2026-12-W1",
+      "title": "Week 1 (Dec 1-6): Swarm Reliability & Sibling Routing Hardening",
+      "dates": [
+        "2026-12-01",
+        "2026-12-02",
+        "2026-12-03",
+        "2026-12-04",
+        "2026-12-05",
+        "2026-12-06"
+      ],
+      "focus": [
+        "Validate resolveSiblingCli across live queue runs",
+        "Verify remote-control-poll.mjs 24h dry-run logs before enabling overnight hook",
+        "Verify copilot readOnly enforcement & quoted bin overrides in relay",
+        "Sync /SwarmTracking handoff revisions cleanly",
+        "Weekend review prep & test gate",
+        "Weekend monthly-tier review (vibe + copilot + codex)"
+      ],
+      "assignedPool": "agy-gemini",
+      "reviewCadence": "daily",
+      "dailySubPlans": [
+        {
+          "id": "PLAN-2026-12-W1-D1",
+          "date": "2026-12-01",
+          "assignedPool": "opencode-tidepool-free",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-01: Validate resolveSiblingCli across live queue runs"
+        },
+        {
+          "id": "PLAN-2026-12-W1-D2",
+          "date": "2026-12-02",
+          "assignedPool": "opencode-console-google",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-02: Verify remote-control-poll.mjs 24h dry-run logs before enabling overnight hook"
+        },
+        {
+          "id": "PLAN-2026-12-W1-D3",
+          "date": "2026-12-03",
+          "assignedPool": "opencode-console-groq",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-03: Verify copilot readOnly enforcement & quoted bin overrides in relay"
+        },
+        {
+          "id": "PLAN-2026-12-W1-D4",
+          "date": "2026-12-04",
+          "assignedPool": "opencode-console-nvidia",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-04: Sync /SwarmTracking handoff revisions cleanly"
+        },
+        {
+          "id": "PLAN-2026-12-W1-D5",
+          "date": "2026-12-05",
+          "assignedPool": "opencode-console-openrouter",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-05: Weekend review prep & test gate"
+        },
+        {
+          "id": "PLAN-2026-12-W1-D6",
+          "date": "2026-12-06",
+          "assignedPool": "opencode-console-vercel",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-06: Weekend monthly-tier review (vibe + copilot + codex)"
+        }
+      ]
+    },
+    {
+      "id": "PLAN-2026-12-W2",
+      "title": "Week 2 (Dec 7-13): CIR-001 End-to-End Integration & Telemetry",
+      "dates": [
+        "2026-12-07",
+        "2026-12-08",
+        "2026-12-09",
+        "2026-12-10",
+        "2026-12-11",
+        "2026-12-12",
+        "2026-12-13"
+      ],
+      "focus": [
+        "Wire CIR-001 projection & replay checks into swarm-relay",
+        "Audit remaining stall_killed / legacy_exit_failure root causes in live runs",
+        "Verify progressive-loop historical vs recent failure splitting",
+        "Harden overnight circuit-breaker & resource-gate recovery",
+        "Run full JS + Python test suites & lint",
+        "Weekend review prep & regression check",
+        "Weekend monthly-tier review (vibe + copilot + codex)"
+      ],
+      "assignedPool": "agy-claude-gpt",
+      "reviewCadence": "daily",
+      "dailySubPlans": [
+        {
+          "id": "PLAN-2026-12-W2-D1",
+          "date": "2026-12-07",
+          "assignedPool": "opencode-console-google",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-07: Wire CIR-001 projection & replay checks into swarm-relay"
+        },
+        {
+          "id": "PLAN-2026-12-W2-D2",
+          "date": "2026-12-08",
+          "assignedPool": "opencode-console-groq",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-08: Audit remaining stall_killed / legacy_exit_failure root causes in live runs"
+        },
+        {
+          "id": "PLAN-2026-12-W2-D3",
+          "date": "2026-12-09",
+          "assignedPool": "opencode-console-nvidia",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-09: Verify progressive-loop historical vs recent failure splitting"
+        },
+        {
+          "id": "PLAN-2026-12-W2-D4",
+          "date": "2026-12-10",
+          "assignedPool": "opencode-console-openrouter",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-10: Harden overnight circuit-breaker & resource-gate recovery"
+        },
+        {
+          "id": "PLAN-2026-12-W2-D5",
+          "date": "2026-12-11",
+          "assignedPool": "opencode-console-vercel",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-11: Run full JS + Python test suites & lint"
+        },
+        {
+          "id": "PLAN-2026-12-W2-D6",
+          "date": "2026-12-12",
+          "assignedPool": "opencode-tidepool-free",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-12: Weekend review prep & regression check"
+        },
+        {
+          "id": "PLAN-2026-12-W2-D7",
+          "date": "2026-12-13",
+          "assignedPool": "opencode-console-google",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-13: Weekend monthly-tier review (vibe + copilot + codex)"
+        }
+      ]
+    },
+    {
+      "id": "PLAN-2026-12-W3",
+      "title": "Week 3 (Dec 14-20): Cross-Repo Governance & Consolidation",
+      "dates": [
+        "2026-12-14",
+        "2026-12-15",
+        "2026-12-16",
+        "2026-12-17",
+        "2026-12-18",
+        "2026-12-19",
+        "2026-12-20"
+      ],
+      "focus": [
+        "Resolve external-root case disc-extroot-0045e9896f (multi-parent-runtime)",
+        "Resolve external-root case disc-extroot-1baa2abed5 (stridectl)",
+        "Push curl-ai-bridge (35a4f1b) & sync workspace-schema.mjs",
+        "Clean up untracked stridectl/plan-M03-ADAPTER-VERIFY.md",
+        "Audit cross-repo CI & schema parity",
+        "Weekend review prep & case-registry check",
+        "Weekend monthly-tier review (vibe + copilot + codex)"
+      ],
+      "assignedPool": "agy-gemini",
+      "reviewCadence": "daily",
+      "dailySubPlans": [
+        {
+          "id": "PLAN-2026-12-W3-D1",
+          "date": "2026-12-14",
+          "assignedPool": "opencode-console-groq",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-14: Resolve external-root case disc-extroot-0045e9896f (multi-parent-runtime)"
+        },
+        {
+          "id": "PLAN-2026-12-W3-D2",
+          "date": "2026-12-15",
+          "assignedPool": "opencode-console-nvidia",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-15: Resolve external-root case disc-extroot-1baa2abed5 (stridectl)"
+        },
+        {
+          "id": "PLAN-2026-12-W3-D3",
+          "date": "2026-12-16",
+          "assignedPool": "opencode-console-openrouter",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-16: Push curl-ai-bridge (35a4f1b) & sync workspace-schema.mjs"
+        },
+        {
+          "id": "PLAN-2026-12-W3-D4",
+          "date": "2026-12-17",
+          "assignedPool": "opencode-console-vercel",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-17: Clean up untracked stridectl/plan-M03-ADAPTER-VERIFY.md"
+        },
+        {
+          "id": "PLAN-2026-12-W3-D5",
+          "date": "2026-12-18",
+          "assignedPool": "opencode-tidepool-free",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-18: Audit cross-repo CI & schema parity"
+        },
+        {
+          "id": "PLAN-2026-12-W3-D6",
+          "date": "2026-12-19",
+          "assignedPool": "opencode-console-google",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-19: Weekend review prep & case-registry check"
+        },
+        {
+          "id": "PLAN-2026-12-W3-D7",
+          "date": "2026-12-20",
+          "assignedPool": "opencode-console-groq",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-20: Weekend monthly-tier review (vibe + copilot + codex)"
+        }
+      ]
+    },
+    {
+      "id": "PLAN-2026-12-W4",
+      "title": "Week 4 (Dec 21-31): Release Readiness & Year-End Hygiene",
+      "dates": [
+        "2026-12-21",
+        "2026-12-22",
+        "2026-12-23",
+        "2026-12-24",
+        "2026-12-25",
+        "2026-12-26",
+        "2026-12-27"
+      ],
+      "focus": [
+        "Run stridectl v0.3.0 release-gate verification (npm_published: false)",
+        "Run full multi-project-workspace npm test & Python 83/83 suite",
+        "Prune old backups & verify staged disk cleanup on sunilkr-H81",
+        "Verify SQLite PRAGMA integrity_check across all state DBs",
+        "Draft January 2027 cadence baseline",
+        "Weekend review prep & release checklist",
+        "Weekend monthly-tier review (vibe + copilot + codex) & Dec 28-31 wrap-up"
+      ],
+      "assignedPool": "agy-claude-gpt",
+      "reviewCadence": "daily",
+      "dailySubPlans": [
+        {
+          "id": "PLAN-2026-12-W4-D1",
+          "date": "2026-12-21",
+          "assignedPool": "opencode-console-nvidia",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-21: Run stridectl v0.3.0 release-gate verification (npm_published: false)"
+        },
+        {
+          "id": "PLAN-2026-12-W4-D2",
+          "date": "2026-12-22",
+          "assignedPool": "opencode-console-openrouter",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-22: Run full multi-project-workspace npm test & Python 83/83 suite"
+        },
+        {
+          "id": "PLAN-2026-12-W4-D3",
+          "date": "2026-12-23",
+          "assignedPool": "opencode-console-vercel",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-23: Prune old backups & verify staged disk cleanup on sunilkr-H81"
+        },
+        {
+          "id": "PLAN-2026-12-W4-D4",
+          "date": "2026-12-24",
+          "assignedPool": "opencode-tidepool-free",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-24: Verify SQLite PRAGMA integrity_check across all state DBs"
+        },
+        {
+          "id": "PLAN-2026-12-W4-D5",
+          "date": "2026-12-25",
+          "assignedPool": "opencode-console-google",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-25: Draft January 2027 cadence baseline"
+        },
+        {
+          "id": "PLAN-2026-12-W4-D6",
+          "date": "2026-12-26",
+          "assignedPool": "opencode-console-groq",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-26: Weekend review prep & release checklist"
+        },
+        {
+          "id": "PLAN-2026-12-W4-D7",
+          "date": "2026-12-27",
+          "assignedPool": "opencode-console-nvidia",
+          "reviewCadence": "hourly",
+          "summary": "2026-12-27: Weekend monthly-tier review (vibe + copilot + codex) & Dec 28-31 wrap-up"
+        }
+      ]
+    }
+  ]
+}
