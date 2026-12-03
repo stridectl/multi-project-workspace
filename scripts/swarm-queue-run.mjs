@@ -23,6 +23,7 @@ import {
   selectNextTask,
   applyVerdict,
   queueStats,
+  isGovernanceOnlyTask,
   DEFAULT_JOB_TIMEOUT_MS,
   shouldHarvestTimeoutArtifact
 } from '../apps/api/src/toolchain/dispatch/job-queue.js'
@@ -322,6 +323,19 @@ function isValidIsoTimestamp(value) {
   return typeof value === 'string' && value.trim().length > 0 && Number.isFinite(Date.parse(value))
 }
 
+export function checkExecutionAuthorizationGate(task, { dryRun = false } = {}) {
+  if (!isGovernanceOnlyTask(task)) return { ok: true, gated: false }
+  if (task.executionAuthorized === true) return { ok: true, gated: false }
+  if (dryRun) return { ok: true, gated: false, dryRun: true }
+  return {
+    ok: false,
+    gated: true,
+    reason: 'execution_not_authorized',
+    taskId: task?.taskId || null,
+    source: task?.source || null
+  }
+}
+
 export function checkPlanReviewGate(task, job, { verdict = null } = {}) {
   if (!job || job.type !== 'build') return { ok: true, gated: false }
   const planJob = (task?.jobs || []).find((j) => j && j.type === 'plan')
@@ -390,6 +404,13 @@ async function main() {
   if (!job) {
     if (opts.json) process.stdout.write(`${JSON.stringify({ tick: 'awaiting_review', taskId: task.taskId }, null, 2)}\n`)
     return process.exit(0)
+  }
+
+  const execAuthGate = checkExecutionAuthorizationGate(task, { dryRun: Boolean(opts['dry-run']) })
+  if (!execAuthGate.ok) {
+    if (opts.json) process.stdout.write(`${JSON.stringify({ tick: 'execution_not_authorized', ...execAuthGate }, null, 2)}\n`)
+    else process.stderr.write(`swarm-queue-run: ${execAuthGate.reason} (${task.taskId})\n`)
+    return process.exit(2)
   }
 
   const planGate = checkPlanReviewGate(task, job, { verdict: readVerdictFile(opts['verdict-file']) })

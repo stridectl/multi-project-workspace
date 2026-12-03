@@ -101,7 +101,9 @@ export function createTask(dir, {
   mutationPlan = null,
   source = undefined,
   summary = undefined,
-  options = undefined
+  options = undefined,
+  governanceOnly = undefined,
+  executionAuthorized = undefined
 }) {
   if (!VALID_STATES.has(state)) throw new Error(`queue_state_invalid:${state}`)
   const task = {
@@ -121,6 +123,8 @@ export function createTask(dir, {
     ...(source !== undefined && source !== null ? { source } : {}),
     ...(summary !== undefined && summary !== null ? { summary } : {}),
     ...(Array.isArray(options) ? { options } : {}),
+    ...(typeof governanceOnly === 'boolean' ? { governanceOnly } : {}),
+    ...(typeof executionAuthorized === 'boolean' ? { executionAuthorized } : {}),
     jobs: jobs.map((j, i) => ({
       id: j.id ?? `j${i + 1}`,
       type: j.type,
@@ -208,9 +212,21 @@ export function transitionToReplan(task, { reason = null, source = 'worker_rejec
 /** Priority-first, pool-LRU deterministic selection (SP-009). */
 const REVIEW_STATES = new Set(['review_plan', 'awaiting_review'])
 
+export function isGovernanceOnlyTask(task) {
+  if (!task || typeof task !== 'object') return false
+  return task.source === 'operator_seed_governance' || task.governanceOnly === true
+}
+
+export function isAutoDispatchEligible(task) {
+  if (!task || typeof task !== 'object') return false
+  if (isGovernanceOnlyTask(task) && task.executionAuthorized !== true) return false
+  return true
+}
+
 export function selectNextTask(tasks, { lastUsedByPool = {}, includeReview = false } = {}) {
   const actionable = tasks.filter((t) => {
     if (TERMINAL_STATES.has(t.state)) return false
+    if (!isAutoDispatchEligible(t)) return false
     const job = nextPendingJob(t)
     if (!job) return false
     // SWARM-HOL-001: tasks awaiting operator review are non-dispatchable unless a verdict is being applied.
