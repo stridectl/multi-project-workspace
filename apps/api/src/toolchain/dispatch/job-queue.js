@@ -141,10 +141,38 @@ export function createTask(dir, {
   return writeTask(dir, task)
 }
 
-/** Next actionable job for a task, or null when the task is waiting/exited. */
+/** True when an earlier prerequisite job failed and no pending `replan` recovery job exists. */
+function hasFailedPrerequisite(task) {
+  if (!task || TERMINAL_STATES.has(task.state) || !Array.isArray(task.jobs)) return false
+  const hasPendingReplan = task.jobs.some((j) => j && j.status === 'pending' && j.type === 'replan')
+  if (hasPendingReplan) return false
+  const firstFailedIdx = task.jobs.findIndex((j) => j && j.status === 'failed')
+  if (firstFailedIdx === -1) return false
+  return true
+}
+
+/** Next actionable job for a task, or null when the task is waiting/exited/blocked by a failed prerequisite. */
 export function nextPendingJob(task) {
   if (!task || TERMINAL_STATES.has(task.state) || !Array.isArray(task.jobs)) return null
-  return task.jobs.find((j) => j.status === 'pending') ?? null
+  const pendingReplan = task.jobs.find((j) => j && j.status === 'pending' && j.type === 'replan')
+  if (pendingReplan) return pendingReplan
+  const firstPendingIdx = task.jobs.findIndex((j) => j && j.status === 'pending')
+  if (firstPendingIdx === -1) return null
+  const hasEarlierFailure = task.jobs.slice(0, firstPendingIdx).some((j) => j && j.status === 'failed')
+  if (hasEarlierFailure) return null
+  return task.jobs[firstPendingIdx]
+}
+
+/** Deterministic lifecycle classification for queue governance and audit reporting. */
+export function classifyTaskLifecycle(task) {
+  if (!task || typeof task !== 'object') return 'invalid'
+  if (TERMINAL_STATES.has(task.state)) return 'terminal'
+  if (hasFailedPrerequisite(task)) return 'zombie_failed_prerequisite'
+  const job = nextPendingJob(task)
+  if (REVIEW_STATES.has(task.state) || job?.type === 'review') return 'awaiting_review'
+  if (!isAutoDispatchEligible(task)) return 'governance_unapproved'
+  if (job) return 'actionable'
+  return 'stalled'
 }
 
 /**
@@ -240,9 +268,12 @@ export function selectNextTask(tasks, { lastUsedByPool = {}, includeReview = fal
 export function queueStats(dir) {
   const tasks = readQueue(dir)
   const by = (s) => tasks.filter((t) => t.state === s).length
+  const zombie = tasks.filter((t) => classifyTaskLifecycle(t) === 'zombie_failed_prerequisite').length
   return {
     total: tasks.length,
     queued: by('queued'),
+    review_plan: by('review_plan'),
+    zombie,
     ready_to_publish: by('ready_to_publish'),
     done: by('done'),
     parked: by('parked'),
@@ -356,6 +387,218 @@ export function closeTaskExternally(dir, taskId, {
   }
 
   const saved = writeTask(dir, nextTask, { expectedRevision: expectedRevision ?? currentRev })
+  return {
+    ok: true,
+    idempotent: false,
+    applied: true,
+    dryRun: false,
+    task: saved
+  }
+}
+
+/**
+ * Audited operator verdict for `review_plan` tasks (SWARM-QUEUE-LIFECYCLE-GOVERNANCE-001).
+ *
+ * Defaults to dry-run (`apply = false`). When `apply: true`, requires an exact
+ * `expectedRevision` and persists atomically via writeTask() CAS.
+ */
+export function applyPlanReviewVerdict(dir, taskId, {
+  verdict,
+  reason = null,
+  reviewedAt = nowIso(),
+  expectedRevision = null,
+  apply = false
+} = {}) {
+  if (typeof taskId !== 'string' || !taskId.trim()) {
+    throw new Error('lifecycle_task_id_required')
+  }
+  const normalized = typeof verdict === 'string' ? verdict.trim().toUpperCase() : ''
+  if (!['ACCEPT', 'REJECT', 'PARK'].includes(normalized)) {
+    throw new Error(`lifecycle_verdict_invalid:${verdict ?? ''}`)
+  }
+  if (!isValidIsoTimestamp(reviewedAt)) {
+    throw new Error('lifecycle_timestamp_invalid')
+  }
+  const trimmedReason = typeof reason === 'string' && reason.trim() ? reason.trim() : null
+  if (normalized === 'PARK' && !trimmedReason) {
+    throw new Error('lifecycle_park_reason_required')
+  }
+
+  const current = readTask(dir, taskId)
+  if (!current) {
+    throw new Error(`queue_task_not_found:${taskId}`)
+  }
+
+  const currentRev = current.queue?.revision
+  if (!Number.isInteger(currentRev) || currentRev < 1) {
+    throw new Error(`lifecycle_revision_missing:${taskId}`)
+  }
+  if (apply === true && (expectedRevision === null || expectedRevision === undefined)) {
+    throw new Error('lifecycle_expected_revision_required')
+  }
+  if (expectedRevision !== null && expectedRevision !== undefined) {
+    if (!Number.isInteger(expectedRevision) || expectedRevision < 1) {
+      throw new Error(`lifecycle_expected_revision_invalid:${expectedRevision}`)
+    }
+    if (currentRev !== expectedRevision) {
+      throw new Error(`queue_revision_conflict:${taskId}:${currentRev}`)
+    }
+  }
+
+  if (TERMINAL_STATES.has(current.state)) {
+    throw new Error(`lifecycle_terminal_state:${taskId}:${current.state}`)
+  }
+  const jobs = Array.isArray(current.jobs) ? current.jobs : []
+  if (jobs.some((j) => j && j.status === 'running')) {
+    throw new Error(`lifecycle_job_running:${taskId}`)
+  }
+  if (current.state !== 'review_plan') {
+    throw new Error(`lifecycle_not_in_review_plan:${taskId}:${current.state}`)
+  }
+
+  const planJobIdx = jobs.map((j, idx) => ({ j, idx })).filter(({ j }) => j && j.type === 'plan').pop()?.idx ?? -1
+  const reviewJobIdx = jobs.findIndex((j) => j && j.type === 'review' && j.status === 'pending')
+  if (planJobIdx === -1) {
+    throw new Error(`lifecycle_plan_job_missing:${taskId}`)
+  }
+
+  let nextTask
+  if (normalized === 'ACCEPT') {
+    const nextJobs = jobs.map((j, idx) => {
+      if (idx === planJobIdx) {
+        return { ...j, verdict: 'ACCEPT', reviewedAt, ...(trimmedReason ? { reason: trimmedReason } : {}) }
+      }
+      if (idx === reviewJobIdx) {
+        return { ...j, status: 'done', verdict: 'ACCEPT', reason: trimmedReason, reviewedAt }
+      }
+      return { ...j }
+    })
+    nextTask = { ...current, state: 'queued', jobs: nextJobs }
+  } else if (normalized === 'REJECT') {
+    const nextJobs = jobs.map((j, idx) => {
+      if (idx === planJobIdx) {
+        return { ...j, verdict: 'REJECT', reviewedAt, ...(trimmedReason ? { reason: trimmedReason } : {}) }
+      }
+      if (idx === reviewJobIdx) {
+        return { ...j, status: 'done', verdict: 'REJECT', reason: trimmedReason, reviewedAt }
+      }
+      return { ...j }
+    })
+    nextTask = transitionToReplan({ ...current, jobs: nextJobs }, { reason: trimmedReason, source: 'worker_reject' })
+  } else {
+    const nextJobs = jobs.map((j, idx) => (idx === reviewJobIdx
+      ? { ...j, status: 'skipped', verdict: 'PARK', reason: trimmedReason, reviewedAt }
+      : { ...j }))
+    nextTask = {
+      ...current,
+      state: 'parked',
+      parkReason: trimmedReason,
+      parkedAt: reviewedAt,
+      jobs: nextJobs
+    }
+  }
+
+  if (apply !== true) {
+    return {
+      ok: true,
+      idempotent: false,
+      applied: false,
+      dryRun: true,
+      verdict: normalized,
+      task: nextTask
+    }
+  }
+
+  const saved = writeTask(dir, nextTask, { expectedRevision })
+  return {
+    ok: true,
+    idempotent: false,
+    applied: true,
+    dryRun: false,
+    verdict: normalized,
+    task: saved
+  }
+}
+
+/**
+ * Audited transition to `parked` for zombie/exhausted/operator-parked tasks
+ * (SWARM-QUEUE-LIFECYCLE-GOVERNANCE-001).
+ *
+ * Defaults to dry-run (`apply = false`). When `apply: true`, requires an exact
+ * `expectedRevision` and persists atomically via writeTask() CAS.
+ */
+export function parkTask(dir, taskId, {
+  reason,
+  parkedAt = nowIso(),
+  expectedRevision = null,
+  apply = false
+} = {}) {
+  if (typeof taskId !== 'string' || !taskId.trim()) {
+    throw new Error('lifecycle_task_id_required')
+  }
+  if (typeof reason !== 'string' || !reason.trim()) {
+    throw new Error('lifecycle_park_reason_required')
+  }
+  if (!isValidIsoTimestamp(parkedAt)) {
+    throw new Error('lifecycle_timestamp_invalid')
+  }
+
+  const current = readTask(dir, taskId)
+  if (!current) {
+    throw new Error(`queue_task_not_found:${taskId}`)
+  }
+
+  const currentRev = current.queue?.revision
+  if (!Number.isInteger(currentRev) || currentRev < 1) {
+    throw new Error(`lifecycle_revision_missing:${taskId}`)
+  }
+  if (apply === true && (expectedRevision === null || expectedRevision === undefined)) {
+    throw new Error('lifecycle_expected_revision_required')
+  }
+  if (expectedRevision !== null && expectedRevision !== undefined) {
+    if (!Number.isInteger(expectedRevision) || expectedRevision < 1) {
+      throw new Error(`lifecycle_expected_revision_invalid:${expectedRevision}`)
+    }
+    if (currentRev !== expectedRevision) {
+      throw new Error(`queue_revision_conflict:${taskId}:${currentRev}`)
+    }
+  }
+
+  if (current.state === 'parked') {
+    return {
+      ok: true,
+      idempotent: true,
+      applied: false,
+      dryRun: !apply,
+      task: current
+    }
+  }
+  if (TERMINAL_STATES.has(current.state)) {
+    throw new Error(`lifecycle_terminal_state:${taskId}:${current.state}`)
+  }
+  const jobs = Array.isArray(current.jobs) ? current.jobs : []
+  if (jobs.some((j) => j && j.status === 'running')) {
+    throw new Error(`lifecycle_job_running:${taskId}`)
+  }
+
+  const nextTask = {
+    ...current,
+    state: 'parked',
+    parkReason: reason.trim(),
+    parkedAt
+  }
+
+  if (apply !== true) {
+    return {
+      ok: true,
+      idempotent: false,
+      applied: false,
+      dryRun: true,
+      task: nextTask
+    }
+  }
+
+  const saved = writeTask(dir, nextTask, { expectedRevision })
   return {
     ok: true,
     idempotent: false,

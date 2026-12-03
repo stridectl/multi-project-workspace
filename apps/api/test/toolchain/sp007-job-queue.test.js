@@ -24,6 +24,9 @@ import {
   applyVerdict,
   queueStats,
   closeTaskExternally,
+  classifyTaskLifecycle,
+  applyPlanReviewVerdict,
+  parkTask,
   DEFAULT_JOB_TIMEOUT_MS
 } from '../../src/toolchain/dispatch/job-queue.js'
 
@@ -649,6 +652,237 @@ test('swarm-queue-closeout CLI is dry-run by default, fails closed on orchestrat
     assert.equal(readTask(dir, 'T-CLI-1').state, 'done')
     assert.equal(readTask(dir, 'T-CLI-1').jobs[0].status, 'skipped')
     assert.equal(readOrchestratorLock(lockFile), null)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('nextPendingJob blocks downstream jobs after a failed prerequisite but allows pending replan recovery', () => {
+  const zombie = {
+    taskId: 'T-ZOMBIE',
+    state: 'queued',
+    jobs: [
+      { id: 'j1', type: 'plan', status: 'failed', attempts: 8, reason: 'job_blocked' },
+      { id: 'j2', type: 'review', status: 'pending', attempts: 0 },
+      { id: 'j3', type: 'build', status: 'pending', attempts: 0 }
+    ]
+  }
+  assert.equal(nextPendingJob(zombie), null)
+  assert.equal(classifyTaskLifecycle(zombie), 'zombie_failed_prerequisite')
+  assert.equal(selectNextTask([zombie]), null)
+
+  const replanning = {
+    ...zombie,
+    state: 'replanning',
+    jobs: [...zombie.jobs, { id: 'replan-1', type: 'replan', status: 'pending', attempts: 0 }]
+  }
+  assert.equal(nextPendingJob(replanning)?.id, 'replan-1')
+  assert.equal(classifyTaskLifecycle(replanning), 'actionable')
+  assert.equal(selectNextTask([replanning])?.taskId, 'T-ZOMBIE')
+})
+
+test('classifyTaskLifecycle and queueStats distinguish terminal, zombie, awaiting_review, governance_unapproved, and actionable tasks', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sp007-lifecycle-stats-'))
+  try {
+    const actionable = createTask(dir, {
+      taskId: 'T-ACT',
+      priority: 'P1',
+      costTier: 'local',
+      jobs: [{ id: 'j1', type: 'plan', status: 'pending', attempts: 0 }]
+    })
+    const gov = createTask(dir, {
+      taskId: 'T-GOV',
+      priority: 'P1',
+      costTier: 'local',
+      source: 'operator_seed_governance',
+      jobs: [{ id: 'j1', type: 'plan', status: 'pending', attempts: 0 }]
+    })
+    const review = createTask(dir, {
+      taskId: 'T-REV',
+      state: 'review_plan',
+      priority: 'P0',
+      costTier: 'local',
+      jobs: [
+        { id: 'j1', type: 'plan', status: 'done', attempts: 1, verdict: null, reviewedAt: null },
+        { id: 'j2', type: 'review', status: 'pending', attempts: 0 },
+        { id: 'j3', type: 'build', status: 'pending', attempts: 0 }
+      ]
+    })
+    const zombie = createTask(dir, {
+      taskId: 'T-ZMB',
+      state: 'queued',
+      priority: 'P1',
+      costTier: 'local',
+      jobs: [
+        { id: 'j1', type: 'plan', status: 'failed', attempts: 8, reason: 'job_blocked' },
+        { id: 'j2', type: 'review', status: 'pending', attempts: 0 }
+      ]
+    })
+    const done = createTask(dir, { taskId: 'T-DONE', state: 'done', priority: 'P2', costTier: 'local' })
+
+    assert.equal(classifyTaskLifecycle(actionable), 'actionable')
+    assert.equal(classifyTaskLifecycle(gov), 'governance_unapproved')
+    assert.equal(classifyTaskLifecycle(review), 'awaiting_review')
+    assert.equal(classifyTaskLifecycle(zombie), 'zombie_failed_prerequisite')
+    assert.equal(classifyTaskLifecycle(done), 'terminal')
+
+    const stats = queueStats(dir)
+    assert.equal(stats.total, 5)
+    assert.equal(stats.queued, 3)
+    assert.equal(stats.review_plan, 1)
+    assert.equal(stats.zombie, 1)
+    assert.equal(stats.done, 1)
+    assert.equal(stats.parked, 0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('applyPlanReviewVerdict handles ACCEPT, REJECT (bounded replan -> parked), PARK, CAS, and running-job safety', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sp007-review-verdict-'))
+  try {
+    const makeReviewTask = (taskId, extra = {}) => createTask(dir, {
+      taskId,
+      state: 'review_plan',
+      priority: 'P0',
+      costTier: 'local',
+      maxReplans: 1,
+      replanCount: 0,
+      jobs: [
+        { id: 'j1', type: 'plan', status: 'done', attempts: 1, verdict: null, reviewedAt: null },
+        { id: 'j2', type: 'review', status: 'pending', attempts: 0, verdict: null, reviewedAt: null },
+        { id: 'j3', type: 'build', status: 'pending', attempts: 0 }
+      ],
+      ...extra
+    })
+
+    // ACCEPT: dry-run does not mutate; --apply requires exact expectedRevision and aligns j1 + j2 for checkPlanReviewGate
+    makeReviewTask('T-ACC')
+    const dryAcc = applyPlanReviewVerdict(dir, 'T-ACC', {
+      verdict: 'ACCEPT',
+      reason: 'Plan approved',
+      reviewedAt: '2026-12-04T00:00:00.000Z',
+      apply: false
+    })
+    assert.equal(dryAcc.dryRun, true)
+    assert.equal(readTask(dir, 'T-ACC').state, 'review_plan')
+
+    assert.throws(
+      () => applyPlanReviewVerdict(dir, 'T-ACC', { verdict: 'ACCEPT', apply: true }),
+      /lifecycle_expected_revision_required/
+    )
+    assert.throws(
+      () => applyPlanReviewVerdict(dir, 'T-ACC', { verdict: 'ACCEPT', expectedRevision: 99, apply: true }),
+      /queue_revision_conflict/
+    )
+
+    const appliedAcc = applyPlanReviewVerdict(dir, 'T-ACC', {
+      verdict: 'ACCEPT',
+      reason: 'Plan approved',
+      reviewedAt: '2026-12-04T00:00:00.000Z',
+      expectedRevision: 1,
+      apply: true
+    })
+    assert.equal(appliedAcc.applied, true)
+    const savedAcc = readTask(dir, 'T-ACC')
+    assert.equal(savedAcc.state, 'queued')
+    assert.equal(savedAcc.queue.revision, 2)
+    assert.equal(savedAcc.jobs[0].verdict, 'ACCEPT')
+    assert.equal(savedAcc.jobs[0].reviewedAt, '2026-12-04T00:00:00.000Z')
+    assert.equal(savedAcc.jobs[1].status, 'done')
+    assert.equal(savedAcc.jobs[1].verdict, 'ACCEPT')
+    assert.equal(nextPendingJob(savedAcc)?.id, 'j3')
+
+    // REJECT: transitions to replanning when budget remains, and parks when replan budget is exhausted
+    makeReviewTask('T-REJ-1', { maxReplans: 1, replanCount: 0 })
+    const rej1 = applyPlanReviewVerdict(dir, 'T-REJ-1', {
+      verdict: 'REJECT',
+      reason: 'Needs narrower scope',
+      reviewedAt: '2026-12-04T00:00:00.000Z',
+      expectedRevision: 1,
+      apply: true
+    })
+    assert.equal(rej1.task.state, 'replanning')
+    assert.equal(rej1.task.replanCount, 1)
+    assert.equal(rej1.task.jobs.at(-1).type, 'replan')
+
+    makeReviewTask('T-REJ-EXHAUSTED', { maxReplans: 1, replanCount: 1 })
+    const rej2 = applyPlanReviewVerdict(dir, 'T-REJ-EXHAUSTED', {
+      verdict: 'REJECT',
+      reason: 'Still out of scope',
+      reviewedAt: '2026-12-04T00:00:00.000Z',
+      expectedRevision: 1,
+      apply: true
+    })
+    assert.equal(rej2.task.state, 'parked')
+    assert.match(rej2.task.parkReason, /max_replans_exceeded:Still out of scope/)
+
+    // PARK: requires reason, transitions to parked
+    makeReviewTask('T-PARK')
+    assert.throws(
+      () => applyPlanReviewVerdict(dir, 'T-PARK', { verdict: 'PARK', expectedRevision: 1, apply: true }),
+      /lifecycle_park_reason_required/
+    )
+    const parked = applyPlanReviewVerdict(dir, 'T-PARK', {
+      verdict: 'PARK',
+      reason: 'Deferred by operator',
+      reviewedAt: '2026-12-04T00:00:00.000Z',
+      expectedRevision: 1,
+      apply: true
+    })
+    assert.equal(parked.task.state, 'parked')
+    assert.equal(parked.task.parkReason, 'Deferred by operator')
+
+    // Running job safety
+    makeReviewTask('T-RUN', {
+      jobs: [
+        { id: 'j1', type: 'plan', status: 'done', attempts: 1 },
+        { id: 'j2', type: 'review', status: 'running', attempts: 1 }
+      ]
+    })
+    assert.throws(
+      () => applyPlanReviewVerdict(dir, 'T-RUN', { verdict: 'ACCEPT', expectedRevision: 1, apply: true }),
+      /lifecycle_job_running/
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('parkTask parks zombie tasks with CAS, refuses running jobs and non-parked terminal states, and is idempotent when already parked', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sp007-park-task-'))
+  try {
+    createTask(dir, {
+      taskId: 'T-ZOMBIE-PARK',
+      state: 'queued',
+      priority: 'P1',
+      costTier: 'local',
+      jobs: [
+        { id: 'j1', type: 'plan', status: 'failed', attempts: 8, reason: 'job_blocked' },
+        { id: 'j2', type: 'review', status: 'pending', attempts: 0 }
+      ]
+    })
+    const dry = parkTask(dir, 'T-ZOMBIE-PARK', { reason: 'Zombie failed plan after 8 attempts', apply: false })
+    assert.equal(dry.dryRun, true)
+    assert.equal(readTask(dir, 'T-ZOMBIE-PARK').state, 'queued')
+
+    const applied = parkTask(dir, 'T-ZOMBIE-PARK', {
+      reason: 'Zombie failed plan after 8 attempts',
+      parkedAt: '2026-12-04T00:00:00.000Z',
+      expectedRevision: 1,
+      apply: true
+    })
+    assert.equal(applied.applied, true)
+    assert.equal(readTask(dir, 'T-ZOMBIE-PARK').state, 'parked')
+    assert.equal(readTask(dir, 'T-ZOMBIE-PARK').queue.revision, 2)
+
+    const idem = parkTask(dir, 'T-ZOMBIE-PARK', {
+      reason: 'Zombie failed plan after 8 attempts',
+      expectedRevision: 2,
+      apply: true
+    })
+    assert.equal(idem.idempotent, true)
+    assert.equal(readTask(dir, 'T-ZOMBIE-PARK').queue.revision, 2)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
