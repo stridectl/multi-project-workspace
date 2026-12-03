@@ -39,6 +39,10 @@ function parseInboxMeta(markdown) {
   }
 }
 
+function parseValidRevision(value) {
+  return Number.isInteger(value) && value >= 0 ? value : null
+}
+
 export function readDropboxState({ dropboxDir = null, env = process.env, maxNotes = 5 } = {}) {
   const dir = resolveDropboxDir(env, dropboxDir)
   if (!existsSync(dir)) {
@@ -48,7 +52,10 @@ export function readDropboxState({ dropboxDir = null, env = process.env, maxNote
   const inboxPath = join(dir, 'inbox-for-agent.md')
   const inboxRaw = existsSync(inboxPath) ? readFileSync(inboxPath, 'utf8') : ''
   const inbox = parseInboxMeta(inboxRaw)
-  const revision = Number.isFinite(status?.revision) ? status.revision : inbox.basedOnRevision
+  const handoffRevision = parseValidRevision(status?.handoff_revision)
+  const legacyRevision = parseValidRevision(status?.revision)
+  const inboxRevision = parseValidRevision(inbox?.basedOnRevision)
+  const revision = handoffRevision ?? legacyRevision ?? inboxRevision ?? null
   const recentNotes = readdirSync(dir)
     .filter((f) => /-sync-.*\.md$/i.test(f))
     .sort()
@@ -59,7 +66,15 @@ export function readDropboxState({ dropboxDir = null, env = process.env, maxNote
     ok: true,
     dir,
     revision,
-    statusSummary: status ? { revision: status.revision ?? null, state: status.state ?? null, activeCase: status.active_case ?? null } : null,
+    statusSummary: status
+      ? {
+          revision: status.revision ?? null,
+          handoffRevision,
+          resolvedRevision: revision,
+          state: status.state ?? null,
+          activeCase: status.active_case ?? null
+        }
+      : null,
     inbox,
     recentNotes,
     activeLease

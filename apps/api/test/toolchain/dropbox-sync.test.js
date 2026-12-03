@@ -83,3 +83,55 @@ test('writeDropboxSyncNote skips NO_UPDATE (Rule 7) and writes revision-fenced n
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('readDropboxState prioritizes valid status.handoff_revision (72 > inbox 71) and fails safely on invalid values', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dropbox-sync-handoff-rev-'))
+  try {
+    writeFileSync(join(dir, 'inbox-for-agent.md'), '- **Based-On-Revision:** `71`\n', 'utf8')
+    writeFileSync(join(dir, 'status.json'), JSON.stringify({ handoff_revision: 72, state: 'active' }), 'utf8')
+
+    const state = readDropboxState({ dropboxDir: dir })
+    assert.equal(state.ok, true)
+    assert.equal(state.revision, 72)
+    assert.equal(state.statusSummary.revision, null)
+    assert.equal(state.statusSummary.handoffRevision, 72)
+    assert.equal(state.statusSummary.resolvedRevision, 72)
+
+    const written = writeDropboxSyncNote({
+      dropboxDir: dir,
+      agent: 'antigravity',
+      body: 'Regression check for handoff_revision 72',
+      apply: true,
+      runId: 'test-handoff-72'
+    })
+    assert.equal(written.ok, true)
+    assert.equal(written.revision, 72)
+    assert.match(readFileSync(written.path, 'utf8'), /Based-On-Revision:\*\* `72`/)
+
+    // Invalid handoff_revision values are rejected without coercion or exception; fallback to legacy revision -> inbox -> null
+    for (const bad of [null, '72', -1, 1.5, {}, true]) {
+      writeFileSync(join(dir, 'status.json'), JSON.stringify({ handoff_revision: bad, revision: 70 }), 'utf8')
+      const fallbackLegacy = readDropboxState({ dropboxDir: dir })
+      assert.equal(fallbackLegacy.revision, 70)
+      assert.equal(fallbackLegacy.statusSummary.handoffRevision, null)
+      assert.equal(fallbackLegacy.statusSummary.revision, 70)
+      assert.equal(fallbackLegacy.statusSummary.resolvedRevision, 70)
+
+      writeFileSync(join(dir, 'status.json'), JSON.stringify({ handoff_revision: bad }), 'utf8')
+      const fallbackInbox = readDropboxState({ dropboxDir: dir })
+      assert.equal(fallbackInbox.revision, 71)
+      assert.equal(fallbackInbox.statusSummary.handoffRevision, null)
+      assert.equal(fallbackInbox.statusSummary.resolvedRevision, 71)
+    }
+
+    // Missing inbox + invalid handoff_revision -> null
+    writeFileSync(join(dir, 'inbox-for-agent.md'), 'No revision header\n', 'utf8')
+    writeFileSync(join(dir, 'status.json'), JSON.stringify({ handoff_revision: 'bad' }), 'utf8')
+    const noRev = readDropboxState({ dropboxDir: dir })
+    assert.equal(noRev.revision, null)
+    assert.equal(noRev.statusSummary.handoffRevision, null)
+    assert.equal(noRev.statusSummary.resolvedRevision, null)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
