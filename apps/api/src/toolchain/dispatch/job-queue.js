@@ -234,6 +234,121 @@ export function queueStats(dir) {
   }
 }
 
+const ISO_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/
+
+function isValidIsoTimestamp(value) {
+  if (typeof value !== 'string' || !ISO_TIMESTAMP_RE.test(value)) return false
+  return Number.isFinite(Date.parse(value))
+}
+
+/**
+ * Audited external-completion closeout (SP007-EXTERNAL-COMPLETION-CLOSEOUT-001).
+ *
+ * Defaults to dry-run (`apply = false`). When `apply: true`, requires a valid
+ * existing queue revision and persists atomically via writeTask() CAS.
+ */
+export function closeTaskExternally(dir, taskId, {
+  evidence,
+  commitRef = null,
+  reason = null,
+  completedAt = nowIso(),
+  expectedRevision = null,
+  apply = false
+} = {}) {
+  if (typeof taskId !== 'string' || !taskId.trim()) {
+    throw new Error('external_closeout_task_id_required')
+  }
+  if (typeof evidence !== 'string' || !evidence.trim()) {
+    throw new Error('external_closeout_evidence_required')
+  }
+  if (!isValidIsoTimestamp(completedAt)) {
+    throw new Error('external_closeout_timestamp_invalid')
+  }
+
+  const current = readTask(dir, taskId)
+  if (!current) {
+    throw new Error(`queue_task_not_found:${taskId}`)
+  }
+
+  const currentRev = current.queue?.revision
+  if (!Number.isInteger(currentRev) || currentRev < 1) {
+    throw new Error(`external_closeout_revision_missing:${taskId}`)
+  }
+
+  if (expectedRevision !== null && expectedRevision !== undefined) {
+    if (!Number.isInteger(expectedRevision) || expectedRevision < 1) {
+      throw new Error(`external_closeout_expected_revision_invalid:${expectedRevision}`)
+    }
+    if (currentRev !== expectedRevision) {
+      throw new Error(`queue_revision_conflict:${taskId}:${currentRev}`)
+    }
+  }
+
+  // Idempotent when already closed externally: return without mutating or bumping revision.
+  if (current.state === 'done' && current.externalCompletion?.completedOutsideSwarm === true) {
+    return {
+      ok: true,
+      idempotent: true,
+      applied: false,
+      dryRun: !apply,
+      task: current
+    }
+  }
+
+  // Reject all non-external terminal states (done, parked, ready_to_publish, waiting_remote).
+  if (TERMINAL_STATES.has(current.state)) {
+    throw new Error(`external_closeout_terminal_state:${taskId}:${current.state}`)
+  }
+
+  const jobs = Array.isArray(current.jobs) ? current.jobs : []
+  if (jobs.some((j) => j && j.status === 'running')) {
+    throw new Error(`external_closeout_job_running:${taskId}`)
+  }
+
+  const nextJobs = jobs.map((j) => {
+    if (j.status === 'pending') {
+      return {
+        ...j,
+        status: 'skipped',
+        reason: 'completed_externally'
+      }
+    }
+    return { ...j }
+  })
+
+  const nextTask = {
+    ...current,
+    state: 'done',
+    externalCompletion: {
+      completedOutsideSwarm: true,
+      evidence: evidence.trim(),
+      commitRef: typeof commitRef === 'string' && commitRef.trim() ? commitRef.trim() : null,
+      reason: typeof reason === 'string' && reason.trim() ? reason.trim() : null,
+      completedAt
+    },
+    jobs: nextJobs
+  }
+
+  if (apply !== true) {
+    return {
+      ok: true,
+      idempotent: false,
+      applied: false,
+      dryRun: true,
+      task: nextTask
+    }
+  }
+
+  const saved = writeTask(dir, nextTask, { expectedRevision: expectedRevision ?? currentRev })
+  return {
+    ok: true,
+    idempotent: false,
+    applied: true,
+    dryRun: false,
+    task: saved
+  }
+}
+
 export function removeTask(dir, taskId) {
   const p = taskPath(dir, taskId)
   if (existsSync(p)) rmSync(p, { force: true })

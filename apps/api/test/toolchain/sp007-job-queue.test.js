@@ -6,6 +6,12 @@ import { spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { resolveQueueRunnerPaths } from '../../../../scripts/swarm-queue-run.mjs'
+import {
+  acquireOrchestratorLock,
+  releaseOrchestratorLock,
+  orchestratorLockPath,
+  readOrchestratorLock
+} from '../../../../scripts/swarm-orchestrator-lock.mjs'
 import { exitCodeForPlans } from '../../src/toolchain/dispatch/session-pool-dispatcher.js'
 import {
   createTask,
@@ -17,11 +23,13 @@ import {
   selectNextTask,
   applyVerdict,
   queueStats,
+  closeTaskExternally,
   DEFAULT_JOB_TIMEOUT_MS
 } from '../../src/toolchain/dispatch/job-queue.js'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
 const RUNNER = join(REPO, 'scripts', 'swarm-queue-run.mjs')
+const CLOSEOUT_CLI = join(REPO, 'scripts', 'swarm-queue-closeout.mjs')
 
 function tmp() { return mkdtempSync(join(tmpdir(), 'sp007-')) }
 
@@ -495,4 +503,153 @@ test('swarm-run preserves an explicit per-gate provider and quota pool for Herme
     assert.equal(output.gates[0].plan.selectedSession.quotaPool, 'nous-hermes-free')
     assert.equal(output.gates[0].plan.selectedSession.cli, 'hermes')
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('closeTaskExternally defaults to dry-run, preserves job history, enforces CAS/fail-closed rules, and excludes from selectNextTask', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sp007-ext-closeout-'))
+  try {
+    createTask(dir, {
+      taskId: 'T-EXT-1',
+      priority: 'P1',
+      costTier: 'local',
+      jobs: [
+        { id: 'j1', type: 'plan', status: 'done', attempts: 1, result: { summary: 'plan ok' } },
+        { id: 'j2', type: 'build', status: 'pending', attempts: 0, result: {} },
+        { id: 'j3', type: 'review', status: 'pending', attempts: 0, result: {} }
+      ]
+    })
+
+    // Default apply=false does not mutate disk
+    const dry = closeTaskExternally(dir, 'T-EXT-1', {
+      evidence: 'Verified locally with 29/29 tests',
+      commitRef: '25b3acc',
+      completedAt: '2026-12-03T13:00:00.000Z'
+    })
+    assert.equal(dry.dryRun, true)
+    assert.equal(dry.applied, false)
+    assert.equal(readTask(dir, 'T-EXT-1').state, 'queued')
+    assert.equal(readTask(dir, 'T-EXT-1').queue.revision, 1)
+
+    // Applied closeout records metadata, marks pending jobs skipped, preserves done job, increments revision
+    const applied = closeTaskExternally(dir, 'T-EXT-1', {
+      evidence: 'Verified locally with 29/29 tests',
+      commitRef: '25b3acc',
+      reason: 'Completed outside Swarm',
+      completedAt: '2026-12-03T13:00:00.000Z',
+      apply: true
+    })
+    assert.equal(applied.applied, true)
+    assert.equal(applied.idempotent, false)
+    const saved = readTask(dir, 'T-EXT-1')
+    assert.equal(saved.state, 'done')
+    assert.equal(saved.queue.revision, 2)
+    assert.deepEqual(saved.externalCompletion, {
+      completedOutsideSwarm: true,
+      evidence: 'Verified locally with 29/29 tests',
+      commitRef: '25b3acc',
+      reason: 'Completed outside Swarm',
+      completedAt: '2026-12-03T13:00:00.000Z'
+    })
+    assert.equal(saved.jobs[0].status, 'done')
+    assert.deepEqual(saved.jobs[0].result, { summary: 'plan ok' })
+    assert.equal(saved.jobs[1].status, 'skipped')
+    assert.equal(saved.jobs[1].reason, 'completed_externally')
+    assert.equal(saved.jobs[1].attempts, 0)
+    assert.equal(saved.jobs[2].status, 'skipped')
+    assert.equal(saved.jobs[2].reason, 'completed_externally')
+
+    // Excluded from automatic selection
+    assert.equal(selectNextTask(readQueue(dir)), null)
+
+    // Idempotent repeat does not bump revision
+    const repeat = closeTaskExternally(dir, 'T-EXT-1', {
+      evidence: 'Verified locally with 29/29 tests',
+      commitRef: '25b3acc',
+      completedAt: '2026-12-03T13:00:00.000Z',
+      apply: true
+    })
+    assert.equal(repeat.idempotent, true)
+    assert.equal(repeat.applied, false)
+    assert.equal(readTask(dir, 'T-EXT-1').queue.revision, 2)
+
+    // Fail-closed validations
+    assert.throws(() => closeTaskExternally(dir, 'MISSING', { evidence: 'ok', apply: true }), /queue_task_not_found/)
+    assert.throws(() => closeTaskExternally(dir, 'T-EXT-1', { evidence: '   ', apply: true }), /external_closeout_evidence_required/)
+    assert.throws(() => closeTaskExternally(dir, 'T-EXT-1', { evidence: 'ok', completedAt: 'not-iso', apply: true }), /external_closeout_timestamp_invalid/)
+    assert.throws(() => closeTaskExternally(dir, 'T-EXT-1', { evidence: 'ok', expectedRevision: 99, apply: true }), /queue_revision_conflict/)
+
+    // Missing revision fails closed
+    writeFileSync(join(dir, 'T-NO-REV.json'), JSON.stringify({
+      taskId: 'T-NO-REV',
+      state: 'queued',
+      priority: 'P1',
+      jobs: [{ id: 'j1', type: 'plan', status: 'pending', attempts: 0, result: {} }]
+    }))
+    assert.throws(() => closeTaskExternally(dir, 'T-NO-REV', { evidence: 'ok', apply: true }), /external_closeout_revision_missing/)
+
+    // Non-external terminal states fail closed
+    for (const st of ['done', 'parked', 'ready_to_publish', 'waiting_remote']) {
+      createTask(dir, { taskId: `T-TERM-${st}`, state: st, jobs: [{ id: 'j1', type: 'plan', status: 'pending' }] })
+      assert.throws(() => closeTaskExternally(dir, `T-TERM-${st}`, { evidence: 'ok', apply: true }), /external_closeout_terminal_state/)
+    }
+
+    // Running job fails closed
+    createTask(dir, { taskId: 'T-RUN', state: 'building', jobs: [{ id: 'j1', type: 'build', status: 'running' }] })
+    assert.throws(() => closeTaskExternally(dir, 'T-RUN', { evidence: 'ok', apply: true }), /external_closeout_job_running/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('swarm-queue-closeout CLI is dry-run by default, fails closed on orchestrator lease conflict, and releases its own lease', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sp007-closeout-cli-'))
+  try {
+    createTask(dir, {
+      taskId: 'T-CLI-1',
+      priority: 'P1',
+      costTier: 'local',
+      jobs: [{ id: 'j1', type: 'plan', status: 'pending' }]
+    })
+
+    // Dry-run acquires no lease and does not mutate disk
+    const dryRes = spawnSync(process.execPath, [
+      CLOSEOUT_CLI, '--queue-dir', dir, '--state-dir', dir,
+      '--task-id', 'T-CLI-1', '--evidence', 'dry-run check', '--json'
+    ], { cwd: REPO, encoding: 'utf8' })
+    assert.equal(dryRes.status, 0, dryRes.stderr)
+    const dryOut = JSON.parse(dryRes.stdout)
+    assert.equal(dryOut.dryRun, true)
+    assert.equal(dryOut.applied, false)
+    assert.equal(readTask(dir, 'T-CLI-1').state, 'queued')
+    const lockFile = orchestratorLockPath(dir, { resource: 'orchestrator' })
+    assert.equal(readOrchestratorLock(lockFile), null)
+
+    // Hold shared orchestrator lease -> --apply must fail closed (exit 3) without mutating task or holder's lease
+    const held = acquireOrchestratorLock({ stateDir: dir, runId: 'other-runner-1', resource: 'orchestrator', holder: 'other-runner' })
+    assert.equal(held.ok, true)
+    const conflictRes = spawnSync(process.execPath, [
+      CLOSEOUT_CLI, '--queue-dir', dir, '--state-dir', dir,
+      '--task-id', 'T-CLI-1', '--evidence', 'blocked by lease', '--apply', '--json'
+    ], { cwd: REPO, encoding: 'utf8' })
+    assert.equal(conflictRes.status, 3, conflictRes.stderr)
+    const conflictOut = JSON.parse(conflictRes.stdout)
+    assert.equal(conflictOut.ok, false)
+    assert.equal(readTask(dir, 'T-CLI-1').state, 'queued')
+    assert.equal(readOrchestratorLock(lockFile)?.runId, 'other-runner-1')
+
+    // Release external lease -> --apply succeeds and releases its own lease
+    releaseOrchestratorLock({ stateDir: dir, runId: 'other-runner-1', generation: held.lock.generation, resource: 'orchestrator' })
+    const applyRes = spawnSync(process.execPath, [
+      CLOSEOUT_CLI, '--queue-dir', dir, '--state-dir', dir,
+      '--task-id', 'T-CLI-1', '--evidence', 'applied cleanly', '--commit', '25b3acc', '--apply', '--json'
+    ], { cwd: REPO, encoding: 'utf8' })
+    assert.equal(applyRes.status, 0, applyRes.stderr)
+    const applyOut = JSON.parse(applyRes.stdout)
+    assert.equal(applyOut.applied, true)
+    assert.equal(readTask(dir, 'T-CLI-1').state, 'done')
+    assert.equal(readTask(dir, 'T-CLI-1').jobs[0].status, 'skipped')
+    assert.equal(readOrchestratorLock(lockFile), null)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
