@@ -301,6 +301,65 @@ function runJob({ job, task, ctx }) {
   })
 }
 
+export function selectGovernedTask(tasks, { taskId = null, lastUsedByPool = {}, includeReview = false } = {}) {
+  const explicitId = typeof taskId === 'string' && taskId.trim() ? taskId.trim() : null
+  if (!explicitId) {
+    const task = selectNextTask(tasks, { lastUsedByPool, includeReview })
+    return { ok: true, task, explicit: false }
+  }
+  const found = (Array.isArray(tasks) ? tasks : []).find((t) => t && t.taskId === explicitId)
+  if (!found) {
+    return { ok: false, task: null, explicit: true, reason: 'task_not_found', taskId: explicitId }
+  }
+  const terminalOrBlocked = new Set(['done', 'closed', 'archived', 'parked', 'failed'])
+  if (terminalOrBlocked.has(found.state) || !nextPendingJob(found)) {
+    return { ok: false, task: null, explicit: true, reason: 'task_not_eligible', taskId: explicitId, state: found.state || null }
+  }
+  return { ok: true, task: found, explicit: true }
+}
+
+function isValidIsoTimestamp(value) {
+  return typeof value === 'string' && value.trim().length > 0 && Number.isFinite(Date.parse(value))
+}
+
+export function checkPlanReviewGate(task, job, { verdict = null } = {}) {
+  if (!job || job.type !== 'build') return { ok: true, gated: false }
+  const planJob = (task?.jobs || []).find((j) => j && j.type === 'plan')
+  if (!planJob) return { ok: true, gated: false }
+  if (planJob.status !== 'done') {
+    return { ok: false, gated: true, reason: 'plan_job_not_done', taskId: task.taskId, planStatus: planJob.status || null }
+  }
+  if (verdict !== null && verdict !== undefined) {
+    if (typeof verdict !== 'object' || Array.isArray(verdict)) {
+      return { ok: false, gated: true, reason: 'plan_review_verdict_malformed', taskId: task.taskId }
+    }
+    if (typeof verdict.taskId !== 'string' || verdict.taskId !== task.taskId) {
+      return { ok: false, gated: true, reason: 'plan_review_verdict_stale', taskId: task.taskId, verdictTaskId: verdict.taskId ?? null }
+    }
+    const expectedAttempt = Number.isInteger(planJob.attempts) ? planJob.attempts : 0
+    if (!Number.isInteger(verdict.attempt) || verdict.attempt !== expectedAttempt) {
+      return { ok: false, gated: true, reason: 'plan_review_verdict_stale', taskId: task.taskId, expectedAttempt, verdictAttempt: verdict.attempt ?? null }
+    }
+    if (!isValidIsoTimestamp(verdict.reviewedAt)) {
+      return { ok: false, gated: true, reason: 'plan_review_verdict_stale', taskId: task.taskId }
+    }
+    if (String(verdict.verdict || '').toUpperCase() !== 'ACCEPT') {
+      return { ok: false, gated: true, reason: 'plan_review_not_accepted', taskId: task.taskId, verdict: verdict.verdict || null }
+    }
+    planJob.verdict = 'ACCEPT'
+    planJob.reviewedAt = verdict.reviewedAt
+    return { ok: true, gated: true, source: 'verdict_file', recorded: true }
+  }
+  const recorded = String(planJob.verdict || '').toUpperCase()
+  if (recorded !== 'ACCEPT') {
+    return { ok: false, gated: true, reason: recorded ? 'plan_review_not_accepted' : 'plan_review_accept_required', taskId: task.taskId, verdict: planJob.verdict || null }
+  }
+  if (!isValidIsoTimestamp(planJob.reviewedAt)) {
+    return { ok: false, gated: true, reason: 'plan_review_verdict_stale', taskId: task.taskId }
+  }
+  return { ok: true, gated: true, source: 'plan_job', recorded: false }
+}
+
 async function main() {
   const tasks = readQueue(queueDir)
   const lastUsedByPool = {}
@@ -310,7 +369,17 @@ async function main() {
       lastUsedByPool[pool] = Math.max(lastUsedByPool[pool] || 0, t.queue?.revision || 0)
     }
   }
-  const task = selectNextTask(tasks, { lastUsedByPool, includeReview: Boolean(opts['verdict-file']) })
+  const selection = selectGovernedTask(tasks, {
+    taskId: opts['task-id'] || null,
+    lastUsedByPool,
+    includeReview: Boolean(opts['verdict-file'])
+  })
+  if (!selection.ok) {
+    if (opts.json) process.stdout.write(`${JSON.stringify({ tick: 'selection_rejected', ...selection }, null, 2)}\n`)
+    else process.stderr.write(`swarm-queue-run: ${selection.reason} (${selection.taskId})\n`)
+    return process.exit(2)
+  }
+  const task = selection.task
   if (!task) {
     if (opts.json) process.stdout.write(`${JSON.stringify({ tick: 'idle', stats: queueStats(queueDir), paths: { stateRoot: stateDir, queueDir, quotaLedgerDir, correction: resolvedRunnerPaths.stateDirCorrection } }, null, 2)}\n`)
     else process.stdout.write('queue: idle\n')
@@ -321,6 +390,16 @@ async function main() {
   if (!job) {
     if (opts.json) process.stdout.write(`${JSON.stringify({ tick: 'awaiting_review', taskId: task.taskId }, null, 2)}\n`)
     return process.exit(0)
+  }
+
+  const planGate = checkPlanReviewGate(task, job, { verdict: readVerdictFile(opts['verdict-file']) })
+  if (!planGate.ok) {
+    if (opts.json) process.stdout.write(`${JSON.stringify({ tick: 'plan_review_blocked', ...planGate }, null, 2)}\n`)
+    else process.stderr.write(`swarm-queue-run: ${planGate.reason} (${task.taskId})\n`)
+    return process.exit(2)
+  }
+  if (planGate.recorded) {
+    writeTask(queueDir, task)
   }
 
   // Reap runs/slots left behind by dead pids before taking the bounded job lease.

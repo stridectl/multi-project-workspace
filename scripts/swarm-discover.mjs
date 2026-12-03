@@ -281,6 +281,7 @@ export function resolveDiscoveryRepos(rootDir, { exec = execFileSync } = {}) {
 export function discoverCandidates({
   repoDir = process.cwd(),
   seedTasks = [],
+  seedOnly = false,
   maxTodos = 5,
   env = process.env,
   splitBrain = true,
@@ -294,16 +295,16 @@ export function discoverCandidates({
 
   // Periodic split-brain discovery. Findings only appear when a real anomaly is
   // present, so a healthy tree adds no candidates. Never mutates state.
-  if (splitBrain !== false) {
+  if (!seedOnly && splitBrain !== false) {
     candidates.push(...splitBrainCandidates(discoverSplitBrainChecks({ env })))
   }
 
   // Opt-in read-only external-root inventory (split/merge consolidation cases).
-  if (Array.isArray(externalRoots) && externalRoots.length) {
+  if (!seedOnly && Array.isArray(externalRoots) && externalRoots.length) {
     candidates.push(...discoverExternalRoots({ externalRoots, env }).candidates)
   }
 
-  const targetRepos = resolveDiscoveryRepos(root)
+  const targetRepos = seedOnly ? [] : resolveDiscoveryRepos(root)
   const injectedIssues = Array.isArray(githubIssues) ? githubIssues : null
 
   for (const { dir: scanDir, prefix, repoName } of targetRepos) {
@@ -482,8 +483,8 @@ export function reconcileStaleDiscoveredTasks(queueDir, candidates, { apply = fa
   return { expiredCount: expired.length, expired }
 }
 
-export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, caseDir = null, discoveryDir = null, auditDir = null } = {}) {
-  const reconciled = reconcileStaleDiscoveredTasks(queueDir, candidates, { apply })
+export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, caseDir = null, discoveryDir = null, auditDir = null, reconcile = true } = {}) {
+  const reconciled = reconcile ? reconcileStaleDiscoveredTasks(queueDir, candidates, { apply }) : { expiredCount: 0, expired: [] }
   const existing = readQueue(queueDir)
   const existingIds = new Set(existing.map((t) => t.taskId))
   const existingCaseIds = new Set(caseDir ? readCases(caseDir).map((c) => c.id) : [])
@@ -625,6 +626,7 @@ if (isMain) {
       --queue-dir <dir>             Task queue directory
       --case-dir <dir>              Case registry directory for multi-option cases
       --seed-json <file>            Optional JSON file of seed tasks/cases
+      --seed-only                   Admit only --seed-json tasks without generic discovery or stale reconciliation
       --pre-scan                    WFL-309: read-only redundancy scan (codebase + prompt history) for --terms; registers nothing
       --terms <a,b,c>               Comma-separated canonical terms for --pre-scan
       --external-root <dir>         Opt-in read-only external root (repeatable)
@@ -643,6 +645,7 @@ if (isMain) {
     queueDir: null,
     caseDir: null,
     seedJson: null,
+    seedOnly: false,
     splitBrain: true,
     externalRoots: [],
     indexWorkspace: false,
@@ -663,6 +666,7 @@ if (isMain) {
     else if (a === '--queue-dir') opts.queueDir = argv[++i]
     else if (a === '--case-dir') opts.caseDir = argv[++i]
     else if (a === '--seed-json') opts.seedJson = argv[++i]
+    else if (a === '--seed-only') opts.seedOnly = true
     else if (a === '--pre-scan') opts.preScan = true
     else if (a === '--terms') opts.terms = argv[++i]
     else if (a === '--external-root') {
@@ -719,15 +723,21 @@ if (isMain) {
     seedTasks = parseSeedPayload(parsed)
   }
 
+  if (opts.seedOnly && (!opts.seedJson || !existsSync(opts.seedJson))) {
+    process.stderr.write('swarm discover --seed-only requires an existing --seed-json <file>\n')
+    process.exit(2)
+  }
+
   const candidates = discoverCandidates({
     repoDir: opts.repoDir,
     seedTasks,
-    splitBrain: opts.splitBrain,
-    externalRoots: opts.externalRoots
+    seedOnly: opts.seedOnly,
+    splitBrain: opts.seedOnly ? false : opts.splitBrain,
+    externalRoots: opts.seedOnly ? [] : opts.externalRoots
   })
-  const splitBrainChecks = opts.splitBrain ? discoverSplitBrainChecks() : null
-  const externalScan = opts.externalRoots.length ? discoverExternalRoots({ externalRoots: opts.externalRoots }) : null
-  const workspaceIndex = opts.indexWorkspace
+  const splitBrainChecks = !opts.seedOnly && opts.splitBrain ? discoverSplitBrainChecks() : null
+  const externalScan = !opts.seedOnly && opts.externalRoots.length ? discoverExternalRoots({ externalRoots: opts.externalRoots }) : null
+  const workspaceIndex = !opts.seedOnly && opts.indexWorkspace
     ? scanWorkspaceIndex({
       roots: [opts.repoDir, ...opts.externalRoots.map((e) => ({ ...e, readOnly: true }))],
       apply: opts.apply
@@ -738,7 +748,8 @@ if (isMain) {
       apply: opts.apply,
       caseDir: opts.caseDir,
       discoveryDir: defaultDiscoveryDir(),
-      auditDir: statePaths().root
+      auditDir: statePaths().root,
+      reconcile: !opts.seedOnly
     })
     : null
   const payload = {

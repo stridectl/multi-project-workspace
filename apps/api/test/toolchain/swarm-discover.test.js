@@ -259,3 +259,41 @@ test('discoverCandidates detects missing .node-version pretest defect and routes
     rmSync(discoveryDir, { recursive: true, force: true })
   }
 })
+
+test('seedOnly admission admits only seed tasks without generic discovery or stale reconciliation', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-discover-seedonly-repo-'))
+  const queueDir = mkdtempSync(join(tmpdir(), 'swarm-discover-seedonly-q-'))
+  const runGit = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' })
+  try {
+    runGit('init', '-q')
+    runGit('config', 'user.email', 'test@example.com')
+    runGit('config', 'user.name', 'Test')
+    runGit('commit', '--allow-empty', '-q', '-m', 'base')
+    writeFileSync(join(dir, 'untracked.txt'), 'noise\n', 'utf8')
+    // Pre-existing disc-* task that generic reconcile would archive
+    writeFileSync(join(queueDir, 'disc-old-stale.json'), JSON.stringify({
+      taskId: 'disc-old-stale',
+      state: 'queued',
+      priority: 'P2',
+      jobs: [{ id: 'j1', type: 'plan', status: 'pending' }]
+    }), 'utf8')
+
+    const candidates = discoverCandidates({
+      repoDir: dir,
+      seedOnly: true,
+      seedTasks: [{ taskId: 'SEED-EXACT-1', priority: 'P1', summary: 'Exact seed', options: ['Only option'] }],
+      splitBrain: false,
+      githubIssues: false
+    })
+    assert.deepEqual(candidates.map((c) => c.taskId), ['SEED-EXACT-1'])
+
+    const sync = syncDiscoveredToQueue(queueDir, candidates, { apply: true, reconcile: false })
+    assert.equal(sync.createdCount, 1)
+    assert.equal(sync.expiredCount, 0)
+    const ids = readQueue(queueDir).map((t) => t.taskId).sort()
+    assert.deepEqual(ids, ['SEED-EXACT-1', 'disc-old-stale'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(queueDir, { recursive: true, force: true })
+  }
+})
