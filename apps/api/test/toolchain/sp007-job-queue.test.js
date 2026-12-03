@@ -657,6 +657,51 @@ test('swarm-queue-closeout CLI is dry-run by default, fails closed on orchestrat
   }
 })
 
+test('swarm-queue-closeout CLI resolves the default active queue from isolated SWARM_STATE_DIR without writes or a lease', () => {
+  const stateRoot = tmp()
+  try {
+    const queueDir = join(stateRoot, 'queue', 'active')
+    createTask(queueDir, {
+      taskId: 'T-DEFAULT-PATH',
+      priority: 'P1',
+      costTier: 'local',
+      jobs: [{ id: 'j1', type: 'plan', status: 'pending' }]
+    })
+    const taskPath = join(queueDir, 'T-DEFAULT-PATH.json')
+    const before = readFileSync(taskPath, 'utf8')
+
+    // The CLI must derive queue/active from SWARM_STATE_DIR; neither directory override is passed.
+    const dryRes = spawnSync(process.execPath, [
+      CLOSEOUT_CLI,
+      '--task-id', 'T-DEFAULT-PATH',
+      '--evidence', 'isolated default-path regression',
+      '--json'
+    ], {
+      cwd: REPO,
+      encoding: 'utf8',
+      env: { ...process.env, SWARM_STATE_DIR: stateRoot }
+    })
+    assert.equal(dryRes.status, 0, dryRes.stderr)
+    const dryOut = JSON.parse(dryRes.stdout)
+    assert.equal(dryOut.ok, true)
+    assert.equal(dryOut.dryRun, true)
+    assert.equal(dryOut.applied, false)
+    assert.equal(dryOut.task.state, 'done')
+    assert.equal(dryOut.task.queue.path, taskPath)
+
+    // Dry-run must leave the persisted task byte-for-byte unchanged and acquire no orchestrator lease.
+    assert.equal(readFileSync(taskPath, 'utf8'), before)
+    assert.equal(readTask(queueDir, 'T-DEFAULT-PATH').state, 'queued')
+    assert.equal(readOrchestratorLock(orchestratorLockPath(stateRoot, { resource: 'orchestrator' })), null)
+
+    const helpRes = spawnSync(process.execPath, [CLOSEOUT_CLI, '--help'], { cwd: REPO, encoding: 'utf8' })
+    assert.equal(helpRes.status, 0, helpRes.stderr)
+    assert.match(helpRes.stdout, /default: statePaths\(\)\.queueActiveDir/)
+  } finally {
+    rmSync(stateRoot, { recursive: true, force: true })
+  }
+})
+
 test('nextPendingJob blocks downstream jobs after a failed prerequisite but allows pending replan recovery', () => {
   const zombie = {
     taskId: 'T-ZOMBIE',

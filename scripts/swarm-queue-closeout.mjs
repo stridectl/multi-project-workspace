@@ -35,7 +35,7 @@ if (opts.help) {
   process.stdout.write(`Usage: swarm-queue-closeout.mjs --task-id <id> --evidence <text> [options]
 
 Options:
-  --queue-dir <dir>         Active queue directory (default: statePaths().queueActive)
+  --queue-dir <dir>         Active queue directory (default: statePaths().queueActiveDir)
   --state-dir <dir>         State root for orchestrator lease (default: statePaths().root)
   --task-id <id>            Exact task ID to close externally (required)
   --evidence <text>         Verification/completion evidence (required)
@@ -63,7 +63,7 @@ function emit(payload, exitCode = 0) {
 }
 
 const paths = statePaths()
-const queueDir = resolve(opts['queue-dir'] || paths.queueActive)
+const queueDir = resolve(opts['queue-dir'] || paths.queueActiveDir)
 const stateDir = resolve(opts['state-dir'] || paths.root)
 const taskId = opts['task-id']
 const evidence = opts.evidence
