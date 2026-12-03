@@ -15,8 +15,8 @@
  * scanning inventories directories without mutating any file.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { safeGitArgs } from '../apps/api/src/gitSafe.js'
 import { statePaths } from '../scripts/swarm-state-paths.mjs'
@@ -253,6 +253,30 @@ export function parseSeedPayload(parsed) {
   return items
 }
 
+export function resolveDiscoveryRepos(rootDir, { exec = execFileSync } = {}) {
+  const root = resolve(rootDir)
+  if (safeGit(root, ['rev-parse', '--is-inside-work-tree'], { exec }) === 'true') {
+    return [{ dir: root, prefix: '', repoName: '' }]
+  }
+  const repos = []
+  try {
+    const entries = readdirSync(root).sort()
+    for (const name of entries) {
+      if (name.startsWith('.') || name === 'node_modules') continue
+      const child = join(root, name)
+      try {
+        if (!statSync(child).isDirectory()) continue
+      } catch { continue }
+      if (existsSync(join(child, '.git'))) {
+        const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'repo'
+        repos.push({ dir: child, prefix: `${slug}-`, repoName: name })
+      }
+      if (repos.length >= 20) break
+    }
+  } catch { /* unreadable dir falls back to root */ }
+  return repos.length ? repos : [{ dir: root, prefix: '', repoName: '' }]
+}
+
 export function discoverCandidates({
   repoDir = process.cwd(),
   seedTasks = [],
@@ -278,90 +302,97 @@ export function discoverCandidates({
     candidates.push(...discoverExternalRoots({ externalRoots, env }).candidates)
   }
 
-  // Compare against HEAD so both staged and unstaged tracked changes are visible.
-  const dirtyTracked = safeGit(root, ['diff', 'HEAD', '--name-only'])
-  if (dirtyTracked) {
-    const files = dirtyTracked.split(/\r?\n/).filter(Boolean)
-    candidates.push({
-      taskId: 'disc-dirty-tracked',
-      source: 'git_diff',
-      priority: 'P1',
-      blocker: false,
-      costTier: 'local',
-      summary: `Review ${files.length} modified tracked file(s): ${files.slice(0, 5).join(', ')}`,
-      jobs: [{ type: 'plan' }, { type: 'build' }, { type: 'review' }, { type: 'publish' }]
-    })
-  }
+  const targetRepos = resolveDiscoveryRepos(root)
+  const injectedIssues = Array.isArray(githubIssues) ? githubIssues : null
 
-  const untracked = safeGit(root, ['ls-files', '--others', '--exclude-standard'])
-  if (untracked) {
-    const files = untracked.split(/\r?\n/).filter(Boolean)
-    candidates.push({
-      taskId: 'disc-untracked-files',
-      source: 'git_untracked',
-      priority: 'P2',
-      blocker: false,
-      costTier: 'local',
-      summary: `Review ${files.length} untracked file(s): ${files.slice(0, 5).join(', ')}`.slice(0, 160),
-      jobs: [{ type: 'plan' }, { type: 'review' }]
-    })
-  }
+  for (const { dir: scanDir, prefix, repoName } of targetRepos) {
+    const repoTag = repoName ? `[${repoName}] ` : ''
 
-  const unpushed = safeGit(root, ['log', '--oneline', '@{u}..HEAD'])
-  if (unpushed) {
-    const commits = unpushed.split(/\r?\n/).filter(Boolean)
-    candidates.push({
-      taskId: 'disc-unpushed-commits',
-      source: 'git_unpushed',
-      priority: 'P2',
-      blocker: false,
-      costTier: 'local',
-      summary: `Push ${commits.length} unpushed commit(s): ${commits.slice(0, 3).join(' | ')}`.slice(0, 160),
-      jobs: [{ type: 'plan' }, { type: 'review' }, { type: 'publish' }]
-    })
-  }
-
-  const todos = safeGit(root, ['grep', '-n', '-I', '-E', 'FIXME|TODO', '--', 'scripts/', 'apps/api/src/toolchain/', ':!scripts/swarm-discover.mjs'])
-  if (todos) {
-    const lines = todos.split(/\r?\n/).filter(Boolean).slice(0, maxTodos)
-    lines.forEach((line, idx) => {
-      const isFixme = /\bFIXME\b/.test(line)
+    // Compare against HEAD so both staged and unstaged tracked changes are visible.
+    const dirtyTracked = safeGit(scanDir, ['diff', 'HEAD', '--name-only'])
+    if (dirtyTracked) {
+      const files = dirtyTracked.split(/\r?\n/).filter(Boolean)
       candidates.push({
-        taskId: `disc-todo-${idx + 1}`,
-        source: isFixme ? 'git_fixme' : 'git_todo',
-        priority: isFixme ? 'P1' : 'P2',
+        taskId: `disc-${prefix}dirty-tracked`,
+        source: 'git_diff',
+        priority: 'P1',
         blocker: false,
         costTier: 'local',
-        summary: line.slice(0, 160),
-        jobs: [{ type: 'plan' }, { type: 'build' }, { type: 'review' }]
+        summary: `${repoTag}Review ${files.length} modified tracked file(s): ${files.slice(0, 5).join(', ')}`.slice(0, 160),
+        jobs: [{ type: 'plan' }, { type: 'build' }, { type: 'review' }, { type: 'publish' }]
       })
-    })
-  }
+    }
 
-  // GitHub Issues discovery (opt-out via githubIssues: false). Fails closed to
-  // an empty list, so non-GitHub repos add nothing.
-  if (githubIssues !== false) {
-    const issues = Array.isArray(githubIssues)
-      ? githubIssues
-      : discoverGithubIssues({ repoDir: root, maxIssues, exec: ghExec })
-    for (const issue of issues) {
-      const num = issue?.number
-      if (!Number.isInteger(num) || num <= 0) continue
-      const labels = Array.isArray(issue.labels)
-        ? issue.labels.map((l) => (typeof l === 'object' && l ? l.name : String(l))).filter(Boolean)
-        : []
+    const untracked = safeGit(scanDir, ['ls-files', '--others', '--exclude-standard'])
+    if (untracked) {
+      const files = untracked.split(/\r?\n/).filter(Boolean)
       candidates.push({
-        taskId: `disc-issue-${num}`,
-        source: 'github_issue',
+        taskId: `disc-${prefix}untracked-files`,
+        source: 'git_untracked',
         priority: 'P2',
         blocker: false,
         costTier: 'local',
-        readOnly: true,
-        labels,
-        url: issue.url || '',
-        summary: `${issue.title || `Issue #${num}`}${labels.length ? ` [${labels.join(', ')}]` : ''}`.slice(0, 160),
-        jobs: [{ type: 'plan' }, { type: 'build' }, { type: 'review' }]
+        summary: `${repoTag}Review ${files.length} untracked file(s): ${files.slice(0, 5).join(', ')}`.slice(0, 160),
+        jobs: [{ type: 'plan' }, { type: 'review' }]
       })
+    }
+
+    const unpushed = safeGit(scanDir, ['log', '--oneline', '@{u}..HEAD'])
+    if (unpushed) {
+      const commits = unpushed.split(/\r?\n/).filter(Boolean)
+      candidates.push({
+        taskId: `disc-${prefix}unpushed-commits`,
+        source: 'git_unpushed',
+        priority: 'P2',
+        blocker: false,
+        costTier: 'local',
+        summary: `${repoTag}Push ${commits.length} unpushed commit(s): ${commits.slice(0, 3).join(' | ')}`.slice(0, 160),
+        jobs: [{ type: 'plan' }, { type: 'review' }, { type: 'publish' }]
+      })
+    }
+
+    const todos = safeGit(scanDir, ['grep', '-n', '-I', '-E', 'FIXME|TODO', '--', 'scripts/', 'apps/api/src/toolchain/', ':!scripts/swarm-discover.mjs'])
+    if (todos) {
+      const lines = todos.split(/\r?\n/).filter(Boolean).slice(0, maxTodos)
+      lines.forEach((line, idx) => {
+        const isFixme = /\bFIXME\b/.test(line)
+        candidates.push({
+          taskId: `disc-${prefix}todo-${idx + 1}`,
+          source: isFixme ? 'git_fixme' : 'git_todo',
+          priority: isFixme ? 'P1' : 'P2',
+          blocker: false,
+          costTier: 'local',
+          summary: `${repoTag}${line}`.slice(0, 160),
+          jobs: [{ type: 'plan' }, { type: 'build' }, { type: 'review' }]
+        })
+      })
+    }
+
+    // GitHub Issues discovery (opt-out via githubIssues: false). Fails closed to
+    // an empty list, so non-GitHub repos add nothing.
+    if (githubIssues !== false) {
+      const issues = injectedIssues
+        ? (scanDir === targetRepos[0].dir ? injectedIssues : [])
+        : discoverGithubIssues({ repoDir: scanDir, maxIssues, exec: ghExec })
+      for (const issue of issues) {
+        const num = issue?.number
+        if (!Number.isInteger(num) || num <= 0) continue
+        const labels = Array.isArray(issue.labels)
+          ? issue.labels.map((l) => (typeof l === 'object' && l ? l.name : String(l))).filter(Boolean)
+          : []
+        candidates.push({
+          taskId: `disc-${prefix}issue-${num}`,
+          source: 'github_issue',
+          priority: 'P2',
+          blocker: false,
+          costTier: 'local',
+          readOnly: true,
+          labels,
+          url: issue.url || '',
+          summary: `${repoTag}${issue.title || `Issue #${num}`}${labels.length ? ` [${labels.join(', ')}]` : ''}`.slice(0, 160),
+          jobs: [{ type: 'plan' }, { type: 'build' }, { type: 'review' }]
+        })
+      }
     }
   }
 

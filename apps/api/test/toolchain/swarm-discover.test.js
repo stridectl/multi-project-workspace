@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -202,5 +202,26 @@ test('discoverCandidates emits a separate review-only candidate for untracked fi
     assert.deepEqual(candidate.jobs.map((job) => job.type), ['plan', 'review'])
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('discoverCandidates scans child git repos when repoDir is a non-git workspace root', () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'swarm-discover-workspace-'))
+  const childRepo = join(workspace, 'alpha-repo')
+  mkdirSync(childRepo, { recursive: true })
+  const runGit = (...args) => execFileSync('git', ['-C', childRepo, ...args], { encoding: 'utf8' })
+  try {
+    runGit('init', '-q')
+    runGit('config', 'user.email', 'test@example.com')
+    runGit('config', 'user.name', 'Test')
+    runGit('commit', '--allow-empty', '-q', '-m', 'base')
+    writeFileSync(join(childRepo, 'draft.txt'), 'draft\n', 'utf8')
+    const candidates = discoverCandidates({ repoDir: workspace, splitBrain: false, githubIssues: false })
+    const candidate = candidates.find((entry) => entry.taskId === 'disc-alpha-repo-untracked-files')
+    assert.ok(candidate, 'expected child repo untracked candidate')
+    assert.equal(candidate.source, 'git_untracked')
+    assert.match(candidate.summary, /^\[alpha-repo\]/)
+  } finally {
+    rmSync(workspace, { recursive: true, force: true })
   }
 })
