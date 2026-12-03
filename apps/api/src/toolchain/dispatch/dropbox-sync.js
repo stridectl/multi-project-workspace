@@ -4,14 +4,17 @@
  * Guarantees:
  * - Strictly read-only reads (`readDropboxState`) — never mutates Dropbox on read.
  * - Exclusive write lease (`.swarm-write-lease.json` via `O_CREAT | O_EXCL` `wx` flag)
- *   prevents 2 LLMs (local or remote) from writing simultaneously.
- * - Automatic stale-lease expiry + `retryAfterMs` backoff for contending writers.
+ *   prevents 2 writers (local or remote) from mutating Dropbox simultaneously.
+ * - Automatic stale-lease expiry + `retryAfterMs` backoff for contending writers,
+ *   with strict `runId` ownership verification on release.
+ * - Atomic temp-file + `renameSync` writes with cleanup on failure.
  * - Enforces Rule 3 (`Based-On-Revision`), Rule 7 (skip empty `NO_UPDATE` writes),
- *   and exclusive-writer boundaries (never mutates `status.json`, `operating-schedule.md`,
- *   or `outbox-from-agent.md`).
+ *   sync-note boundary (`writeDropboxSyncNote` never mutates `status.json`), and
+ *   governed monotonic revision updates via `updateDropboxStatusTick`.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 
 export const DEFAULT_DROPBOX_DIR = join(homedir(), 'Dropbox', 'SwarmTracking')
@@ -125,14 +128,25 @@ export function acquireDropboxWriteLease({
   return { ok: false, reason: 'lease_contention', retryAfterMs: 5000 }
 }
 
+function atomicWriteFile(targetPath, content, { mode } = {}) {
+  const tmpPath = `${targetPath}.${process.pid}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(tmpPath, content, mode !== undefined ? { encoding: 'utf8', mode } : { encoding: 'utf8' })
+    renameSync(tmpPath, targetPath)
+  } catch (err) {
+    try { unlinkSync(tmpPath) } catch { /* ignore cleanup error */ }
+    throw err
+  }
+}
+
 export function releaseDropboxWriteLease({ dropboxDir = null, env = process.env, runId = null } = {}) {
   const dir = resolveDropboxDir(env, dropboxDir)
   const leasePath = join(dir, WRITE_LEASE_FILENAME)
   if (!existsSync(leasePath)) return { ok: true, released: false }
   if (runId) {
     const existing = readJsonSafe(leasePath)
-    if (existing?.runId && existing.runId !== runId) {
-      return { ok: false, released: false, reason: 'lease_owned_by_other', holder: existing.holder }
+    if (!existing || existing.runId !== runId) {
+      return { ok: false, released: false, reason: 'lease_owned_by_other', holder: existing?.holder || null }
     }
   }
   try {
@@ -163,15 +177,19 @@ export function writeDropboxSyncNote({
   if (skipOnNoUpdate && String(disposition).toUpperCase() === 'NO_UPDATE') {
     return { ok: true, skipped: true, reason: 'rule7_skip_empty_no_update' }
   }
-  const state = readDropboxState({ dropboxDir, env })
-  if (!state.ok) return state
+  const dir = resolveDropboxDir(env, dropboxDir)
+  if (!existsSync(dir)) {
+    return { ok: false, reason: 'dropbox_dir_missing', dir, revision: null, inbox: null, status: null, recentNotes: [] }
+  }
 
   const safeAgent = String(agent).toLowerCase().replace(/[^a-z0-9-]+/g, '-') || 'swarm'
-  const runId = `${safeAgent}-${process.pid}-${nowMs}`
-  const leaseRes = acquireDropboxWriteLease({ dropboxDir: state.dir, env, holder: safeAgent, runId, ttlMs, nowMs })
+  const runId = `${safeAgent}-${process.pid}-${nowMs}-${randomUUID()}`
+  const leaseRes = acquireDropboxWriteLease({ dropboxDir: dir, env, holder: safeAgent, runId, ttlMs, nowMs })
   if (!leaseRes.ok) return leaseRes
 
   try {
+    const state = readDropboxState({ dropboxDir: dir, env })
+    if (!state.ok) return state
     const filename = `${safeAgent}-sync-${formatIstStamp(nowMs)}.md`
     const targetPath = join(state.dir, filename)
     const content = [
@@ -184,9 +202,96 @@ export function writeDropboxSyncNote({
       String(body || '').trim(),
       ''
     ].join('\n')
-    writeFileSync(targetPath, content, 'utf8')
+    atomicWriteFile(targetPath, content)
     return { ok: true, skipped: false, path: targetPath, filename, revision: state.revision }
   } finally {
-    releaseDropboxWriteLease({ dropboxDir: state.dir, env, runId })
+    releaseDropboxWriteLease({ dropboxDir: dir, env, runId })
+  }
+}
+
+export function updateDropboxStatusTick({
+  statusPath = null,
+  dropboxDir = null,
+  env = process.env,
+  summary = null,
+  holder = 'swarm-tick-notify',
+  runId = null,
+  ttlMs = DEFAULT_LEASE_TTL_MS,
+  nowMs = Date.now()
+} = {}) {
+  if (!summary || typeof summary !== 'object' || Array.isArray(summary)) {
+    return { ok: false, reason: 'summary_invalid' }
+  }
+  const explicitStatus = statusPath || env.SWARM_DROPBOX_STATUS_FILE || null
+  const dir = dropboxDir
+    ? resolve(dropboxDir)
+    : explicitStatus
+      ? dirname(resolve(explicitStatus))
+      : resolveDropboxDir(env, null)
+  const targetStatusPath = explicitStatus ? resolve(explicitStatus) : join(dir, 'status.json')
+
+  if (dirname(targetStatusPath) !== dir) {
+    return { ok: false, reason: 'status_file_outside_leased_dir', dir, path: targetStatusPath }
+  }
+  if (!existsSync(dir)) {
+    return { ok: false, reason: 'dropbox_dir_missing', dir, path: targetStatusPath }
+  }
+
+  const effectiveRunId = runId || `status-tick-${process.pid}-${nowMs}-${randomUUID()}`
+  const leaseRes = acquireDropboxWriteLease({ dropboxDir: dir, env, holder, runId: effectiveRunId, ttlMs, nowMs })
+  if (!leaseRes.ok) return leaseRes
+
+  try {
+    if (!existsSync(targetStatusPath)) {
+      return { ok: false, reason: 'status_file_missing', path: targetStatusPath }
+    }
+    let current
+    try {
+      current = JSON.parse(readFileSync(targetStatusPath, 'utf8'))
+    } catch {
+      return { ok: false, reason: 'status_file_malformed', path: targetStatusPath }
+    }
+    if (!current || typeof current !== 'object' || Array.isArray(current)) {
+      return { ok: false, reason: 'status_file_malformed', path: targetStatusPath }
+    }
+
+    const inboxPath = join(dir, 'inbox-for-agent.md')
+    const inboxRaw = existsSync(inboxPath) ? readFileSync(inboxPath, 'utf8') : ''
+    const inbox = parseInboxMeta(inboxRaw)
+    const validRevisions = [
+      parseValidRevision(current.handoff_revision),
+      parseValidRevision(current.revision),
+      parseValidRevision(inbox?.basedOnRevision)
+    ].filter((v) => v !== null)
+
+    if (!validRevisions.length) {
+      return { ok: false, reason: 'status_revision_missing', path: targetStatusPath }
+    }
+
+    const baseRevision = Math.max(...validRevisions)
+    const nextRevision = baseRevision + 1
+    const updatedAt = new Date(nowMs).toISOString()
+    const nextStatus = {
+      ...current,
+      handoff_revision: nextRevision,
+      updated_at: updatedAt,
+      last_swarm_tick: {
+        summary: String(summary.line ?? ''),
+        title: String(summary.title ?? ''),
+        body: String(summary.body ?? ''),
+        at: updatedAt
+      }
+    }
+
+    atomicWriteFile(targetStatusPath, `${JSON.stringify(nextStatus, null, 2)}\n`, { mode: 0o600 })
+    return {
+      ok: true,
+      path: targetStatusPath,
+      previousRevision: baseRevision,
+      revision: nextRevision,
+      updatedAt
+    }
+  } finally {
+    releaseDropboxWriteLease({ dropboxDir: dir, env, runId: effectiveRunId })
   }
 }
