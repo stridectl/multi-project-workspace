@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { EventEmitter } from 'node:events'
-import { existsSync, readFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { buildCliCommand, resolveOpencodeAgent } from '../src/toolchain/dispatch/cli-commands.js'
+import { tmpdir } from 'node:os'
+import { buildCliCommand, isCliBinaryAvailable, resolveCliBinary, resolveOpencodeAgent } from '../src/toolchain/dispatch/cli-commands.js'
 import { runDispatch } from '../src/toolchain/dispatch/dispatch-executor.js'
 
 test('planner job explicitly selects --agent plan and never defaults to build', () => {
@@ -168,4 +169,29 @@ test('runDispatch leaves builder agent without read-only OPENCODE_CONFIG_DIR ove
 
   assert.equal(res.outcome, 'succeeded')
   assert.equal(capturedConfigDir, null, 'builder agent must not receive read-only OPENCODE_CONFIG_DIR')
+})
+
+
+test('OpenCode dispatch resolves the dedicated headless binary from HOME and OPENCODE_BIN', () => {
+  const home = mkdtempSync(join(tmpdir(), 'opencode-headless-home-'))
+  try {
+    const binary = join(home, '.opencode', 'bin', 'opencode')
+    mkdirSync(join(home, '.opencode', 'bin'), { recursive: true })
+    writeFileSync(binary, '#!/bin/sh\nexit 0\n', { mode: 0o700 })
+    chmodSync(binary, 0o700)
+    const env = { HOME: home, PATH: '' }
+    assert.equal(resolveCliBinary('opencode', env), binary)
+    assert.equal(isCliBinaryAvailable('opencode', env), true)
+    const command = buildCliCommand({ cli: 'opencode', model: 'opencode/beam-free', provider: 'opencode', role: 'planner', prompt: 'Inspect', cwd: home, env })
+    assert.equal(command.bin, binary)
+    assert.equal(command.argv[0], '--standalone')
+    assert.equal(command.argv[1], 'run')
+
+    const override = join(home, 'custom-opencode')
+    writeFileSync(override, '#!/bin/sh\nexit 0\n', { mode: 0o700 })
+    chmodSync(override, 0o700)
+    assert.equal(resolveCliBinary('opencode', { ...env, OPENCODE_BIN: override }), override)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
 })

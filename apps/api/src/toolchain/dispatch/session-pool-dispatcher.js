@@ -643,11 +643,15 @@ export function planParallelBatch({ requests = [], ...shared } = {}) {
 
 /**
  * Deterministic CLI exit-code precedence for one plan or a mixed batch:
- * any blocked -> 2 (hard failure outranks transient); else any deferred/await_in_flight -> 3; else 0.
+ * blocked -> 2; deferred/await_in_flight -> 3; execution failed/timed out -> 1;
+ * otherwise -> 0. Execution outcomes are distinct from planner actions: a
+ * create_session/reuse_session plan can be selected successfully while its CLI
+ * execution fails, and that failure must reach queue-run/overnight.
  */
 export function exitCodeForPlans(plans) {
   const list = Array.isArray(plans) ? plans : [plans]
   if (list.some((p) => p?.action === 'blocked')) return 2
   if (list.some((p) => p?.action === 'deferred' || p?.action === 'await_in_flight')) return 3
+  if (list.some((p) => ['failed', 'timed_out'].includes(p?.outcome) || ['failed', 'timed_out'].includes(p?.action))) return 1
   return 0
 }

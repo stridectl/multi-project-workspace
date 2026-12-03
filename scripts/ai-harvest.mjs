@@ -14,7 +14,6 @@ import { harvestTranscriptFile } from './harvest-adapters/transcript.mjs'
 loadWorkspaceEnv()
 
 export const DEFAULT_HARVEST_MODEL = 'agy@gemini-3.8-flash-medium'
-export const CONSERVED_MODEL = 'agy@gemini-4-argon'
 export const DEFAULT_HISTORY_PATH = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'history.jsonl')
 
 export const HANDOFF_SCHEMA = {
@@ -182,8 +181,7 @@ function parseCliArgs(argv) {
     task: null,
     createTask: false,
     model: DEFAULT_HARVEST_MODEL,
-    allowConserve: false,
-    database: null,
+      database: null,
     json: false,
     dryRun: false,
     help: false,
@@ -193,7 +191,6 @@ function parseCliArgs(argv) {
     if (a === '--help' || a === '-h') opts.help = true
     else if (a === '--latest') opts.latest = true
     else if (a === '--create-task') opts.createTask = true
-    else if (a === '--allow-conserve') opts.allowConserve = true
     else if (a === '--json') opts.json = true
     else if (a === '--dry-run') opts.dryRun = true
     else if (a === '--source' && argv[i + 1]) opts.source = argv[++i]
@@ -258,10 +255,6 @@ async function main() {
     })
     console.log(opts.json ? JSON.stringify({ id: saved.id, ...normalized }, null, 2) : `Harvested ${normalized.source_agent} -> handoff #${saved.id}`)
     return
-  }
-
-  if (opts.model === CONSERVED_MODEL && !opts.allowConserve) {
-    throw new Error(`Model ${CONSERVED_MODEL} is in [CONSERVE] mode. Pass --allow-conserve to override.`)
   }
 
   const conversationId = opts.conversation || (opts.latest ? resolveLatestConversationId() : null)

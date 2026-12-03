@@ -18,21 +18,21 @@ import { createTask } from '../../src/toolchain/dispatch/job-queue.js'
 
 const CLI_PATH = fileURLToPath(new URL('../../../../scripts/swarm-overnight.mjs', import.meta.url))
 
-test('persistent 5-hour pool ledger enforces copilot=1/5h, agy=4/5h, and expires old calls', () => {
+test('persistent 5-hour pool ledger records usage without synthetic pool call caps', () => {
   const dir = mkdtempSync(join(tmpdir(), 'overnight-ledger-'))
   try {
     const t0 = 10_000_000_000
     assert.strictEqual(checkPoolFiveHourAdmission(dir, 'github-copilot', { nowMs: t0 }).admitted, true)
     recordPoolCall(dir, { quotaPool: 'github-copilot', taskId: 't1', nowMs: t0 })
-    assert.strictEqual(checkPoolFiveHourAdmission(dir, 'github-copilot', { nowMs: t0 + 1000 }).admitted, false)
-    // After 5h + 1s, call expires and copilot is admitted again
+    assert.strictEqual(checkPoolFiveHourAdmission(dir, 'github-copilot', { nowMs: t0 + 1000 }).admitted, true)
+    // After 5h + 1s, diagnostic call count expires; admission remains availability-based
     assert.strictEqual(checkPoolFiveHourAdmission(dir, 'github-copilot', { nowMs: t0 + FIVE_HOURS_MS + 1000 }).admitted, true)
 
     for (let i = 0; i < 4; i++) {
       recordPoolCall(dir, { quotaPool: 'agy-gemini', taskId: `a${i}`, nowMs: t0 + i * 1000 })
     }
     assert.strictEqual(countPoolCallsInWindow(dir, 'agy-gemini', { nowMs: t0 + 10_000 }), 4)
-    assert.strictEqual(checkPoolFiveHourAdmission(dir, 'agy-gemini', { nowMs: t0 + 10_000 }).admitted, false)
+    assert.strictEqual(checkPoolFiveHourAdmission(dir, 'agy-gemini', { nowMs: t0 + 10_000 }).admitted, true)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -57,18 +57,24 @@ test('evaluateOvernightGuard honors kill-switch, maxTicks, maxDurationMs, and ci
 test('swarm-overnight.mjs --dry-run runs bounded ticks and writes atomic overnight-report.json', () => {
   const dir = mkdtempSync(join(tmpdir(), 'overnight-cli-'))
   try {
+    const stateRoot = join(dir, 'root')
     const stateDir = join(dir, 'state')
     const queueDir = join(dir, 'queue')
     createTask(queueDir, { taskId: 't-overnight-1', priority: 'P1', costTier: 'local', jobs: [{ type: 'plan' }] })
 
     const out = execFileSync(
       process.execPath,
-      [CLI_PATH, '--state-dir', stateDir, '--queue-dir', queueDir, '--max-ticks', '2', '--dry-run', '--json'],
+      [CLI_PATH, '--state-root', stateRoot, '--state-dir', stateDir, '--queue-dir', queueDir, '--max-ticks', '2', '--dry-run', '--json'],
       { encoding: 'utf8' }
     )
     const parsed = JSON.parse(out)
     assert.strictEqual(parsed.ok, true)
     assert.strictEqual(parsed.mode, 'dry-run')
+    assert.deepStrictEqual(parsed.paths, {
+      stateRoot,
+      overnightDir: stateDir,
+      queueDir
+    })
     assert.strictEqual(parsed.ticksExecuted, 2)
     assert.strictEqual(parsed.stopReason, 'max_ticks_reached:2/2')
     assert.ok(parsed.reportPath.endsWith('overnight-report.json'))
@@ -77,15 +83,40 @@ test('swarm-overnight.mjs --dry-run runs bounded ticks and writes atomic overnig
   }
 })
 
+test('swarm-overnight derives overnight and active-queue defaults from --state-root', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'overnight-default-paths-'))
+  try {
+    const stateRoot = join(dir, 'root')
+    const queueDir = join(stateRoot, 'queue', 'active')
+    createTask(queueDir, { taskId: 't-default-paths', priority: 'P1', costTier: 'local', jobs: [{ type: 'plan' }] })
+    const out = execFileSync(
+      process.execPath,
+      [CLI_PATH, '--state-root', stateRoot, '--max-ticks', '1', '--no-lesson-sync', '--no-auto-compact', '--no-self-improve', '--dry-run', '--json'],
+      { encoding: 'utf8' }
+    )
+    const parsed = JSON.parse(out)
+    assert.equal(parsed.ok, true)
+    assert.deepEqual(parsed.paths, {
+      stateRoot,
+      overnightDir: join(stateRoot, 'overnight'),
+      queueDir
+    })
+    assert.ok(parsed.reportPath.startsWith(join(stateRoot, 'overnight')))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('swarm-overnight.mjs supports --auto-discover and --lesson-sync in --dry-run mode', () => {
   const dir = mkdtempSync(join(tmpdir(), 'overnight-discover-'))
   try {
+    const stateRoot = join(dir, 'root')
     const stateDir = join(dir, 'state')
     const queueDir = join(dir, 'queue')
     const caseDir = join(dir, 'cases')
     const out = execFileSync(
       process.execPath,
-      [CLI_PATH, '--state-dir', stateDir, '--queue-dir', queueDir, '--case-dir', caseDir, '--auto-discover', '--lesson-sync', '--max-ticks', '1', '--dry-run', '--json'],
+      [CLI_PATH, '--state-root', stateRoot, '--state-dir', stateDir, '--queue-dir', queueDir, '--case-dir', caseDir, '--auto-discover', '--lesson-sync', '--max-ticks', '1', '--dry-run', '--json'],
       { encoding: 'utf8' }
     )
     const parsed = JSON.parse(out)

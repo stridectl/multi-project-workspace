@@ -19,8 +19,8 @@ import { countPoolCallsInWindow } from '../apps/api/src/toolchain/dispatch/overn
 export function quotaReasonCode(b) {
   const cap = Number.isFinite(b.cap) ? b.cap : null
   if (cap !== null && b.callsInWindow >= cap) return 'cap5h'
-  if (b.quotaAdmitted === false && Number(b.weeklyRemainingPct ?? 100) <= 0) return 'weekly_exhausted'
-  if (b.conserve) return 'conserve'
+  if (b.quotaAdmitted === false && Number(b.remainingPct ?? b.weeklyRemainingPct ?? 100) <= 0) return 'provider_quota_exhausted'
+  if (b.quotaAdmitted === false) return 'provider_unavailable'
   return 'admitted'
 }
 
@@ -29,8 +29,9 @@ export function quotaReasonCode(b) {
  * and (via `buildRelayQuotaSummary`) the doctor, so the two views cannot diverge.
  */
 export function formatQuotaStatusLine(b) {
-  const cap = Number.isFinite(b.cap) ? b.cap : 'uncapped'
-  return `  ${b.pool}: eligible=${b.eligible} quotaAdmitted=${b.quotaAdmitted} conserve=${b.conserve} calls5h=${b.callsInWindow}/${cap} weekly=${b.weeklyRemainingPct}% reason=${b.reason}`
+  return '  ' + b.pool + ': eligible=' + b.eligible + ' available=' + b.quotaAdmitted
+    + ' remaining=' + (b.remainingPct ?? b.weeklyRemainingPct) + '% reset=' + (b.resetAt || 'unknown')
+    + ' callsObserved5h=' + b.callsInWindow + ' reason=' + b.reason
 }
 
 /**
@@ -60,13 +61,13 @@ export function buildRelayQuotaSummary({
       callsInWindow,
       cap: Number.isFinite(b.cap) ? b.cap : null,
       weeklyRemainingPct: Number(b.weeklyRemainingPct ?? 100),
-      eligible: Boolean(b.admitted && (!b.conserve || allowConserve)),
+      eligible: Boolean(b.admitted),
       reasonCode: quotaReasonCode({ ...b, callsInWindow })
     }
   })
 
   const eligible = entries.filter((b) => b.eligible)
-  const conserveCount = entries.filter((b) => b.conserve).length
+  const conserveCount = 0
   const totalCalls = entries.reduce((n, b) => n + b.callsInWindow, 0)
   const top = [...eligible].sort((a, b) => {
     if (b.weeklyRemainingPct !== a.weeklyRemainingPct) return b.weeklyRemainingPct - a.weeklyRemainingPct
@@ -78,29 +79,36 @@ export function buildRelayQuotaSummary({
     schema: 'relay-quota-summary/v1',
     ok: Boolean(statusInfo.ok),
     source: statusInfo.source || (statusInfo.ok ? 'sqlite' : 'fallback'),
-    allowConserve: Boolean(allowConserve),
+    allowConserve: false,
     total: entries.length,
     eligibleCount: eligible.length,
     conserveCount,
     totalCalls,
-    headline: `relay_quota: ${eligible.length}/${entries.length} eligible pools (${totalCalls} calls/5h${allowConserve ? ', allowConserve' : ''})`,
+    headline: 'relay_quota: ' + eligible.length + '/' + entries.length + ' available pools (' + totalCalls + ' observed calls/5h; round-robin allocation)',
     pools: entries.map((b) => ({
       pool: b.pool,
       eligible: b.eligible,
       quotaAdmitted: Boolean(b.quotaAdmitted),
-      conserve: Boolean(b.conserve),
+      conserve: false,
       callsInWindow: b.callsInWindow,
       cap: b.cap,
       weeklyRemainingPct: b.weeklyRemainingPct,
+      remainingPct: b.remainingPct,
+      resetAt: b.resetAt || null,
       reasonCode: b.reasonCode
     })),
     top: top.map((b) => ({
       pool: b.pool,
       eligible: b.eligible,
-      conserve: b.conserve,
+      quotaAdmitted: Boolean(b.quotaAdmitted),
+      conserve: false,
+      remainingPct: b.remainingPct,
+      resetAt: b.resetAt || null,
       callsInWindow: b.callsInWindow,
       cap: b.cap,
       weeklyRemainingPct: b.weeklyRemainingPct,
+      remainingPct: b.remainingPct,
+      resetAt: b.resetAt || null,
       reasonCode: b.reasonCode
     }))
   }
@@ -115,7 +123,7 @@ export function formatRelayQuotaDoctor(summary, { indent = '  ' } = {}) {
   const lines = [summary.headline]
   for (const b of summary.top) {
     const cap = Number.isFinite(b.cap) ? b.cap : 'uncapped'
-    lines.push(`${indent}${b.pool}: eligible=${b.eligible} conserve=${b.conserve} calls5h=${b.callsInWindow}/${cap} weekly=${b.weeklyRemainingPct}%`)
+    lines.push(indent + b.pool + ': eligible=' + b.eligible + ' available=' + b.quotaAdmitted + ' remaining=' + (b.remainingPct ?? b.weeklyRemainingPct) + '% reset=' + (b.resetAt || 'unknown'))
   }
   if (!summary.top.length) lines.push(`${indent}(no eligible pool)`)
   return lines
@@ -138,7 +146,7 @@ async function main() {
     // Pin the workspace root so a relocated checkout (or an isolated HOME in tests)
     // still reads the same SQLite store as `entry/swarm relay quota-status`.
     // Read-only: only sets DATABASE_PATH when the caller left it unset.
-    const mpwDir = process.env.MPW_DIR || process.cwd()
+    const mpwDir = process.env.MPW_DIR || resolve(new URL('..', import.meta.url).pathname)
     if (!process.env.DATABASE_PATH) {
       process.env.DATABASE_PATH = join(mpwDir, 'apps/api/data/workspace.sqlite')
     }

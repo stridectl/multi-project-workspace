@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { safeGitArgs } from '../apps/api/src/gitSafe.js'
 // Objective: Scan and centrally track Git worktrees in SQLite.
 // Requirements: Capture repository, worktree path, branch, HEAD, and remote URL per registered repository or one named with --repo.
 // Decisions: Reuse parseWorktreePorcelain and the database layer so worktree rows associate with their repository; replaces scripts/scan_git_context.py.
@@ -34,7 +35,7 @@ function usage() {
 function collectEntries(root) {
   const remoteUrl = (() => {
     try {
-      return execFileSync('git', ['-C', root, 'remote', 'get-url', 'origin'], {
+      return execFileSync('git', safeGitArgs(root, ['remote', 'get-url', 'origin']), {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore']
       }).trim()
@@ -42,7 +43,7 @@ function collectEntries(root) {
       return ''
     }
   })()
-  const output = execFileSync('git', ['-C', root, 'worktree', 'list', '--porcelain'], {
+  const output = execFileSync('git', safeGitArgs(root, ['worktree', 'list', '--porcelain']), {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore']
   })

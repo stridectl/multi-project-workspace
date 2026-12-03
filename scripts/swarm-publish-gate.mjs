@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { safeGitArgs } from '../apps/api/src/gitSafe.js'
 /**
  * Phase 1 publish gate — turn a review round into a verified outcome.
  *
@@ -18,7 +19,7 @@ import { evaluateDeterministicDiff } from './swarm-review.mjs'
 import { checkpointPassingDiff, protectedWriteFile, undoLastEdit } from '../apps/api/src/toolchain/dispatch/mutation-guard.js'
 
 export function roundBaseSha(repoDir) {
-  const r = spawnSync('git', ['-C', repoDir, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 5000 })
+  const r = spawnSync('git', safeGitArgs(repoDir, ['rev-parse', 'HEAD']), { encoding: 'utf8', timeout: 5000 })
   return (r.stdout || '').trim() || null
 }
 
@@ -26,8 +27,8 @@ export function roundBaseSha(repoDir) {
 export function modifiedFilesSince({ repoDir, baseSha }) {
   if (!baseSha) return []
   // `git diff <base>` covers both commits since base and uncommitted tracked edits.
-  const changed = spawnSync('git', ['-C', repoDir, 'diff', '--name-only', baseSha], { encoding: 'utf8', timeout: 5000 })
-  const untracked = spawnSync('git', ['-C', repoDir, 'ls-files', '--others', '--exclude-standard'], { encoding: 'utf8', timeout: 5000 })
+  const changed = spawnSync('git', safeGitArgs(repoDir, ['diff', '--name-only', baseSha]), { encoding: 'utf8', timeout: 5000 })
+  const untracked = spawnSync('git', safeGitArgs(repoDir, ['ls-files', '--others', '--exclude-standard']), { encoding: 'utf8', timeout: 5000 })
   const files = [
     ...(changed.stdout || '').split(/\r?\n/),
     ...(untracked.stdout || '').split(/\r?\n/)
@@ -77,8 +78,8 @@ export function deterministicRoundReview({ repoDir, baseSha, testFile = null }) 
   // `<base>` compares against the working tree, so it covers both commits since the
   // round base and the sibling's uncommitted build edits.
   const range = baseSha || 'HEAD'
-  const diffCheck = spawnSync('git', ['-C', repoDir, 'diff', '--check', range], { encoding: 'utf8', timeout: 5000 })
-  const diffRes = spawnSync('git', ['-C', repoDir, 'diff', range], { encoding: 'utf8', timeout: 5000 })
+  const diffCheck = spawnSync('git', safeGitArgs(repoDir, ['diff', '--check', range]), { encoding: 'utf8', timeout: 5000 })
+  const diffRes = spawnSync('git', safeGitArgs(repoDir, ['diff', range]), { encoding: 'utf8', timeout: 5000 })
   let testExitCode = 0
   if (testFile) {
     const tr = spawnSync(process.execPath, ['--test', resolve(repoDir, testFile)], {
@@ -97,7 +98,7 @@ export function deterministicRoundReview({ repoDir, baseSha, testFile = null }) 
 export function pendingFilesSinceHead({ repoDir, files }) {
   const list = files.filter(Boolean)
   if (!list.length) return []
-  const r = spawnSync('git', ['-C', repoDir, 'status', '--porcelain', '--', ...list], { encoding: 'utf8', timeout: 5000 })
+  const r = spawnSync('git', safeGitArgs(repoDir, ['status', '--porcelain', '--', ...list]), { encoding: 'utf8', timeout: 5000 })
   const out = new Set()
   for (const line of (r.stdout || '').split(/\r?\n/)) {
     if (!line.trim()) continue
@@ -128,7 +129,7 @@ export function rejectRoundCleanup({ repoDir, baseSha, preExisting = [], backupR
   const removed = []
   const failed = []
 
-  const isTrackedAtBase = (rel) => spawnSync('git', ['-C', repoDir, 'ls-files', '--error-unmatch', '--', String(rel)], { encoding: 'utf8', timeout: 5000 }).status === 0
+  const isTrackedAtBase = (rel) => spawnSync('git', safeGitArgs(repoDir, ['ls-files', '--error-unmatch', '--', String(rel)]), { encoding: 'utf8', timeout: 5000 }).status === 0
 
   for (const rel of dirty) {
     if (isTrackedAtBase(rel)) { edited.push(rel); continue }
@@ -162,7 +163,7 @@ export function rejectRoundCleanup({ repoDir, baseSha, preExisting = [], backupR
       const reason = String(err && err.message || err)
       const relSafe = !isAbsolute(String(rel)) && !String(rel).split(/[\\/]/).includes('..')
       if (/no_backup_history/.test(reason) && relSafe && baseSha) {
-        const restore = spawnSync('git', ['-C', repoDir, 'checkout', String(baseSha), '--', String(rel)], { encoding: 'utf8', timeout: 5000 })
+        const restore = spawnSync('git', safeGitArgs(repoDir, ['checkout', String(baseSha), '--', String(rel)]), { encoding: 'utf8', timeout: 5000 })
         if (restore.status === 0) {
           undone.push(rel)
           continue

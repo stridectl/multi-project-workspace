@@ -54,16 +54,16 @@ export const OPENCODE_PROVIDER_ORDER = Object.freeze([
 
 export const AGY_POOLS = {
   gemini: [
-    'gemini-3.8-flash-medium',
+    'gemini-4-neon-medium',
     'gemini-4-hydrogen-medium',
-    'gemini-3.8-flash-high',
-    'gemini-4-argon-medium',
-    'gemini-4-argon-high'
+    'gemini-4-carbon-medium',
+    'gemini-4-neon-high',
+    'gemini-4-hydrogen-high'
   ],
   'claude-gpt': [
     'claude-sonnet-5-5-medium',
     'claude-opus-5-5-medium',
-    'gpt-oss-120b-medium'
+    'claude-sonnet-5-5-high'
   ]
 }
 

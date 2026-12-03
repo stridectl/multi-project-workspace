@@ -231,7 +231,7 @@ export const OPENCODE_PROVIDERS = Object.freeze([
 export const AGY_QUOTA_POOLS = Object.freeze(['gemini', 'claude-gpt'])
 
 export const AGY_POOL_DEFAULT_MODELS = Object.freeze({
-  gemini: 'gemini-3.8-flash-medium',
+  gemini: 'gemini-4-neon-medium',
   'claude-gpt': 'claude-sonnet-5-5-medium'
 })
 

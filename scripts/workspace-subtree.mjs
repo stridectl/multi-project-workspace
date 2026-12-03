@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { safeGitArgs } from '../apps/api/src/gitSafe.js'
 import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
@@ -18,7 +19,7 @@ const inside = (root, target) => { const rel = relative(root, target); return re
 function canonicalRepo(input) {
   const candidate = resolve(input);
   const canonical = realpathSync(candidate);
-  const git = spawnSync('git', ['-C', canonical, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+  const git = spawnSync('git', safeGitArgs(canonical, ['rev-parse', '--show-toplevel']), { encoding: 'utf8' });
   if (git.status !== 0) throw new Error('Target is not a Git worktree.');
   const gitRoot = realpathSync(git.stdout.trim());
   if (gitRoot !== canonical) throw new Error('Target path must be the canonical Git repository root.');
@@ -100,10 +101,10 @@ if (descriptor && repo) {
     const prefix = options.prefix.replaceAll('\\', '/');
     if (prefix.startsWith('/') || /^[A-Za-z]:/.test(prefix) || prefix.split('/').some((part) => part === '..' || part === '')) fail('Subtree prefix must be a normalized relative path without traversal.');
   }
-  const tracked = spawnSync('git', ['-C', repo, 'ls-files', '-z'], { encoding: 'utf8' });
+  const tracked = spawnSync('git', safeGitArgs(repo, ['ls-files', '-z']), { encoding: 'utf8' });
   if (tracked.status !== 0) fail('Target is not a Git worktree.');
   const paths = tracked.stdout.split('\0').filter(Boolean);
-  const workingTree = spawnSync('git', ['-C', repo, 'status', '--porcelain=v1', '-z', '--untracked-files=all'], { encoding: 'utf8' });
+  const workingTree = spawnSync('git', safeGitArgs(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all']), { encoding: 'utf8' });
   workingTreeChanges = [];
   if (workingTree.status !== 0) {
     fail('Unable to inspect target Git working-tree state.');
@@ -130,8 +131,8 @@ if (descriptor && repo) {
     if (!bytes.includes(0) && hostPattern.test(bytes.toString('utf8'))) fail(`Host-specific absolute path found in ${path}`);
   }
 }
-const head = repo ? spawnSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim() : '';
-const branch = repo ? spawnSync('git', ['-C', repo, 'branch', '--show-current'], { encoding: 'utf8' }).stdout.trim() : '';
+const head = repo ? spawnSync('git', safeGitArgs(repo, ['rev-parse', 'HEAD']), { encoding: 'utf8' }).stdout.trim() : '';
+const branch = repo ? spawnSync('git', safeGitArgs(repo, ['branch', '--show-current']), { encoding: 'utf8' }).stdout.trim() : '';
 if (phase === 'postflight' && options.expectedCommit && options.expectedCommit !== head) fail(`Postflight HEAD mismatch: expected ${options.expectedCommit}, found ${head}`);
 if (!['preflight', 'postflight'].includes(phase)) fail('Phase must be preflight or postflight.');
 const report = { valid: errors.length === 0, phase, operation: options.operation ?? 'inspect-only', repo: descriptor?.repoId ?? null, branch, commitSha: head, prefix: options.prefix ?? null, checks: { workingTreeClean: workingTreeStatusValid && workingTreeChanges.length === 0, workingTreeChanges, manifestRegistration: manifest ? Boolean(manifest.repositories.find((item) => item.repoId === descriptor?.repoId)) : 'not-applicable', descriptorSchema: descriptorSchemaValid, pathsContained: !errors.some((error) => /escapes|symbolic link/.test(error)), governance: descriptor?.governance?.status ?? 'unavailable', hostPathPortability: !errors.some((error) => error.startsWith('Host-specific')), frozenLockfile: descriptor?.dependencyInstall?.policy ?? 'unavailable', provenance: 'descriptive-only', subtreeMutationExecuted: false }, warnings, errors };

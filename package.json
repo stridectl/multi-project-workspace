@@ -20,7 +20,12 @@
     "verify:readiness": "node scripts/workspace-verify.mjs readiness",
     "verify:subtree": "node scripts/workspace-subtree.mjs",
     "test:workspace-federation": "node tests/workspace-federation/workspace-federation.test.mjs",
-    "test:remote-control": "node --test tests/remote-control/remote-control.test.mjs"
+    "test:remote-control": "node --test tests/remote-control/remote-control.test.mjs",
+    "engine:audit": "node scripts/engine-audit.mjs",
+    "registry:reconcile": "node scripts/registry-reconciliation-preview.mjs",
+    "cases:reconcile": "node scripts/case-promotion-evidence-reconcile.mjs",
+    "swarm:readiness": "node scripts/swarm-readiness.mjs",
+    "test:headless-adapters": "node --test apps/api/test/toolchain/headless-cli-adapters.test.js"
   },
   "engines": {
     "node": ">=22"

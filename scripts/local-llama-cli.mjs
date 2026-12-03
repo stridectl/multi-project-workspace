@@ -15,7 +15,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { gatherTelemetry } from '../apps/api/src/toolchain/dispatch/host-telemetry.js'
-import { evaluateResourceGate } from '../apps/api/src/toolchain/dispatch/resource-gate.js'
+import { evaluateResourceGate, resolveGateConfig } from '../apps/api/src/toolchain/dispatch/resource-gate.js'
 
 const MODELS_DIR = process.env.LLAMA_MODELS_DIR || join(homedir(), '.local/share/llama.cpp/models')
 const DEFAULT_CONFIG_PATH = process.env.LOCAL_LLAMA_CONFIG || join(homedir(), '.config/local-llama-cli/config.json')
@@ -162,7 +162,10 @@ if (isMain) {
   const gate = evaluateResourceGate({
     activeProcesses: 0,
     telemetry,
-    limits: { maxConcurrentProcesses: 1, minFreeMemoryMb: spec.minFreeMemoryMb, maxLoadAvgRatio: 0.85 }
+    config: resolveGateConfig({
+      env: process.env,
+      overrides: { maxConcurrentProcesses: 1, minFreeMemoryMb: spec.minFreeMemoryMb }
+    })
   })
 
   if (gate.verdict !== 'admitted') {

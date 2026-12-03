@@ -18,6 +18,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { safeGitArgs } from '../apps/api/src/gitSafe.js'
 import { statePaths } from '../scripts/swarm-state-paths.mjs'
 import {
   scanExternalProjects,
@@ -85,7 +86,7 @@ export function discoverSplitBrainChecks({ env = process.env, stateRoot = null, 
   const findings = (scanned.hazards || []).map((h) => ({ kind: h.id, severity: h.severity, detail: h.detail }))
   return {
     ok: scanned.ok,
-    checkCount: 3,
+    checkCount: 4,
     findingCount: scanned.hazardCount,
     findings,
     hazards: scanned.hazards,
@@ -173,7 +174,7 @@ export function discoverGithubIssues({ repoDir = process.cwd(), maxIssues = 10, 
   if (!repoDir || !maxIssues || maxIssues < 1) return []
   let remoteUrl = ''
   try {
-    remoteUrl = exec('git', ['-C', repoDir, 'remote', 'get-url', 'origin'], {
+    remoteUrl = exec('git', safeGitArgs(repoDir, ['remote', 'get-url', 'origin']), {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 5000
@@ -203,9 +204,14 @@ export function discoverGithubIssues({ repoDir = process.cwd(), maxIssues = 10, 
   return issues.filter((i) => i && Number.isFinite(i.number))
 }
 
-function safeGit(repoDir, args) {
+export function safeGit(repoDir, args, { exec = execFileSync } = {}) {
   try {
-    return execFileSync('git', ['-C', repoDir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).trim()
+    // Remote agents may run as root while the checkout belongs to the desktop user.
+    // Trust only this explicit repository for this one Git invocation; never mutate
+    // global/system Git configuration and never weaken safe.directory globally.
+    return exec('git', safeGitArgs(repoDir, args), {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000
+    }).trim()
   } catch {
     return ''
   }
@@ -272,7 +278,8 @@ export function discoverCandidates({
     candidates.push(...discoverExternalRoots({ externalRoots, env }).candidates)
   }
 
-  const dirtyTracked = safeGit(root, ['diff', '--name-only'])
+  // Compare against HEAD so both staged and unstaged tracked changes are visible.
+  const dirtyTracked = safeGit(root, ['diff', 'HEAD', '--name-only'])
   if (dirtyTracked) {
     const files = dirtyTracked.split(/\r?\n/).filter(Boolean)
     candidates.push({
@@ -281,8 +288,22 @@ export function discoverCandidates({
       priority: 'P1',
       blocker: false,
       costTier: 'local',
-      summary: `Review/commit ${files.length} modified tracked file(s): ${files.slice(0, 5).join(', ')}`,
+      summary: `Review ${files.length} modified tracked file(s): ${files.slice(0, 5).join(', ')}`,
       jobs: [{ type: 'plan' }, { type: 'build' }, { type: 'review' }, { type: 'publish' }]
+    })
+  }
+
+  const untracked = safeGit(root, ['ls-files', '--others', '--exclude-standard'])
+  if (untracked) {
+    const files = untracked.split(/\r?\n/).filter(Boolean)
+    candidates.push({
+      taskId: 'disc-untracked-files',
+      source: 'git_untracked',
+      priority: 'P2',
+      blocker: false,
+      costTier: 'local',
+      summary: `Review ${files.length} untracked file(s): ${files.slice(0, 5).join(', ')}`.slice(0, 160),
+      jobs: [{ type: 'plan' }, { type: 'review' }]
     })
   }
 

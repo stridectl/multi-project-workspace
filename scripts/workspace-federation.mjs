@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { safeGitArgs } from '../apps/api/src/gitSafe.js'
 import { readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,7 +47,7 @@ function validateDescriptor(repoRoot, descriptorFile, schemaFile) {
 function emitProvenance(descriptor, repoRoot) {
   const { execFileSync } = awaitImportChildProcess();
   let commitSha = 'unavailable';
-  try { commitSha = execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(); } catch {}
+  try { commitSha = execFileSync('git', safeGitArgs(repoRoot, ['rev-parse', 'HEAD']), { encoding: 'utf8' }).trim(); } catch {}
   return {
     repo: descriptor.repoId,
     commitSha,

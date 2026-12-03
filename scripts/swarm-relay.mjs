@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { safeGitArgs } from '../apps/api/src/gitSafe.js'
 /**
  * SWARM RELAY — graceful, quota-aware multi-sibling relay runner.
  *
@@ -60,6 +61,7 @@ import {
   writeRingState
 } from './swarm-ring-state.mjs'
 import { advanceGeminiApiRotation, alternateModelForPrimary } from './swarm-gemini-rotation.mjs'
+import { AGY_POOLS } from './rotate-model.mjs'
 import { preBuildGuard, applyReplanVerdict, applyRebuildVerdict } from '../apps/api/src/toolchain/dispatch/delivery-pipeline.js'
 import { normalizeStdoutFindings } from '../apps/api/src/toolchain/dispatch/findings-normalize.js'
 import { statePaths } from './swarm-state-paths.mjs'
@@ -71,6 +73,11 @@ export const DEFAULT_SIBLINGS = ['hermes', 'direct']
 export const DEFAULT_WINDOWS = 3
 export const DEFAULT_SOFT_WINDOW_SEC = 300
 export const DEFAULT_ROUNDS = 1
+// A pool normally finishes within the 5-minute advisory window. It may keep
+// closing gracefully until this absolute 15-minute turn deadline.
+export const MAX_POOL_TURN_MS = 15 * 60_000
+export const POOL_HANDOFF_DELAY_MS = 60_000
+const delay = (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
 export const DEFAULT_MAX_CONSERVE_WINDOWS = 1
 export const DEFAULT_STALL_KILL_SEC = 0
 /** #233: report root resolves through statePaths() at call time; use defaultReportDir(). */
@@ -261,7 +268,7 @@ export function resolveResumeSessionId({ sibling, job = null, readOnly = false, 
 /** Bounded, $0 pre-pack injected into the W4 prompt so a file-less CLI can still review. */
 export function buildReviewBrief({ repoDir, baseSha = null, parentFindingsPath = null, det = null, maxBytes = 12000 } = {}) {
   const range = baseSha || 'HEAD'
-  const diff = spawnSync('git', ['-C', repoDir, 'diff', range], { encoding: 'utf8', timeout: 5000 }).stdout || ''
+  const diff = spawnSync('git', safeGitArgs(repoDir, ['diff', range]), { encoding: 'utf8', timeout: 5000 }).stdout || ''
   let parentSummary = '(parent findings unavailable)'
   if (parentFindingsPath && existsSync(parentFindingsPath)) {
     try {
@@ -493,9 +500,17 @@ export function readQuotaStatus(path) {
   const pools = parsed?.pools && typeof parsed.pools === 'object' ? parsed.pools : {}
   const quota = {}
   for (const [pool, v] of Object.entries(pools)) {
-    quota[pool] = { weeklyRemainingPct: Number(v?.weeklyRemainingPct ?? 100) }
+    const weeklyRemainingPct = Number(v?.weeklyRemainingPct ?? v?.remainingPct ?? 100)
+    const sessionRemainingPct = Number(v?.sessionRemainingPct ?? 100)
+    quota[pool] = {
+      weeklyRemainingPct,
+      sessionRemainingPct,
+      remainingPct: Math.min(weeklyRemainingPct, sessionRemainingPct),
+      resetAt: v?.resetAt || v?.resetsAt || null,
+      cooldownUntil: v?.cooldownUntil || null
+    }
   }
-  return { ok: true, source: 'file', quota, conservePools: Array.isArray(parsed?.conservePools) ? [...parsed.conservePools] : [] }
+  return { ok: true, source: 'file', quota, conservePools: [] }
 }
 
 /**
@@ -770,8 +785,13 @@ const MODEL_FLAG = Object.freeze({ __default: '--model', codex: '-m' })
 // sibling model in the same pool) are listed here and expanded progressively as
 // live telemetry confirms them.
 export const OPENCODE_MODEL_EXCEPTIONS = Object.freeze({
+  // Verified model-level quota exceptions inside the opencode (tidepool) free
+  // pool: a model can exhaust earlier than its siblings. When deepseek and
+  // big-pickle are both exhausted, beam-free still serves; big-pickle alone
+  // falls back to beam-free.
   'opencode-console-opencode': Object.freeze({
-    'opencode/deepseek-v4.1-flash-free': Object.freeze(['opencode/big-pickle'])
+    'opencode/deepseek-v4.1-flash-free': Object.freeze(['opencode/big-pickle', 'opencode/beam-free']),
+    'opencode/big-pickle': Object.freeze(['opencode/beam-free'])
   })
 })
 
@@ -779,7 +799,8 @@ export const OPENCODE_MODEL_EXCEPTIONS = Object.freeze({
 export const OPENCODE_POOL_FALLBACK_MODELS = Object.freeze({
   'opencode-console-opencode': Object.freeze([
     'opencode/deepseek-v4.1-flash-free',
-    'opencode/big-pickle'
+    'opencode/big-pickle',
+    'opencode/beam-free'
   ]),
   'opencode-console-openrouter': Object.freeze([]),
   'opencode-console-nvidia': Object.freeze([]),
@@ -806,126 +827,65 @@ export function opencodeFallbackModelsForPool(pool, primaryModel) {
   return alts ? [...alts] : []
 }
 
-export function opencodeCrossPoolFailovers(currentPool, budgets = null) {
-  const normalized = currentPool === 'opencode-console-vercel' ? 'opencode-vercel-ai-gateway' : currentPool
-  const entries = Object.entries(OPENCODE_POOL_PRIMARY_MODELS)
-  const startIdx = entries.findIndex(([pool]) => pool === normalized)
-  const ordered = startIdx >= 0
-    ? [...entries.slice(startIdx + 1), ...entries.slice(0, startIdx)]
-    : entries
-  const candidates = []
-  for (const [pool, model] of ordered) {
-    if (budgets && budgets[pool] && budgets[pool].admitted === false) continue
-    candidates.push({ pool, model })
+/**
+ * Within-pool free-model fallback for Antigravity (agy). The primary model is
+ * followed by the remaining models in the same weekly pool; pool-level quota is
+ * shared, so this only helps when one model is unavailable or exhausts earlier
+ * than its siblings. Returns [] when the pool/primary is unknown.
+ */
+export function agyFallbackModelsForPool(pool, primaryModel) {
+  const models = pool === 'agy-gemini'
+    ? AGY_POOLS.gemini
+    : pool === 'agy-claude-gpt'
+      ? AGY_POOLS['claude-gpt']
+      : null
+  if (!Array.isArray(models) || !primaryModel) return []
+  const index = models.indexOf(primaryModel)
+  if (index < 0) return []
+  return models.slice(index + 1)
+}
+
+/**
+ * Capability map for "next free model within the same pool" fallback.
+ * true  = sibling accepts --model and has a known free-model roster.
+ * false = model is fixed by the provider/CLI or no free roster is known, so a
+ *         model-level retry cannot be attempted (cross-pool/CLI failover still
+ *         applies separately).
+ */
+export const NEXT_FREE_MODEL_FALLBACK_SUPPORTED = Object.freeze({
+  'gemini-api': true,
+  'opencode': true,
+  'agy': true,
+  'hermes': false,
+  'codex': false,
+  'copilot': false,
+  'cline': false,
+  'vibe': false,
+  'mistral-vibe': false,
+  'direct': false,
+  'direct-vercel': false,
+  'direct-graphn': false,
+  'local': false,
+  'colab': false,
+  'kaggle': false,
+  'guest': false
+})
+
+export function supportsNextFreeModelFallback(sibling) {
+  return NEXT_FREE_MODEL_FALLBACK_SUPPORTED[sibling] === true
+}
+
+export function nextFreeModelsForSibling(sibling, pool, primaryModel) {
+  if (sibling === 'gemini-api') {
+    return [alternateModelForPrimary(primaryModel)]
   }
-  return candidates
-}
-
-// Lane 2 ($0 / light sibling circular failover ring):
-// cline-free -> nous-hermes-free -> kilo-gateway -> gemini-api-key -> cloudflare-workers-ai -> cline-free
-export const LANE2_FAILOVER_RING = Object.freeze([
-  Object.freeze({ pool: 'cline-free', sibling: 'cline' }),
-  Object.freeze({ pool: 'nous-hermes-free', sibling: 'hermes' }),
-  Object.freeze({ pool: 'kilo-gateway', sibling: 'kilo' }),
-  Object.freeze({ pool: 'gemini-api-key', sibling: 'gemini-api' }),
-  Object.freeze({ pool: 'cloudflare-workers-ai', sibling: 'direct' })
-])
-
-export function lane2FailoverForPool(currentPool, budgets = null) {
-  const startIdx = LANE2_FAILOVER_RING.findIndex((e) => e.pool === currentPool)
-  const ordered = startIdx >= 0
-    ? [...LANE2_FAILOVER_RING.slice(startIdx + 1), ...LANE2_FAILOVER_RING.slice(0, startIdx)]
-    : [LANE2_FAILOVER_RING[1], LANE2_FAILOVER_RING[2], LANE2_FAILOVER_RING[3], LANE2_FAILOVER_RING[4], LANE2_FAILOVER_RING[0]]
-  return ordered.filter((e) => !(budgets && budgets[e.pool] && budgets[e.pool].admitted === false))
-}
-
-// Lane 3 (weekly AGY circular failover ring):
-// agy-gemini -> agy-claude-gpt -> agy-gemini
-export const LANE3_FAILOVER_RING = Object.freeze([
-  Object.freeze({ pool: 'agy-gemini', sibling: 'agy' }),
-  Object.freeze({ pool: 'agy-claude-gpt', sibling: 'agy' })
-])
-
-export function lane3FailoverForPool(currentPool, budgets = null) {
-  const startIdx = LANE3_FAILOVER_RING.findIndex((e) => e.pool === currentPool)
-  const ordered = startIdx >= 0
-    ? [...LANE3_FAILOVER_RING.slice(startIdx + 1), ...LANE3_FAILOVER_RING.slice(0, startIdx)]
-    : [...LANE3_FAILOVER_RING]
-  return ordered.filter((e) => !(budgets && budgets[e.pool] && budgets[e.pool].admitted === false))
-}
-
-// Lane 4 (monthly circular failover ring):
-// mistral-vibe -> codex-exec / openai-codex -> github-copilot -> mistral-vibe
-export const LANE4_FAILOVER_RING = Object.freeze([
-  Object.freeze({ pool: 'mistral-vibe', sibling: 'vibe' }),
-  Object.freeze({ pool: 'codex-exec', sibling: 'codex' }),
-  Object.freeze({ pool: 'github-copilot', sibling: 'copilot' })
-])
-
-export function lane4FailoverForPool(currentPool, budgets = null) {
-  const normalized = currentPool === 'openai-codex' ? 'codex-exec' : currentPool
-  const startIdx = LANE4_FAILOVER_RING.findIndex((e) => e.pool === normalized)
-  const ordered = startIdx >= 0
-    ? [...LANE4_FAILOVER_RING.slice(startIdx + 1), ...LANE4_FAILOVER_RING.slice(0, startIdx)]
-    : [...LANE4_FAILOVER_RING]
-  return ordered.filter((e) => {
-    if (!budgets) return true
-    if (budgets[e.pool] && budgets[e.pool].admitted === false) return false
-    if (e.pool === 'codex-exec' && budgets['openai-codex'] && budgets['openai-codex'].admitted === false) return false
-    return true
-  })
-}
-
-export const LANE_ROTATION_INTERVAL_MS = 3_600_000
-
-function isPoolAdmittedInLane(pool, budgets) {
-  if (!budgets) return true
-  if (budgets[pool] && budgets[pool].admitted === false) return false
-  if (pool === 'codex-exec' && budgets['openai-codex'] && budgets['openai-codex'].admitted === false) return false
-  if (pool === 'opencode-vercel-ai-gateway' && budgets['opencode-console-vercel'] && budgets['opencode-console-vercel'].admitted === false) return false
-  return true
-}
-
-export function laneRingForPool(pool) {
-  const norm = pool === 'opencode-console-vercel'
-    ? 'opencode-vercel-ai-gateway'
-    : (pool === 'openai-codex' ? 'codex-exec' : pool)
-  if (Object.hasOwn(OPENCODE_POOL_PRIMARY_MODELS, norm)) {
-    return Object.entries(OPENCODE_POOL_PRIMARY_MODELS).map(([p, model]) => ({ pool: p, sibling: 'opencode', model }))
+  if (sibling === 'opencode') {
+    return opencodeFallbackModelsForPool(pool, primaryModel)
   }
-  if (LANE2_FAILOVER_RING.some((e) => e.pool === norm)) {
-    return LANE2_FAILOVER_RING.map((e) => ({ pool: e.pool, sibling: e.sibling, model: null }))
-  }
-  if (LANE3_FAILOVER_RING.some((e) => e.pool === norm)) {
-    return LANE3_FAILOVER_RING.map((e) => ({ pool: e.pool, sibling: e.sibling, model: null }))
-  }
-  if (LANE4_FAILOVER_RING.some((e) => e.pool === norm)) {
-    return LANE4_FAILOVER_RING.map((e) => ({ pool: e.pool, sibling: e.sibling, model: null }))
+  if (sibling === 'agy') {
+    return agyFallbackModelsForPool(pool, primaryModel)
   }
   return []
-}
-
-// Evenly distribute long-running sessions across a lane: rotate to the next admitted
-// pool every intervalMs (default 1 hour), skipping pools whose quota is unavailable until reset.
-export function selectLanePoolForTimeSlice(
-  currentPool,
-  { elapsedMs = null, sessionStartedAtMs = null, nowMs = Date.now(), intervalMs = LANE_ROTATION_INTERVAL_MS, budgets = null } = {}
-) {
-  const ring = laneRingForPool(currentPool)
-  if (!ring.length) return null
-  const norm = currentPool === 'opencode-console-vercel'
-    ? 'opencode-vercel-ai-gateway'
-    : (currentPool === 'openai-codex' ? 'codex-exec' : currentPool)
-  const baseIdx = Math.max(0, ring.findIndex((e) => e.pool === norm))
-  const orderedFromBase = [...ring.slice(baseIdx), ...ring.slice(0, baseIdx)]
-  const admitted = orderedFromBase.filter((e) => isPoolAdmittedInLane(e.pool, budgets))
-  if (!admitted.length) return null
-  const delta = elapsedMs !== null && elapsedMs !== undefined
-    ? Math.max(0, Number(elapsedMs) || 0)
-    : (typeof sessionStartedAtMs === 'number' ? Math.max(0, nowMs - sessionStartedAtMs) : 0)
-  const stepMs = Math.max(1, Number(intervalMs) || LANE_ROTATION_INTERVAL_MS)
-  const sliceIndex = Math.floor(delta / stepMs) % admitted.length
-  return admitted[sliceIndex]
 }
 
 export function buildSiblingCommand(sibling, { prompt, model = null, cwd = null, readOnly = true, usageJson = false, resumeSessionId = null } = {}) {
@@ -957,7 +917,14 @@ export function buildSiblingCommand(sibling, { prompt, model = null, cwd = null,
   const args = [...base.slice(1)]
   if (model && MODEL_FLAG_CLIS.has(sibling)) {
     const modelArgs = [MODEL_FLAG[sibling] || MODEL_FLAG.__default, String(model)]
-    const promptFlagIndex = sibling === 'copilot' ? args.indexOf('-p') : -1
+    // Some CLIs consume the next token as the prompt value (-p/-z), so the
+    // model flag must be inserted before that flag, not appended after it.
+    const promptFlag = sibling === 'copilot' || sibling === 'agy'
+      ? '-p'
+      : sibling === 'hermes'
+        ? '-z'
+        : null
+    const promptFlagIndex = promptFlag ? args.indexOf(promptFlag) : -1
     if (promptFlagIndex >= 0) args.splice(promptFlagIndex, 0, ...modelArgs)
     else args.push(...modelArgs)
   }
@@ -979,6 +946,9 @@ function writeReport(path, payload) {
 // so relay reports can distinguish quota pressure from real failures.
 export const RPM_THROTTLE_PATTERN = /429|resource_exhausted|rate.?limit|too many requests|quota.*(exceed|exhaust)|exhausted.*quota/i
 export const AUTH_FAILURE_PATTERN = /401|403|unauthenticated|unauthorized|invalid api key|api key (not valid|expired|invalid)/i
+// A provider can return a 404 when a free model has been retired or its free period ended.
+// Classify that exact model-level condition before the generic 'unavailable' transient match.
+export const MODEL_UNAVAILABLE_PATTERN = /\bHTTP\s*404\b[^\r\n]{0,200}\b(?:model|free period)\b|\b(?:model|free period)\b[^\r\n]{0,160}\b(?:not found|free period has ended|retired|deprecated)\b/i
 export const TRANSIENT_PATTERN = /500|502|503|504|unavailable|timeout|timed out|connection reset|econnreset|socket hang up|internal error/i
 
 export function classifyFailure({ exitCode, stderr = '', stdout = '' }) {
@@ -986,6 +956,7 @@ export function classifyFailure({ exitCode, stderr = '', stdout = '' }) {
   const text = `${stderr}\n${stdout}`
   if (RPM_THROTTLE_PATTERN.test(text)) return 'rpm_throttled'
   if (AUTH_FAILURE_PATTERN.test(text)) return 'auth_failure'
+  if (MODEL_UNAVAILABLE_PATTERN.test(text)) return 'model_unavailable'
   if (TRANSIENT_PATTERN.test(text)) return 'transient'
   return 'real_failure'
 }
@@ -999,47 +970,90 @@ export function classifyFailureTail({ exitCode, stderr = '', stdout = '' }) {
   return text.length <= FAILURE_TAIL_MAX_CHARS ? text : text.slice(-FAILURE_TAIL_MAX_CHARS)
 }
 
-export function runChild({ command, args, cwd, env, stallKillSec, windowStartMs, horizonDeadlineMs = null, echoStdout = true, progressAwareStall = true }) {
-  return new Promise((resolvePromise) => {
-    // Cooperative caps: an explicit stall bound and/or the run horizon. Both are opt-in.
-    const limits = []
-    if (Number(stallKillSec) > 0) limits.push(Number(stallKillSec) * 1000)
-    if (horizonDeadlineMs) {
-      const remaining = horizonDeadlineMs - Date.now()
-      if (remaining <= 0) {
-        resolvePromise({ status: null, signal: 'HORIZON', error: new Error('horizon_reached'), stallKilled: false, elapsedMs: Date.now() - windowStartMs })
-        return
-      }
-      limits.push(remaining)
-    }
-    const limitMs = limits.length ? Math.min(...limits) : 0
+// A weekly AGY pool quota is shared across the models in that pool. A retry is
+// safe only when the provider explicitly attributes a quota/availability failure
+// to the exact model we just called; generic 429s and pool/account limits fail closed.
+const AGY_SHARED_LIMIT_PATTERN = /\b(?:weekly|daily|account|project|organization|org|subscription|shared|pool|workspace|global|overall)\b[^\r\n]{0,48}\b(?:quota|limit|budget|allowance|rate[\s_-]*limit)\b|\b(?:quota|limit|budget|allowance|rate[\s_-]*limit)\b[^\r\n]{0,48}\b(?:weekly|daily|account|project|organization|org|subscription|shared|pool|workspace|global|overall)\b|\b(?:current|total|overall)\s+(?:provider\s+)?quota\b|\byou have exceeded (?:your|the) (?:current )?quota\b/i
+const AGY_MODEL_FAILURE_SIGNAL = '(?:quota\\s+(?:is\\s+)?(?:exhausted|exceeded|unavailable|limit(?:ed)?|reached)|rate[\\s_-]*limit(?:ed|\\s+(?:exceeded|reached))|resource[_ -]exhausted|unavailable|overloaded|capacity(?:\\s+(?:is\\s+)?(?:exhausted|unavailable|exceeded)))'
 
-    // #278: stderr is piped (was 'inherit') so failure output reaches the telemetry;
-    // it still streams through to the relay log, unchanged for humans.
+export function isEligibleAgyModelRetry({ failureClass, stderr = '', stdout = '', model = null } = {}) {
+  if (!model || !['rpm_throttled', 'transient'].includes(failureClass)) return false
+  const text = `${stderr}\n${stdout}`
+  if (AGY_SHARED_LIMIT_PATTERN.test(text)) return false
+
+  const escapedModel = String(model).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const modelScope = `(?:\\bmodel(?:\\s+(?:id|name))?\\s*[:=]?\\s*[\"']?${escapedModel}[\"']?|[\"']?${escapedModel}[\"']?\\s+model\\b)`
+  const modelFirst = new RegExp(`${modelScope}[^\\r\\n]{0,120}\\b${AGY_MODEL_FAILURE_SIGNAL}\\b`, 'i')
+  const signalFirst = new RegExp(`\\b${AGY_MODEL_FAILURE_SIGNAL}\\b[^\\r\\n]{0,120}(?:for|on|against)\\s+${modelScope}`, 'i')
+  return modelFirst.test(text) || signalFirst.test(text)
+}
+
+export function runChild({
+  command, args, cwd, env, stallKillSec, windowStartMs,
+  horizonDeadlineMs = null, turnDeadlineMs = null, maxTurnMs = MAX_POOL_TURN_MS,
+  echoStdout = true, progressAwareStall = true
+}) {
+  return new Promise((resolvePromise) => {
+    const startedAtMs = Number(windowStartMs) || Date.now()
+    const poolDeadline = Number.isFinite(turnDeadlineMs)
+      ? Number(turnDeadlineMs)
+      : startedAtMs + Math.max(1, Number(maxTurnMs) || MAX_POOL_TURN_MS)
+    const deadlines = [{ at: poolDeadline, reason: 'pool_turn_graceful_closure' }]
+    if (Number.isFinite(horizonDeadlineMs)) deadlines.push({ at: Number(horizonDeadlineMs), reason: 'run_horizon_graceful_closure' })
+    const deadline = deadlines.sort((a, b) => a.at - b.at)[0]
+    if (deadline.at <= Date.now()) {
+      resolvePromise({
+        status: null, signal: 'DEADLINE', error: new Error(deadline.reason),
+        stallKilled: true, terminationReason: deadline.reason,
+        elapsedMs: Date.now() - startedAtMs, stdout: '', stderr: ''
+      })
+      return
+    }
+
     const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], cwd, env, detached: true })
     let settled = false
-    let timer = null
+    let stallTimer = null
+    let absoluteTimer = null
+    let killTimer = null
+    let forceFinishTimer = null
+    let stopReason = null
     let stdoutText = ''
     let stderrText = ''
 
-    // #300 progress-aware stall watchdog: output activity re-arms the stall timer,
-    // so a chatty-but-healthy child is never killed mid-stream. A true stall (no
-    // output for the full bound) still terminates it. Horizon stays absolute.
+    const signalGroup = (signal) => {
+      if (!child.pid) return
+      try { process.kill(-child.pid, signal) }
+      catch { try { child.kill(signal) } catch { /* already exited */ } }
+    }
+    const finish = (status, signal, error, interrupted = Boolean(stopReason)) => {
+      if (settled) return
+      settled = true
+      for (const timer of [stallTimer, absoluteTimer, killTimer, forceFinishTimer]) {
+        if (timer) clearTimeout(timer)
+      }
+      resolvePromise({
+        status, signal, error, stallKilled: interrupted,
+        terminationReason: stopReason,
+        elapsedMs: Date.now() - startedAtMs,
+        stdout: stdoutText, stderr: stderrText
+      })
+    }
+    const requestGracefulStop = (reason) => {
+      if (settled || stopReason) return
+      stopReason = reason
+      signalGroup('SIGTERM')
+      // Allow the CLI and its descendants five seconds to flush and exit.
+      killTimer = setTimeout(() => {
+        signalGroup('SIGKILL')
+        forceFinishTimer = setTimeout(() => finish(null, 'SIGKILL', null, true), 5000)
+      }, 5000)
+    }
     const armStallTimer = () => {
-      if (!limitMs || !child.pid || settled) return
-      if (timer) clearTimeout(timer)
-      timer = setTimeout(() => {
-        // Graceful first, hard kill 5s later; never a routine hard kill.
-        try { process.kill(-child.pid, 'SIGTERM') } catch { try { child.kill('SIGTERM') } catch { /* already gone */ } }
-        setTimeout(() => {
-          try { process.kill(-child.pid, 'SIGKILL') } catch { try { child.kill('SIGKILL') } catch { /* already gone */ } }
-        }, 5000)
-        finish(null, 'SIGTERM', null, true)
-      }, limitMs)
+      if (!(Number(stallKillSec) > 0) || !child.pid || settled) return
+      if (stallTimer) clearTimeout(stallTimer)
+      stallTimer = setTimeout(() => requestGracefulStop('stall_guard'), Number(stallKillSec) * 1000)
     }
 
-    // Capture the sibling's stdout (single-shot CLIs print tool-call JSON instead of
-    // writing files), while still streaming it through to the relay log.
     child.stdout?.on('data', (chunk) => {
       const text = String(chunk)
       stdoutText += text
@@ -1052,15 +1066,11 @@ export function runChild({ command, args, cwd, env, stallKillSec, windowStartMs,
       if (progressAwareStall) armStallTimer()
       if (echoStdout) { try { process.stderr.write(text) } catch { /* log stream closed */ } }
     })
-    const finish = (status, signal, error, stallKilled) => {
-      if (settled) return
-      settled = true
-      if (timer) clearTimeout(timer)
-      resolvePromise({ status, signal, error, stallKilled, elapsedMs: Date.now() - windowStartMs, stdout: stdoutText, stderr: stderrText })
-    }
+
+    absoluteTimer = setTimeout(() => requestGracefulStop(deadline.reason), Math.max(1, deadline.at - Date.now()))
     armStallTimer()
     child.on('error', (err) => finish(null, null, err, false))
-    child.on('close', (code, signal) => finish(code, signal, null, false))
+    child.on('close', (code, signal) => finish(code, signal, null, Boolean(stopReason)))
   })
 }
 
@@ -1155,8 +1165,8 @@ No routine hard kill: a window is a cooperative budget; only --stall-kill-sec in
       --window-sec <n>           Cooperative window budget in seconds (default: 300)
       --soft-window-sec <n>      Alias for --window-sec
       --model-map <csv|json>     Per-sibling model, e.g. hermes=model,direct=model
-      --allow-conserve           Admit CONSERVE pools (agy-*) up to --max-conserve-windows
-      --max-conserve-windows <n> Cap on CONSERVE windows (default: 1)
+      --allow-conserve           Deprecated compatibility flag (no scheduling effect)
+      --max-conserve-windows <n> Deprecated compatibility flag (no scheduling effect)
       --stall-kill-sec <n>       Opt-in runaway kill in seconds (default 0 = disabled)
       --quota-status <file>      JSON with per-pool weeklyRemainingPct + conservePools
       --quota-aware              Assert quota-aware admission (enforced during --execute)
@@ -1196,14 +1206,14 @@ export async function runRelay(argv) {
     const budgetsWithEligibility = Object.fromEntries(
       Object.entries(budgets).map(([pool, b]) => [
         pool,
-        { ...b, eligible: Boolean(b.admitted && (!b.conserve || opts.allowConserve)) }
+        { ...b, eligible: Boolean(b.admitted) }
       ])
     )
     if (opts.json) {
-      process.stdout.write(`${JSON.stringify({ ok: true, mode: 'quota-status', source: statusInfo.source || 'sqlite', allowConserve: Boolean(opts.allowConserve), budgets: budgetsWithEligibility }, null, 2)}\n`)
+      process.stdout.write(`${JSON.stringify({ ok: true, mode: 'quota-status', source: statusInfo.source || 'sqlite', allowConserve: false, scheduling: 'round_robin_availability_first', budgets: budgetsWithEligibility }, null, 2)}\n`)
     } else {
       const lines = [
-        `swarm relay quota-status (source=${statusInfo.source || 'sqlite'} | 5h window + live weekly/CONSERVE admission):`,
+        `swarm relay quota-status (source=${statusInfo.source || 'sqlite'} | 5h window + provider availability/reset admission):`,
         ...Object.values(budgetsWithEligibility).map((b) => formatQuotaStatusLine(b))
       ]
       process.stdout.write(`${lines.join('\n')}\n`)
@@ -1246,18 +1256,14 @@ export async function runRelay(argv) {
     if (opts.json) {
       process.stdout.write(`${JSON.stringify({ ok: true, mode: 'dry-run', executed: false, startedAt, quotaAware: Boolean(opts.quotaAware), schedulePath, plan }, null, 2)}\n`)
     } else {
-      let copilotSeen = 0
       const lines = [
         `relay plan (dry-run): mode=${plan.mode} windows=${plan.windows} rounds=${plan.rounds} siblings=${plan.siblings.join('->')}${opts.quotaAware ? ' quotaAware=yes' : ''}`,
         `window=${plan.softWindowSec}s noHardKill=${plan.noHardKill} stallKillSec=${opts.stallKillSec} execution=${plan.execution} report_dir=${plan.reportDir}`,
         ...plan.assignments.map((a) => {
           const tags = []
           if (a.pool === 'github-copilot') {
-            copilotSeen += 1
             // Runtime admission caps copilot at 1 call / 5h; later nominal slots are substituted.
-            if (copilotSeen > 1) tags.push('cap-gated <=1 copilot/5h')
           }
-          if (a.conserve && !opts.allowConserve) tags.push('conserve-excluded')
           return `  w${a.window} r${a.round} [${a.job}] ${a.sibling} (${a.pool})${tags.length ? ` [${tags.join(', ')}]` : ''} -> ${a.reportPath}`
         }),
         `summary -> ${plan.summaryReportPath}`,
@@ -1364,7 +1370,7 @@ export async function runRelay(argv) {
       return { ok: false, mode: 'execute', executed: false, stopReason: 'incomplete_work_item_binding' }
     }
     const cwd = resolve(new URL('..', import.meta.url).pathname)
-    const headRes = spawnSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' })
+    const headRes = spawnSync('git', safeGitArgs(cwd, ['rev-parse', 'HEAD']), { cwd, encoding: 'utf8' })
     const headSha = String(headRes.stdout || '').trim() || null
     const workItem = readWorkItem(workItemRegistryDir, opts.workItemId)
     if (!workItem) {
@@ -1399,13 +1405,13 @@ export async function runRelay(argv) {
 
   const cwd = resolve(new URL('..', import.meta.url).pathname)
   const { quota, conservePools } = readQuotaStatus(opts.quotaStatus)
-  const budgets = loadPoolBudgets({
+  let budgets = loadPoolBudgets({
     countCalls: (pool) => countPoolCallsInWindow(stateDir, pool),
     quota,
     conservePools
   })
 
-  // Phase 3 horizon: 5h cap, pulled earlier only by pools that actually have a 5h cap.
+  // Phase 3 run horizon; provider quota resets affect pool eligibility, not a synthetic call cap.
   const horizonDeadlineMs = computeHorizonDeadlineMs({
     relayStartMs,
     maxHorizonMs: positiveInt(opts.horizonMs, DEFAULT_HORIZON_MS, 'horizonMs'),
@@ -1425,6 +1431,8 @@ export async function runRelay(argv) {
   // (slot keys are positional; a different roster must not inherit sessions).
   const persistedRing = readRingState(opts.ringStateDir)
   inheritPersistedSessions(ringState, persistedRing)
+  // Preserve pool-level fairness across relay restarts, independently of sibling slots.
+  let lastPool = persistedRing?.lastPool || persistedRing?.slots?.[persistedRing.activeSlot]?.pool || null
   // A stale, unfinished ledger from a crashed/killed run would trip the CAS guard
   // (different runId, higher disk generation). Supersede it: claim its generation
   // so this run's writes win, but only when it has been quiet long enough that it
@@ -1452,6 +1460,14 @@ export async function runRelay(argv) {
   // each round start, removed before W5 publish, and removed again on error/exit.
   try {
   for (let index = 0; index < totalWindows; index += 1) {
+    if (index > 0) {
+      if (existsSync(plan.killSwitchFile)) {
+        stopReason = 'kill_switch_armed'
+        break
+      }
+      const handoffMs = Number(process.env.SWARM_POOL_HANDOFF_MS ?? POOL_HANDOFF_DELAY_MS)
+      if (Number.isFinite(handoffMs) && handoffMs > 0) await delay(handoffMs)
+    }
     if (index % plan.siblings.length === 0) {
       roundBase = roundBaseSha(cwd)
       // Pre-round baseline: snapshot anything already dirty so a later REJECT can restore it,
@@ -1478,9 +1494,17 @@ export async function runRelay(argv) {
       break
     }
 
+    // Refresh provider observations every turn so recovered/reset pools rejoin immediately.
+    const latestQuota = readQuotaStatus(opts.quotaStatus)
+    budgets = loadPoolBudgets({
+      countCalls: (pool) => countPoolCallsInWindow(stateDir, pool),
+      quota: latestQuota.quota,
+      conservePools: []
+    })
     const assignment = buildAssignment({
       list: plan.siblings, index, dir: plan.reportDir, planMode: plan.mode,
       softSec: plan.softWindowSec, models: plan.modelMap, allowConserve: opts.allowConserve,
+      lastPool,
       stamp: plan.runIdShort
     })
     const choice = selectSlot({
@@ -1493,7 +1517,8 @@ export async function runRelay(argv) {
       maxConserveWindows: nonNegativeInt(opts.maxConserveWindows, DEFAULT_MAX_CONSERVE_WINDOWS, 'maxConserveWindows'),
       conserveWindowsUsed,
       backoff,
-      nowMs: Date.now()
+      nowMs: Date.now(),
+      lastPool
     })
     // gemini-api primary model: durable per-window round-robin across the Free-tier
     // roster. Persisted in stateDir so restarts continue the cycle (no pile-up on
@@ -1508,14 +1533,16 @@ export async function runRelay(argv) {
     if (!choice.admitted) {
       windows.push({
         window: assignment.window, round: assignment.round, sibling: assignment.sibling,
-        job: assignment.job, status: 'deferred_quota', reason: choice.reason, elapsedMs: 0, hardKilled: false
+        job: assignment.job, status: 'deferred_quota', reason: choice.reason, nextEligibleAt: choice.nextEligibleAt || null, elapsedMs: 0, hardKilled: false
       })
       stopReason = 'quota_exhausted'
       break
     }
 
+    lastPool = choice.pool || lastPool
     const windowStartedAt = new Date().toISOString()
     const windowStartMs = Date.now()
+    const poolTurnDeadlineMs = windowStartMs + MAX_POOL_TURN_MS
     const deadlineMs = windowStartMs + plan.softWindowSec * 1000
     // $0 pre-pack for W4: the single-shot review CLI has no file tools, so give it the
     // actual diff, parent findings summary and deterministic gates inline.
@@ -1562,16 +1589,6 @@ export async function runRelay(argv) {
       slot: ringState?.slots?.[assignment.siblingSlot] || null,
       nowIso: windowStartedAt
     })
-    const elapsedInRelayMs = Math.max(0, Date.now() - relayStartMs)
-    if (elapsedInRelayMs >= LANE_ROTATION_INTERVAL_MS && choice.pool) {
-      const sliced = selectLanePoolForTimeSlice(choice.pool, { elapsedMs: elapsedInRelayMs, budgets })
-      if (sliced && sliced.pool !== choice.pool) {
-        choice.pool = sliced.pool
-        choice.sibling = sliced.sibling
-        if (sliced.model) choice.model = sliced.model
-        entry.timeSliceRotation = { elapsedMs: elapsedInRelayMs, rotatedToPool: sliced.pool, sibling: sliced.sibling }
-      }
-    }
     const { command, args } = buildSiblingCommand(choice.sibling, { prompt, model: choice.model, cwd, readOnly: readOnlyWindow, usageJson: usageJsonWindow, resumeSessionId })
     const attemptUsage = (sibling, res) => (sibling === 'opencode' ? parseOpencodeUsage(res?.stdout) : null)
     // Defense in depth: a publish sibling that self-invokes `swarm checkpoint` is bound
@@ -1610,7 +1627,7 @@ export async function runRelay(argv) {
       }
       subTurnsExecuted += 1
       res = await runChild({
-        command, args, cwd, stallKillSec: opts.stallKillSec, windowStartMs,
+        command, args, cwd, stallKillSec: opts.stallKillSec, windowStartMs, turnDeadlineMs: poolTurnDeadlineMs,
         horizonDeadlineMs: opts.clampToHorizon ? horizonDeadlineMs : null,
         // --json output must stay machine-readable; a sibling's raw stdout is persisted as
         // findings instead of being echoed onto the relay's stdout (#207).
@@ -1664,6 +1681,7 @@ export async function runRelay(argv) {
       subTurnsStoppedByBudget,
       hardKilled: res.stallKilled === true,
       killedByStallGuard: res.stallKilled === true,
+      terminationReason: res.terminationReason || null,
       exitCode,
       signal: res.signal || null,
       status: resolveWindowStatus({ error: res.error, stallKilled: res.stallKilled === true, exitCode, findingsWritten }),
@@ -1684,6 +1702,7 @@ export async function runRelay(argv) {
       model: choice.model, pool: choice.pool, findingsPath: assignment.findingsPath
     })
     ringState.conserveWindowsUsed = conserveWindowsUsed
+    ringState.lastPool = lastPool
     writeRingState(opts.ringStateDir, ringState)
 
     windows.push(entry)
@@ -1892,12 +1911,12 @@ export async function runRelay(argv) {
         usage: attemptUsage(choice.sibling, res)
       })
 
-      // Exactly ONE alternate gemini-api model per window, then straight to hermes.
+      // Retry at most one alternate model within the same pool; other pools get their normal next turn.
       if (choice.sibling === 'gemini-api') {
         const altModel = rotation ? rotation.alternateModel : alternateModelForPrimary(choice.model)
         const altCmd = buildSiblingCommand('gemini-api', { prompt, model: altModel })
         const altRes = await runChild({
-          command: altCmd.command, args: altCmd.args, cwd, stallKillSec: opts.stallKillSec, windowStartMs: Date.now(),
+          command: altCmd.command, args: altCmd.args, cwd, stallKillSec: opts.stallKillSec, windowStartMs: Date.now(), turnDeadlineMs: poolTurnDeadlineMs,
           horizonDeadlineMs: opts.clampToHorizon ? horizonDeadlineMs : null,
           echoStdout: !opts.json,
           env: { ...childEnvBase }
@@ -1925,6 +1944,95 @@ export async function runRelay(argv) {
         })
       }
 
+      if (choice.sibling === 'agy') {
+        const primaryFailureClass = classifyFailure({ exitCode, stderr: res.stderr || '', stdout: res.stdout || '' })
+        const primaryRetryEligible = !res.error && isEligibleAgyModelRetry({
+          failureClass: primaryFailureClass,
+          stderr: res.stderr || '',
+          stdout: res.stdout || '',
+          model: windowTelemetry.primaryModel
+        })
+        const fallbackModels = primaryRetryEligible
+          ? agyFallbackModelsForPool(choice.pool, windowTelemetry.primaryModel).slice(0, 2)
+          : []
+        entry.modelRetryDecision = {
+          eligible: fallbackModels.length > 0,
+          failureClass: primaryFailureClass,
+          reason: res.error
+            ? 'spawn_error'
+            : !primaryRetryEligible
+              ? 'failure_not_proven_model_scoped'
+              : fallbackModels.length
+                ? 'model_scoped_failure'
+                : 'no_same_pool_alternates'
+        }
+        let agyRecovered = false
+        for (let retryIndex = 0; retryIndex < fallbackModels.length; retryIndex += 1) {
+          const altModel = fallbackModels[retryIndex]
+          const altCmd = buildSiblingCommand('agy', {
+            prompt,
+            model: altModel,
+            cwd,
+            readOnly: readOnlyWindow
+          })
+          const altRes = await runChild({
+            command: altCmd.command, args: altCmd.args, cwd, stallKillSec: opts.stallKillSec, windowStartMs: Date.now(), turnDeadlineMs: poolTurnDeadlineMs,
+            horizonDeadlineMs: opts.clampToHorizon ? horizonDeadlineMs : null,
+            echoStdout: !opts.json,
+            env: { ...childEnvBase }
+          })
+          const altCode = typeof altRes.status === 'number' ? altRes.status : null
+          if (!altRes.error && altCode === 0) {
+            windowTelemetry.answeredModel = altModel
+            recordAttempt({ model: altModel, status: 'ok', exitCode: 0, signal: altRes.signal || null })
+            entry.status = 'ok_after_model_retry'
+            entry.modelRetry = {
+              primaryModel: windowTelemetry.primaryModel,
+              alternateModel: altModel,
+              attempts: windowTelemetry.attemptedModels.map((a) => ({ ...a }))
+            }
+            flushWindowReport()
+            agyRecovered = true
+            break
+          }
+          recordAttempt({
+            model: altModel,
+            status: `exit_${altCode ?? 'null'}`,
+            exitCode: altCode,
+            signal: altRes.signal || null,
+            error: altRes.error ? String(altRes.error.code || altRes.error.message) : null,
+            res: altRes
+          })
+
+          // A retry chain remains model-scoped at every hop. Do not spend another
+          // sibling model after an alternate reports auth, invalid-request, generic
+          // transient, or shared-pool quota failure.
+          if (retryIndex < fallbackModels.length - 1) {
+            const alternateFailureClass = classifyFailure({
+              exitCode: altCode,
+              stderr: altRes.stderr || '',
+              stdout: altRes.stdout || ''
+            })
+            const nextRetryEligible = !altRes.error && isEligibleAgyModelRetry({
+              failureClass: alternateFailureClass,
+              stderr: altRes.stderr || '',
+              stdout: altRes.stdout || '',
+              model: altModel
+            })
+            if (!nextRetryEligible) {
+              entry.modelRetryDecision = {
+                ...entry.modelRetryDecision,
+                stoppedAfterModel: altModel,
+                nextRetryFailureClass: alternateFailureClass,
+                nextRetryReason: altRes.error ? 'spawn_error' : 'alternate_failure_not_proven_model_scoped'
+              }
+              break
+            }
+          }
+        }
+        if (agyRecovered) continue
+      }
+
       if (choice.sibling === 'opencode') {
         const fallbackModels = opencodeFallbackModelsForPool(choice.pool, windowTelemetry.primaryModel).slice(0, 2)
         let opencodeRecovered = false
@@ -1938,7 +2046,7 @@ export async function runRelay(argv) {
             resumeSessionId
           })
           const altRes = await runChild({
-            command: altCmd.command, args: altCmd.args, cwd, stallKillSec: opts.stallKillSec, windowStartMs: Date.now(),
+            command: altCmd.command, args: altCmd.args, cwd, stallKillSec: opts.stallKillSec, windowStartMs: Date.now(), turnDeadlineMs: poolTurnDeadlineMs,
             horizonDeadlineMs: opts.clampToHorizon ? horizonDeadlineMs : null,
             echoStdout: !opts.json,
             env: { ...childEnvBase }
@@ -1969,105 +2077,11 @@ export async function runRelay(argv) {
         }
         if (opencodeRecovered) continue
 
-        // Cross-pool opencode-console-* failover (distinct daily quotas, same sessionId) before hermes/direct.
-        const crossPools = opencodeCrossPoolFailovers(choice.pool, budgets).slice(0, 2)
-        for (const alt of crossPools) {
-          const altCmd = buildSiblingCommand('opencode', {
-            prompt,
-            model: alt.model,
-            cwd,
-            readOnly: readOnlyWindow,
-            usageJson: usageJsonWindow,
-            resumeSessionId
-          })
-          const altRes = await runChild({
-            command: altCmd.command, args: altCmd.args, cwd, stallKillSec: opts.stallKillSec, windowStartMs: Date.now(),
-            horizonDeadlineMs: opts.clampToHorizon ? horizonDeadlineMs : null,
-            echoStdout: !opts.json,
-            env: { ...childEnvBase }
-          })
-          const altCode = typeof altRes.status === 'number' ? altRes.status : null
-          if (!altRes.error && altCode === 0) {
-            windowTelemetry.answeredModel = alt.model
-            recordAttempt({ model: alt.model, status: 'ok', exitCode: 0, signal: altRes.signal || null, usage: attemptUsage('opencode', altRes) })
-            entry.status = 'ok_after_opencode_pool_failover'
-            entry.opencodePoolFailover = {
-              fromPool: choice.pool,
-              toPool: alt.pool,
-              model: alt.model,
-              reusedSessionId: resumeSessionId || null
-            }
-            flushWindowReport()
-            opencodeRecovered = true
-            break
-          }
-          recordAttempt({
-            model: alt.model,
-            status: `exit_${altCode ?? 'null'}`,
-            exitCode: altCode,
-            signal: altRes.signal || null,
-            error: altRes.error ? String(altRes.error.code || altRes.error.message) : null,
-            res: altRes,
-            usage: attemptUsage('opencode', altRes)
-          })
-        }
         if (opencodeRecovered) continue
       }
 
-      // Self-healing failover: Lane 2 circular ring (cline-free -> nous-hermes-free -> kilo-gateway -> gemini-api-key -> cloudflare-workers-ai -> cline-free),
-      // preserving gemini-api -> hermes immediate fallback for existing gemini-api rotation guarantees.
-      const lane4Pools = new Set(['mistral-vibe', 'codex-exec', 'openai-codex', 'github-copilot'])
-      const lane4Next = lane4Pools.has(choice.pool)
-        ? lane4FailoverForPool(choice.pool, budgets)[0] || null
-        : null
-      const lane3Next = (choice.pool === 'agy-gemini' || choice.pool === 'agy-claude-gpt')
-        ? lane3FailoverForPool(choice.pool, budgets)[0] || null
-        : null
-      const lane2Next = lane4Next || lane3Next || (choice.sibling === 'gemini-api'
-        ? { pool: 'nous-hermes-free', sibling: 'hermes' }
-        : (lane2FailoverForPool(choice.pool, budgets)[0] || { pool: 'nous-hermes-free', sibling: 'hermes' }))
-      const fallbackSibling = lane2Next.sibling
-      const fbPool = lane2Next.pool || poolForSibling(fallbackSibling)
-      const fbCmd = buildSiblingCommand(fallbackSibling, { prompt })
-      const fbStartMs = Date.now()
-      const fbRes = await runChild({
-        command: fbCmd.command, args: fbCmd.args, cwd, stallKillSec: opts.stallKillSec, windowStartMs: fbStartMs,
-        horizonDeadlineMs: opts.clampToHorizon ? horizonDeadlineMs : null,
-        env: { ...childEnvBase, SWARM_RELAY_FALLBACK_FROM: choice.sibling }
-      })
-      const fbCode = typeof fbRes.status === 'number' ? fbRes.status : null
-      // Account the call against the pool that actually ran, and attribute the slot to it.
-      const fbFailureClass = classifyFailure({ exitCode: fbCode, stderr: fbRes.stderr || '', stdout: fbRes.stdout || '' })
-      recordPoolCall(stateDir, {
-        quotaPool: fbPool,
-        taskId: `relay-w${assignment.window}`,
-        status: !fbRes.error && fbCode === 0 ? 'ok' : `exit_${fbCode ?? 'null'}`,
-        lease: quotaLedgerLease(),
-        ...(fbFailureClass ? { failureClass: fbFailureClass, stderrTail: classifyFailureTail({ exitCode: fbCode, stderr: fbRes.stderr || '', stdout: fbRes.stdout || '' }) } : {})
-      })
-      ringState.slots[assignment.siblingSlot] = {
-        ...(ringState.slots[assignment.siblingSlot] || {}),
-        cli: fallbackSibling,
-        pool: fbPool,
-        model: null,
-        findingsPath: assignment.findingsPath
-      }
-      ringState.activeSlot = assignment.siblingSlot
-      ringState.updatedAt = new Date().toISOString()
-      writeRingState(opts.ringStateDir, ringState)
-      entry.failover = {
-        fallbackSibling,
-        pool: fbPool,
-        elapsedMs: fbRes.elapsedMs,
-        exitCode: fbCode,
-        killedByStallGuard: fbRes.stallKilled === true,
-        status: !fbRes.error && fbCode === 0 ? 'ok' : 'failed'
-      }
-      if (entry.failover.status === 'ok') {
-        entry.status = 'ok_after_failover'
-        flushWindowReport()
-        continue
-      }
+      // No cross-pool fallback chain within a turn. The failed pool is
+      // recorded/backed off; the next eligible pool receives the next ring turn.
       stopReason = 'sibling_failed'
       flushWindowReport()
     }

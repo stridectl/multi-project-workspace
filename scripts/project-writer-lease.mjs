@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { safeGitArgs } from '../apps/api/src/gitSafe.js'
 import { resolveDefaultProject } from './env.mjs'
 // Local-only CLI for project-wide fenced writer leases. No provider or network calls.
 import { execFileSync } from 'node:child_process'
@@ -179,8 +180,8 @@ async function runCli() {
       }
       const repositories = repoRows.map((r) => ({
         ...r,
-        branch: execFileSync('git', ['-C', r.rootPath, 'branch', '--show-current'], { encoding: 'utf8' }).trim(),
-        headCommit: execFileSync('git', ['-C', r.rootPath, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+        branch: execFileSync('git', safeGitArgs(r.rootPath, ['branch', '--show-current']), { encoding: 'utf8' }).trim(),
+        headCommit: execFileSync('git', safeGitArgs(r.rootPath, ['rev-parse', 'HEAD']), { encoding: 'utf8' }).trim()
       }))
       const files = parseTaskAllowlistLines(task.relevant_files, repositories, { taskId })
       const lease = leases.acquire({

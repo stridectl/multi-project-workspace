@@ -1183,4 +1183,67 @@ export function runMigrations(connection, { rootDir, databasePath, defaultDataba
       BEFORE DELETE ON case_events
       BEGIN SELECT RAISE(ABORT, 'case events are append-only'); END;
   `)
+
+  // Bidirectional case/task lifecycle provenance. These records describe
+  // relationships and conversions; they never grant execution authority and
+  // never replace the governed case_promotions ledger.
+  connection.exec(`
+    CREATE TABLE IF NOT EXISTS case_task_links (
+      link_id TEXT PRIMARY KEY,
+      case_id TEXT NOT NULL REFERENCES cases(case_id) ON DELETE RESTRICT,
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+      direction TEXT NOT NULL CHECK(direction IN ('case_to_task','task_to_case')),
+      relation_type TEXT NOT NULL CHECK(relation_type IN (
+        'implementation','prerequisite','follow_up','planning','supporting',
+        'parent_task','child_task','context_only','task_demoted_to_case'
+      )),
+      provenance_kind TEXT NOT NULL CHECK(provenance_kind IN ('contemporaneous','retrospective')),
+      case_project_id TEXT NOT NULL,
+      task_project TEXT NOT NULL,
+      case_version INTEGER NOT NULL CHECK(case_version >= 1),
+      selected_option_key TEXT,
+      decision_authorization_ref TEXT,
+      recording_authorization_ref TEXT NOT NULL CHECK(length(trim(recording_authorization_ref)) BETWEEN 1 AND 500),
+      evidence_refs_json TEXT NOT NULL CHECK(json_valid(evidence_refs_json)),
+      evidence_sha256 TEXT NOT NULL CHECK(length(evidence_sha256) = 64 AND NOT (evidence_sha256 GLOB '*[^0-9a-f]*')),
+      request_sha256 TEXT NOT NULL CHECK(length(request_sha256) = 64 AND NOT (request_sha256 GLOB '*[^0-9a-f]*')),
+      recorded_by TEXT NOT NULL CHECK(length(trim(recorded_by)) BETWEEN 1 AND 100),
+      recorded_at TEXT NOT NULL,
+      idempotency_key TEXT NOT NULL UNIQUE CHECK(length(trim(idempotency_key)) BETWEEN 1 AND 128),
+      CHECK(case_project_id = task_project),
+      UNIQUE(case_id, task_id, direction, relation_type)
+    );
+    CREATE INDEX IF NOT EXISTS idx_case_task_links_case
+      ON case_task_links(case_id, recorded_at, link_id);
+    CREATE INDEX IF NOT EXISTS idx_case_task_links_task
+      ON case_task_links(task_id, recorded_at, link_id);
+
+    CREATE TABLE IF NOT EXISTS case_task_link_events (
+      event_id TEXT PRIMARY KEY,
+      link_id TEXT NOT NULL REFERENCES case_task_links(link_id) ON DELETE RESTRICT,
+      event_type TEXT NOT NULL CHECK(event_type IN ('asserted','confirmed','disputed','revoked','superseded')),
+      actor_id TEXT NOT NULL CHECK(length(trim(actor_id)) BETWEEN 1 AND 100),
+      actor_role TEXT NOT NULL CHECK(actor_role IN ('operator','assistant','reviewer','auditor','system')),
+      authorization_ref TEXT NOT NULL CHECK(length(trim(authorization_ref)) BETWEEN 1 AND 500),
+      idempotency_key TEXT NOT NULL UNIQUE CHECK(length(trim(idempotency_key)) BETWEEN 1 AND 128),
+      payload_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(payload_json)),
+      previous_event_sha256 TEXT CHECK(previous_event_sha256 IS NULL OR (length(previous_event_sha256) = 64 AND NOT (previous_event_sha256 GLOB '*[^0-9a-f]*'))),
+      event_sha256 TEXT NOT NULL CHECK(length(event_sha256) = 64 AND NOT (event_sha256 GLOB '*[^0-9a-f]*')),
+      occurred_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_case_task_link_events_link
+      ON case_task_link_events(link_id, occurred_at, event_id);
+    CREATE TRIGGER IF NOT EXISTS trg_case_task_links_no_update
+      BEFORE UPDATE ON case_task_links
+      BEGIN SELECT RAISE(ABORT, 'case task links are append-only'); END;
+    CREATE TRIGGER IF NOT EXISTS trg_case_task_links_no_delete
+      BEFORE DELETE ON case_task_links
+      BEGIN SELECT RAISE(ABORT, 'case task links are append-only'); END;
+    CREATE TRIGGER IF NOT EXISTS trg_case_task_link_events_no_update
+      BEFORE UPDATE ON case_task_link_events
+      BEGIN SELECT RAISE(ABORT, 'case task link events are append-only'); END;
+    CREATE TRIGGER IF NOT EXISTS trg_case_task_link_events_no_delete
+      BEFORE DELETE ON case_task_link_events
+      BEGIN SELECT RAISE(ABORT, 'case task link events are append-only'); END;
+  `)
 }

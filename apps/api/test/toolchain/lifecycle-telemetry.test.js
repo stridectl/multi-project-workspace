@@ -73,7 +73,8 @@ test('#259: discover fingerprint dedupe emits duplicate_fingerprint', () => {
     })
     const candidates = discoverCandidates({
       repoDir: root,
-      seedTasks: [{ taskId: 'task-fp', priority: 'P1', costTier: 'local' }]
+      seedTasks: [{ taskId: 'task-fp', priority: 'P1', costTier: 'local' }],
+      splitBrain: false
     }).map((c) => ({ ...c, fingerprint: 'fp-259' }))
     const result = syncDiscoveredToQueue(queueDir, candidates, { apply: true, auditDir: root })
     assert.equal(result.createdCount, 0)

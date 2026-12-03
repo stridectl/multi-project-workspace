@@ -1,7 +1,13 @@
+import { accessSync, constants } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { homedir } from 'node:os'
+import { isAbsolute, join } from 'node:path'
+
 /**
- * Per-CLI headless/resume command table. FAIL-CLOSED: a CLI without a verified entry, or whose `--help`
- * does not contain every required flag, is refused. Flags were verified against local `--help` output
- * on 2026-11-20 (agy, opencode, cline, vibe, hermes). `claude`/`codex`/`copilot` are intentionally unverified.
+ * Legacy dispatch command table. FAIL-CLOSED: a CLI without a verified entry, or whose `--help`
+ * does not contain every required flag, is refused. This table remains the executor's current command path.
+ * The expanded Vibe/Copilot/Codex/Hermes capability contract lives in headless-cli-adapters.js and is
+ * not wired into dispatch until the separate HCLI-07 integration gate. Authentication/readiness is separate.
  * Resume applies only to `reuse_session` plans; `create_session` lets the CLI mint its own id.
  */
 export const CLI_VERIFIED_AT = '2026-11-20'
@@ -43,6 +49,36 @@ export const CLI_COMMAND_SPECS = Object.freeze({
     requiredFlags: ['-p', '--resume']
   }
 })
+
+/** Resolve the isolated headless OpenCode binary without consulting Desktop or HTTP services. */
+export function resolveCliBinary(cli, env = process.env) {
+  const spec = CLI_COMMAND_SPECS[cli]
+  if (!spec) return null
+  if (cli !== 'opencode') return spec.bin
+  const candidates = [
+    env.OPENCODE_BIN,
+    join(env.HOME || homedir(), '.opencode', 'bin', process.platform === 'win32' ? 'opencode.exe' : 'opencode')
+  ].filter(Boolean)
+  for (const candidate of candidates) {
+    if (!isAbsolute(candidate)) continue
+    try {
+      accessSync(candidate, constants.X_OK)
+      return candidate
+    } catch { /* try the next explicitly known headless location */ }
+  }
+  return spec.bin
+}
+
+/** Check the resolved CLI executable without starting it or contacting a provider. */
+export function isCliBinaryAvailable(cli, env = process.env) {
+  const bin = resolveCliBinary(cli, env)
+  if (!bin) return false
+  if (isAbsolute(bin)) {
+    try { accessSync(bin, constants.X_OK); return true } catch { return false }
+  }
+  const locator = process.platform === 'win32' ? 'where' : 'which'
+  return spawnSync(locator, [bin], { encoding: 'utf8', env }).status === 0
+}
 
 import { applyCompactPrefix, evaluateSessionCompaction } from './session-compactor.js'
 
@@ -89,7 +125,8 @@ export function buildCliCommand({
   agent = null,
   autoCompact = true,
   transcriptPath = null,
-  compactThresholds = undefined
+  compactThresholds = undefined,
+  env = process.env
 }) {
   const spec = CLI_COMMAND_SPECS[cli]
   if (!spec) return fail(`cli_flags_unverified:${cli}`)
@@ -150,7 +187,7 @@ export function buildCliCommand({
     default:
       return fail(`cli_flags_unverified:${cli}`)
   }
-  return { ok: true, bin: spec.bin, argv, prompt: effectivePrompt, ...(compaction ? { compaction } : {}) }
+  return { ok: true, bin: resolveCliBinary(cli, env), argv, prompt: effectivePrompt, ...(compaction ? { compaction } : {}) }
 }
 
 /** Fail-closed check of a CLI's own `--help` output for every required flag. */

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { safeGitArgs } from '../apps/api/src/gitSafe.js'
 /**
  * Zero-LLM local discovery & bounded context packer (Task #172, Week 2).
  *
@@ -15,7 +16,7 @@ export function estimateTokens(text) {
 
 function safeGit(repoDir, args) {
   try {
-    return execFileSync('git', ['-C', repoDir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).trim()
+    return execFileSync('git', safeGitArgs(repoDir, args), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).trim()
   } catch {
     return ''
   }

@@ -6,7 +6,7 @@
  * - Kill-switch check (`<stateDir>/STOP_SWARM`)
  * - Wall-clock budget (`--max-minutes`), `--max-ticks`, and consecutive-failure circuit breaker
  * - Host resource gate (SP-004) before each tick
- * - Persistent 5-hour rolling pool-call cap enforcement (`copilot=1/5h`, `agy=4/5h`)
+ * - Persistent 5-hour pool-call usage diagnostics; no synthetic per-pool call caps
  * - Periodic zero-LLM lesson sync + atomic `overnight-report.json`
  *
  * Defaults to --dry-run (safe simulation, zero LLM spawns). Pass --execute for live ticks.
@@ -16,7 +16,7 @@ import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { statePaths } from './swarm-state-paths.mjs'
 import { gatherTelemetry } from '../apps/api/src/toolchain/dispatch/host-telemetry.js'
-import { evaluateResourceGate } from '../apps/api/src/toolchain/dispatch/resource-gate.js'
+import { evaluateResourceGate, resolveGateConfig } from '../apps/api/src/toolchain/dispatch/resource-gate.js'
 import { readQueue, selectNextTask, queueStats } from '../apps/api/src/toolchain/dispatch/job-queue.js'
 import {
   evaluateOvernightGuard,
@@ -42,12 +42,13 @@ import { discoverCandidates, reconcileStaleDiscoveredTasks } from './swarm-disco
 const argv = process.argv.slice(2)
 if (argv.includes('--help') || argv.includes('-h')) {
   process.stdout.write(`Usage: node scripts/swarm-overnight.mjs [options]
-      --state-dir <dir>        Overnight state dir (ledger, STOP_SWARM, report)
+      --state-root <dir>       Canonical durable state root (leases, sessions, locks)
+      --state-dir <dir>        Overnight ledger/report directory (default: <state-root>/overnight)
       --queue-dir <dir>        Active task queue directory
       --max-ticks <n>          Max bounded ticks (default: 10)
       --max-minutes <n>        Max wall-clock minutes (default: 480)
       --max-failures <n>       Consecutive failure circuit breaker (default: 3)
-      --tick-interval-sec <n>  Delay between ticks (default: 0)
+      --tick-interval-sec <n>  Delay between pool turns (default: 60)
       --case-dir <dir>         Case registry directory for --auto-discover
       --auto-discover          Run swarm-discover --mode rediscover on idle/start
       --lesson-sync            Run swarm-lesson-sync --apply at end of run
@@ -63,21 +64,23 @@ if (argv.includes('--help') || argv.includes('-h')) {
 // #233: path defaults resolve from statePaths() at every read, so an explicit
 // --state-dir override or a changed SWARM_STATE_DIR is never frozen at load time.
 const pathOverrides = {}
+let stateRootOverride = null
+const effectiveStatePaths = () => statePaths({ ...process.env, ...(stateRootOverride ? { SWARM_STATE_DIR: stateRootOverride } : {}) })
 const opts = {
-  get stateDir() { return pathOverrides.stateDir ?? statePaths().overnightDir },
+  get stateDir() { return pathOverrides.stateDir ?? effectiveStatePaths().overnightDir },
   set stateDir(value) { pathOverrides.stateDir = value },
-  get queueDir() { return pathOverrides.queueDir ?? statePaths().queueActiveDir },
+  get queueDir() { return pathOverrides.queueDir ?? effectiveStatePaths().queueActiveDir },
   set queueDir(value) { pathOverrides.queueDir = value },
-  get caseDir() { return pathOverrides.caseDir ?? statePaths().casesDir },
+  get caseDir() { return pathOverrides.caseDir ?? effectiveStatePaths().casesDir },
   set caseDir(value) { pathOverrides.caseDir = value },
-  get registry() { return pathOverrides.registry ?? join(statePaths().sessionsDir, 'swarm-sessions.json') },
+  get registry() { return pathOverrides.registry ?? join(effectiveStatePaths().sessionsDir, 'swarm-sessions.json') },
   set registry(value) { pathOverrides.registry = value },
-  get sessionsDir() { return pathOverrides.sessionsDir ?? statePaths().sessionsDir },
+  get sessionsDir() { return pathOverrides.sessionsDir ?? effectiveStatePaths().sessionsDir },
   set sessionsDir(value) { pathOverrides.sessionsDir = value },
   maxTicks: 10,
   maxMinutes: 480,
   maxFailures: 3,
-  tickIntervalSec: 0,
+  tickIntervalSec: 60,
   autoDiscover: false,
   fullCycle: false,
   lessonSync: true,
@@ -91,6 +94,7 @@ const opts = {
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i]
   if (a === '--json') opts.json = true
+  else if (a === '--state-root') stateRootOverride = resolve(argv[++i])
   else if (a === '--execute') opts.execute = true
   else if (a === '--dry-run') opts.execute = false
   else if (a === '--auto-discover') opts.autoDiscover = true
@@ -113,7 +117,9 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--tick-interval-sec') opts.tickIntervalSec = Number(argv[++i]) || 0
 }
 
+const stateRoot = resolve(stateRootOverride || statePaths().root)
 const startedAtMs = Date.now()
+const handoffDelayMs = Number(process.env.SWARM_POOL_HANDOFF_MS ?? (opts.tickIntervalSec * 1000))
 const maxDurationMs = opts.maxMinutes * 60 * 1000
 const ticks = []
 let consecutiveFailures = 0
@@ -122,7 +128,7 @@ const repoDir = resolve(new URL('..', import.meta.url).pathname)
 const reapedEntries = []
 
 try {
-  createLeaseStore({ stateDir: opts.queueDir }).reap()
+  createLeaseStore({ stateDir: stateRoot }).reap()
 } catch {}
 
 // MC-206-LOCK-SCOPE: --execute holds the shared orchestrator lease for the whole
@@ -134,17 +140,17 @@ const overnightLeaseRunId = `overnight-${startedAtMs}`
 if (opts.execute) {
   // AUTH-001 #307: mechanical authorization pre-flight — an unauthorized actor
   // never reaches the lease. Fail-closed exit 4.
-  const authGate = entrypointAuthorizationGate({ actorId: process.env.SWARM_ACTOR_ID || null, actionClass: 'mutate', resource: '/orchestrator', env: opts.stateDir ? { ...process.env, SWARM_STATE_DIR: opts.stateDir } : process.env })
+  const authGate = entrypointAuthorizationGate({ actorId: process.env.SWARM_ACTOR_ID || null, actionClass: 'mutate', resource: '/orchestrator', env: { ...process.env, SWARM_STATE_DIR: stateRoot } })
   if (!authGate.authorized) {
     process.stderr.write(`auth denied: ${authGate.reason} actor=${authGate.actorId}\n`)
     process.exit(4)
   }
   const orchRes = acquireOrchestratorLock({
-    stateDir: statePaths().root,
+    stateDir: stateRoot,
     runId: overnightLeaseRunId,
     resource: 'orchestrator',
     holder: 'swarm-overnight',
-    auditDir: statePaths().root
+    auditDir: stateRoot
   })
   if (!orchRes.ok) {
     process.stderr.write(`swarm-overnight: ${orchRes.reason}: orchestrator held by ${orchRes.holder} runId=${orchRes.runId}\n`)
@@ -153,7 +159,7 @@ if (opts.execute) {
   overnightLease = orchRes
   const renewOrchestratorHeartbeat = setInterval(() => {
     renewOrchestratorLock({
-      stateDir: statePaths().root, runId: overnightLeaseRunId, generation: overnightLease.lock.generation,
+      stateDir: stateRoot, runId: overnightLeaseRunId, generation: overnightLease.lock.generation,
       pid: overnightLease.lock.pid, resource: 'orchestrator'
     })
   }, Math.max(60_000, Math.floor(DEFAULT_ORCHESTRATOR_LOCK_TTL_MS / 3)))
@@ -162,7 +168,7 @@ if (opts.execute) {
     if (!overnightLease) return
     try {
       releaseOrchestratorLock({
-        stateDir: statePaths().root, runId: overnightLeaseRunId, generation: overnightLease.lock.generation, resource: 'orchestrator'
+        stateDir: stateRoot, runId: overnightLeaseRunId, generation: overnightLease.lock.generation, resource: 'orchestrator'
       })
     } catch { /* already released */ }
     overnightLease = null
@@ -182,6 +188,20 @@ function reconcileStaleTasks() {
 }
 
 while (true) {
+  const preHandoffGuard = evaluateOvernightGuard({
+    stateDir: opts.stateDir,
+    startedAtMs,
+    nowMs: Date.now(),
+    ticksCompleted: ticks.length,
+    maxTicks: opts.maxTicks,
+    maxDurationMs,
+    consecutiveFailures,
+    maxConsecutiveFailures: opts.maxFailures
+  })
+  if (!preHandoffGuard.continue) { stopReason = preHandoffGuard.reason; break }
+  if (opts.execute && ticks.length > 0 && Number.isFinite(handoffDelayMs) && handoffDelayMs > 0) {
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, handoffDelayMs))
+  }
   const guard = evaluateOvernightGuard({
     stateDir: opts.stateDir,
     startedAtMs,
@@ -198,7 +218,7 @@ while (true) {
   }
 
   const telemetry = gatherTelemetry()
-  const gate = evaluateResourceGate({ telemetry, activeCount: 0, now: new Date() })
+  const gate = evaluateResourceGate({ telemetry, activeCount: 0, now: new Date(), config: resolveGateConfig({ env: process.env }) })
   if (gate.verdict !== 'admitted') {
     ticks.push({ tick: ticks.length + 1, status: 'deferred_resource_gate', reason: gate.primaryReason })
     consecutiveFailures++
@@ -235,7 +255,8 @@ while (true) {
     registry: registryObj,
     excludePools: ['local-llama-cpp'],
     allowBillablePools: Boolean(opts['allow-billable-pools']),
-    rotationIndex: ticks.length
+    rotationIndex: ticks.length,
+    lastPool: [...ticks].reverse().find((tick) => typeof tick.pool === 'string')?.pool || null
   })
   if (!poolResolution.ok) {
     ticks.push({
@@ -279,7 +300,7 @@ while (true) {
     runId: ledgerRunId,
     resource: 'quota-ledger',
     holder: 'swarm-overnight',
-    auditDir: statePaths().root
+    auditDir: stateRoot
   })
   if (!ledgerLease.ok) {
     ticks.push({
@@ -302,6 +323,8 @@ while (true) {
     process.execPath,
     [
       queueRunner,
+      '--state-dir', stateRoot,
+      '--quota-ledger-dir', opts.stateDir,
       '--queue-dir', opts.queueDir,
       '--registry', opts.registry,
       ...(opts.repository ? ['--repository', opts.repository] : []),
@@ -311,8 +334,8 @@ while (true) {
     ],
     {
       cwd: resolve(new URL('..', import.meta.url).pathname),
-      timeoutMs: 315_000,
-      env: { ...process.env, SWARM_ORCHESTRATOR_LEASE_PARENT: overnightLeaseRunId }
+      timeoutMs: 15 * 60_000,
+      env: { ...process.env, SWARM_STATE_DIR: stateRoot, SWARM_ORCHESTRATOR_LEASE_PARENT: overnightLeaseRunId, SWARM_QUOTA_LEDGER_LEASE_PARENT: ledgerRunId, SWARM_QUOTA_LEDGER_LEASE_GENERATION: String(ledgerLease.lock.generation), SWARM_QUOTA_LEDGER_LEASE_PID: String(ledgerLease.lock.pid) }
     }
   )
   const { ok, childJson } = evaluateChildExit(res)
@@ -407,6 +430,7 @@ const report = {
   autoCompact: { enabled: opts.autoCompact, results: autoCompactResults },
   selfImprove: { enabled: opts.selfImprove, staleArchived: reapedEntries, lessonsRecorded: selfImproveLessons },
   elapsedMs: Date.now() - startedAtMs,
+  paths: { stateRoot, overnightDir: opts.stateDir, queueDir: opts.queueDir },
   queueStats: queueStats(opts.queueDir),
   ticks
 }

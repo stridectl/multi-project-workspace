@@ -1,3 +1,4 @@
+import { safeGitArgs } from './gitSafe.js'
 // Objective: Compose the API application from per-domain route groups behind one public entry.
 // Requirements: Keep the createApp signature and behavior identical so index.js and the tests never know about the split; resolve the verifier, task worktrees, and MCP discovery lazily so the API works from any cwd inside the repository; turn every mutating request into a tool run.
 // Decisions: The shared context (scheduler, job store, metrics, budget) is built here and handed to each group; the repository scope is built once and shared by repositories, files, and folders so scoping cannot drift; the JSON error handler stays with the app because it is cross-group; the request-run middleware scopes an AsyncLocalStorage context with run() (never enterWith()) so events written by async handlers stamp their own request without one request overwriting another's run, and finishes the run on response finish or close; MCP discovery resolves the repository root once and passes it as the CLI cwd because the catalog is scoped to the working directory.
@@ -133,7 +134,7 @@ export function createApp(database, {
   const getVerifier = () => {
     if (verifier) return verifier
     if (resolvedVerifier === null) {
-      const root = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+      const root = execFileSync('git', safeGitArgs(process.cwd(), ['rev-parse', '--show-toplevel']), {
         cwd: process.cwd(),
         encoding: 'utf8'
       }).trim()
@@ -148,7 +149,7 @@ export function createApp(database, {
   const getTaskWorktrees = () => {
     if (taskWorktrees) return taskWorktrees
     if (resolvedTaskWorktrees === null) {
-      const root = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+      const root = execFileSync('git', safeGitArgs(process.cwd(), ['rev-parse', '--show-toplevel']), {
         cwd: process.cwd(),
         encoding: 'utf8'
       }).trim()
@@ -166,7 +167,7 @@ export function createApp(database, {
   const runMcpDiscovery = () => {
     if (mcpDiscovery) return mcpDiscovery()
     if (mcpRoot === null) {
-      mcpRoot = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+      mcpRoot = execFileSync('git', safeGitArgs(process.cwd(), ['rev-parse', '--show-toplevel']), {
         cwd: process.cwd(),
         encoding: 'utf8'
       }).trim()

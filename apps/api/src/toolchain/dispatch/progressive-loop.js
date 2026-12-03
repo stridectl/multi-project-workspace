@@ -32,6 +32,7 @@ export const FAILURE_CLASS_REMEDIATION = Object.freeze({
   legacy_cli_outcome_failed: 'pre-#278 CLI_OUTCOME_FAILED row without stderr evidence — re-run once to capture a real failure class',
   rpm_throttled: 'reduce concurrent windows or shift to an uncongested pool; do not retry immediately',
   auth_failure: 'rotate/refresh the sibling API key; verify quota status before dispatch',
+  model_unavailable: 'mark only the exact model unavailable; do not infer a shared quota reset or retry it; require fresh provider/model health before dispatch',
   transient: 'retry the same window after a short backoff; no code change expected',
   real_failure: 'inspect stderrTail in the relay report; fix the sibling command or task prompt',
   cli_outcome_failed: 'inspect stderrTail in the relay report; fix the sibling command or task prompt',

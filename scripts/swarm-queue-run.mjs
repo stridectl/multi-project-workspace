@@ -10,7 +10,7 @@
  * Explicit operator/parent runs may pass --allow-publish once checkpointed + reviewed + green CI.
  */
 import { readFileSync, existsSync, statSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { statePaths } from './swarm-state-paths.mjs'
 import { spawn } from 'node:child_process'
@@ -26,13 +26,13 @@ import {
   DEFAULT_JOB_TIMEOUT_MS,
   shouldHarvestTimeoutArtifact
 } from '../apps/api/src/toolchain/dispatch/job-queue.js'
-import { evaluateFiveHourCap } from '../apps/api/src/toolchain/dispatch/burn-rate-pacer.js'
 import { formatPlanPrompt, formatBuildPrompt, persistPlanArtifact } from '../apps/api/src/toolchain/dispatch/overnight-supervisor.js'
 import { scoreTask } from '../apps/api/src/toolchain/dispatch/task-prioritizer.js'
 import { createLeaseStore } from '../apps/api/src/toolchain/dispatch/lease-store.js'
-import { acquireOrchestratorLock, releaseOrchestratorLock } from './swarm-orchestrator-lock.mjs'
+import { acquireOrchestratorLock, releaseOrchestratorLock, orchestratorLockPath, readOrchestratorLock } from './swarm-orchestrator-lock.mjs'
 import { classifyFailure, classifyFailureTail } from './swarm-relay.mjs'
 import { entrypointAuthorizationGate } from '../apps/api/src/toolchain/dispatch/auth-authority.js'
+import { collectSwarmReadiness } from './swarm-readiness.mjs'
 
 const argv = process.argv.slice(2)
 const opts = {}
@@ -48,8 +48,53 @@ const fail = (msg) => { process.stderr.write(`swarm-queue-run: ${msg}\n`); proce
 
 // Importing the module (tests use buildFailureTelemetry) must not exit on missing args.
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-const queueDir = opts['queue-dir'] ? resolve(opts['queue-dir']) : null
-if (isMain && !queueDir) queueDir = statePaths(process.env).queueDir
+
+export function resolveQueueRunnerPaths({ stateDir: stateDirArg = null, queueDir: queueDirArg = null, quotaLedgerDir: quotaLedgerDirArg = null, env = process.env } = {}) {
+  let stateDir = resolve(String(stateDirArg || env.SWARM_STATE_DIR || env.SWARM_STATE_ROOT || statePaths(env).root))
+  const requestedQueueDir = queueDirArg ? resolve(String(queueDirArg)) : null
+  let stateDirCorrection = null
+  const isQueueActivePath = basename(stateDir) === 'active' && basename(dirname(stateDir)) === 'queue'
+  const isQueueRootPath = basename(stateDir) === 'queue'
+  const queueArgConfirmsActivePath = requestedQueueDir === stateDir
+  const queueArgConfirmsQueueRoot = requestedQueueDir === stateDir || requestedQueueDir === resolve(stateDir + '/active')
+  if (isQueueActivePath && (!requestedQueueDir || queueArgConfirmsActivePath)) {
+    const incorrect = stateDir
+    stateDir = resolve(dirname(dirname(stateDir)))
+    stateDirCorrection = { from: incorrect, to: stateDir, reason: 'state_dir_pointed_to_queue_active' }
+  } else if (isQueueRootPath && (!requestedQueueDir || queueArgConfirmsQueueRoot)) {
+    const incorrect = stateDir
+    stateDir = resolve(dirname(stateDir))
+    stateDirCorrection = { from: incorrect, to: stateDir, reason: 'state_dir_pointed_to_queue_directory' }
+  }
+  const paths = statePaths({ ...env, SWARM_STATE_DIR: stateDir })
+  const queueDir = requestedQueueDir || paths.queueActiveDir
+  const quotaLedgerDir = quotaLedgerDirArg ? resolve(String(quotaLedgerDirArg)) : paths.overnightDir
+  return { stateDir, queueDir, quotaLedgerDir, registryPath: paths.sessionsRegistryPath, stateDirCorrection }
+}
+
+const resolvedRunnerPaths = resolveQueueRunnerPaths({ stateDir: opts['state-dir'] || null, queueDir: opts['queue-dir'] || null, quotaLedgerDir: opts['quota-ledger-dir'] || null })
+const stateDir = resolvedRunnerPaths.stateDir
+const stateEnv = { ...process.env, SWARM_STATE_DIR: stateDir }
+const queueDir = resolvedRunnerPaths.queueDir
+const quotaLedgerDir = resolvedRunnerPaths.quotaLedgerDir
+const registryPath = opts.registry ? resolve(opts.registry) : resolvedRunnerPaths.registryPath
+
+/** Verify an inherited quota-ledger lease before allowing a child runner to use it. */
+export function resolveInheritedQuotaLedgerLease({ quotaLedgerDir, env = process.env } = {}) {
+  const runId = String(env.SWARM_QUOTA_LEDGER_LEASE_PARENT || '').trim()
+  if (!runId) return { ok: true, inherited: false, lock: null }
+  const generation = Number(env.SWARM_QUOTA_LEDGER_LEASE_GENERATION)
+  const pid = Number(env.SWARM_QUOTA_LEDGER_LEASE_PID)
+  const lockPath = orchestratorLockPath(quotaLedgerDir, { resource: 'quota-ledger' })
+  const lock = readOrchestratorLock(lockPath)
+  const matches = Boolean(lock)
+    && String(lock.runId) === runId
+    && Number(lock.generation) === generation
+    && Number(lock.pid) === pid
+    && String(lock.resource) === 'quota-ledger'
+  if (!matches) return { ok: false, inherited: true, reason: 'quota_ledger_parent_lease_mismatch', lockPath }
+  return { ok: true, inherited: true, lock, lockPath }
+}
 // Resolve the wrapper relative to this script's own directory, not process.cwd():
 // under `npm --workspace apps/api test` the cwd is apps/api, and a cwd-relative path
 // would spawn a missing module (exit 1 "Cannot find module") that failure telemetry
@@ -70,11 +115,13 @@ function readVerdictFile(path) {
 // SOLVE-005: a failed job must carry its provider's actual error, not a bare exit
 // code — same CLI_OUTCOME_FAILED masking that #278 fixed in the relay.
 export function buildFailureTelemetry(outcome) {
-  // job_blocked means the wrapper refused before the CLI ever ran — any stderr is
-  // the gate's own message, not provider evidence, so no failureClass is fabricated.
-  if (outcome?.status !== 'failed' || outcome?.reason === 'job_blocked' || !outcome?.result?.stderr) return {}
-  const failureClass = classifyFailure({ exitCode: 1, stderr: outcome.result.stderr || '', stdout: outcome.result.stdout || '' })
-  const stderrTail = classifyFailureTail({ exitCode: 1, stderr: outcome.result.stderr || '', stdout: outcome.result.stdout || '' })
+  // job_blocked means the wrapper refused before the CLI ever ran. Otherwise provider
+  // errors may be carried in structured stdout JSON with empty stderr (notably Hermes).
+  const stderr = String(outcome?.result?.stderr || '')
+  const stdout = String(outcome?.result?.stdout || '')
+  if (outcome?.status !== 'failed' || outcome?.reason === 'job_blocked' || (!stderr.trim() && !stdout.trim())) return {}
+  const failureClass = classifyFailure({ exitCode: 1, stderr, stdout })
+  const stderrTail = classifyFailureTail({ exitCode: 1, stderr, stdout })
   if (!failureClass) return {}
   return { failureClass, ...(stderrTail ? { stderrTail } : {}) }
 }
@@ -159,10 +206,15 @@ function runJob({ job, task, ctx }) {
       '--work-item', task.taskId,
       '--repository', repoArg,
       ...(execCwd ? ['--cwd', execCwd] : []),
-      '--state-dir', opts['state-dir'] || queueDir,
+      '--state-dir', stateDir,
       '--json'
     ]
-    if (opts.registry) args.push('--registry', resolve(opts.registry))
+    if (registryPath) args.push('--registry', registryPath)
+    // Preserve the task's explicit quota-pool attribution through the queue wrapper.
+    // Without this, swarm-run re-derives by role and can route a pinned session via
+    // another role's pool (e.g. planner -> Mistral Vibe), defeating the task pin.
+    const quotaPool = opts['quota-pool'] || task.pinned?.quotaPool || null
+    if (quotaPool) args.push('--quota-pool', quotaPool)
     if (job.type === 'plan') {
       args.push('--plan-only', '--plan-cli', ctx.cli, '--plan-prompt', formatPlanPrompt(task.taskId, ctx.prompt, { task }))
       if (ctx.model) args.push('--plan-model', ctx.model)
@@ -189,7 +241,7 @@ function runJob({ job, task, ctx }) {
       stdio: ['ignore', 'pipe', 'pipe'],
       // SOLVE-005: the wrapper must inherit the parent's orchestrator lease instead
       // of re-acquiring it (self-deadlock), mirroring the overnight->queue-run chain.
-      env: { ...process.env, SWARM_ORCHESTRATOR_LEASE_PARENT: activeOrchestratorLeaseRunId || process.env.SWARM_ORCHESTRATOR_LEASE_PARENT || '' }
+      env: { ...stateEnv, SWARM_ORCHESTRATOR_LEASE_PARENT: activeOrchestratorLeaseRunId || process.env.SWARM_ORCHESTRATOR_LEASE_PARENT || '' }
     })
     let stdout = ''
     let stderr = ''
@@ -250,13 +302,6 @@ function runJob({ job, task, ctx }) {
 }
 
 async function main() {
-  // Reap runs/slots left behind by dead pids before starting a new bounded job.
-  const leaseStateDir = opts['state-dir'] ? resolve(opts['state-dir']) : queueDir
-  try {
-    createLeaseStore({ stateDir: leaseStateDir }).reap()
-  } catch (err) {
-    process.stderr.write(`swarm-queue-run: reap warn: ${err?.message || err}\n`)
-  }
   const tasks = readQueue(queueDir)
   const lastUsedByPool = {}
   for (const t of tasks) {
@@ -267,7 +312,7 @@ async function main() {
   }
   const task = selectNextTask(tasks, { lastUsedByPool, includeReview: Boolean(opts['verdict-file']) })
   if (!task) {
-    if (opts.json) process.stdout.write(`${JSON.stringify({ tick: 'idle', stats: queueStats(queueDir) }, null, 2)}\n`)
+    if (opts.json) process.stdout.write(`${JSON.stringify({ tick: 'idle', stats: queueStats(queueDir), paths: { stateRoot: stateDir, queueDir, quotaLedgerDir, correction: resolvedRunnerPaths.stateDirCorrection } }, null, 2)}\n`)
     else process.stdout.write('queue: idle\n')
     return process.exit(0)
   }
@@ -278,15 +323,12 @@ async function main() {
     return process.exit(0)
   }
 
-  const quotaPool = opts['quota-pool'] || task.pinned?.compositeKey?.split(':')[0] || null
-  if (quotaPool) {
-    const callsInWindow = Number(opts['calls-in-window'] ?? 0)
-    const capCheck = evaluateFiveHourCap({ quotaPool, callsInWindow })
-    if (!capCheck.admitted) {
-      if (opts.json) process.stdout.write(`${JSON.stringify({ tick: 'deferred_5h_cap', taskId: task.taskId, ...capCheck }, null, 2)}\n`)
-      else process.stdout.write(`${task.taskId} deferred (${capCheck.reason}: ${quotaPool} ${callsInWindow}/${capCheck.cap})\n`)
-      return process.exit(0)
-    }
+  // Reap runs/slots left behind by dead pids before taking the bounded job lease.
+  const leaseStateDir = stateDir
+  try {
+    createLeaseStore({ stateDir: leaseStateDir }).reap()
+  } catch (err) {
+    process.stderr.write(`swarm-queue-run: reap warn: ${err?.message || err}\n`)
   }
 
   // MC-206-LOCK-SCOPE: the shared orchestrator lease fences every mutating
@@ -298,18 +340,18 @@ async function main() {
 
   // AUTH-001 #307: mechanical authorization pre-flight — an unauthorized actor
   // never reaches the lease. Fail-closed exit 4.
-  const authGate = entrypointAuthorizationGate({ actorId: process.env.SWARM_ACTOR_ID || null, actionClass: 'mutate', resource: '/orchestrator', env: opts['state-dir'] ? { ...process.env, SWARM_STATE_DIR: opts['state-dir'] } : process.env })
+  const authGate = entrypointAuthorizationGate({ actorId: process.env.SWARM_ACTOR_ID || null, actionClass: 'mutate', resource: '/orchestrator', env: stateEnv })
   if (!authGate.authorized) {
     process.stderr.write(`auth denied: ${authGate.reason} actor=${authGate.actorId}\n`)
     process.exit(4)
   }
   if (!parentLeaseRunId) {
     const orchRes = acquireOrchestratorLock({
-      stateDir: statePaths().root,
+      stateDir,
       runId: orchRunId,
       resource: 'orchestrator',
       holder: 'swarm-queue-run',
-      auditDir: statePaths().root
+      auditDir: stateDir
     })
     if (!orchRes.ok) {
       if (opts.json) {
@@ -326,7 +368,7 @@ async function main() {
     if (!orchLease) return
     try {
       releaseOrchestratorLock({
-        stateDir: statePaths().root, runId: orchRunId, generation: orchLease.lock.generation, resource: 'orchestrator'
+        stateDir, runId: orchRunId, generation: orchLease.lock.generation, resource: 'orchestrator'
       })
     } catch { /* already released */ }
     orchLease = null
@@ -338,37 +380,45 @@ async function main() {
 
   // #216: this runner mutates the job queue and drives pool spend, so it must hold the
   // quota-ledger lease for the duration of the bounded job. A live holder fails closed.
-  const ledgerRunId = `queue-run-${process.pid}-${Date.now()}`
-  const ledgerRes = acquireOrchestratorLock({
-    stateDir: leaseStateDir,
-    runId: ledgerRunId,
-    resource: 'quota-ledger',
-    holder: 'swarm-queue-run',
-    auditDir: statePaths().root
-  })
+  const inheritedLedger = resolveInheritedQuotaLedgerLease({ quotaLedgerDir })
+  const ledgerRunId = inheritedLedger.inherited
+    ? String(process.env.SWARM_QUOTA_LEDGER_LEASE_PARENT || '')
+    : 'queue-run-' + process.pid + '-' + Date.now()
+  const ledgerRes = inheritedLedger.inherited
+    ? inheritedLedger
+    : acquireOrchestratorLock({
+      stateDir: quotaLedgerDir,
+      runId: ledgerRunId,
+      resource: 'quota-ledger',
+      holder: 'swarm-queue-run',
+      auditDir: stateDir
+    })
   if (!ledgerRes.ok) {
     releaseOrchestrator()
     if (opts.json) {
-      process.stdout.write(`${JSON.stringify({ tick: 'deferred_orchestrator_lease', resource: 'quota-ledger', reason: ledgerRes.reason, holder: ledgerRes.holder, runId: ledgerRes.runId }, null, 2)}\n`)
+      process.stdout.write(JSON.stringify({ tick: 'deferred_orchestrator_lease', resource: 'quota-ledger', reason: ledgerRes.reason, holder: ledgerRes.holder || null, runId: ledgerRes.runId || null, lockPath: ledgerRes.lockPath || null }, null, 2) + '\n')
     } else {
-      process.stderr.write(`swarm-queue-run: ${ledgerRes.reason}: quota-ledger held by ${ledgerRes.holder}\n`)
+      process.stderr.write('swarm-queue-run: ' + ledgerRes.reason + ': quota-ledger\n')
     }
     process.exit(3)
   }
   const releaseLedger = () => {
+    if (ledgerRes.inherited) return
     try {
       releaseOrchestratorLock({
-        stateDir: leaseStateDir, runId: ledgerRunId, generation: ledgerRes.lock.generation, resource: 'quota-ledger'
+        stateDir: quotaLedgerDir, runId: ledgerRunId, generation: ledgerRes.lock.generation, resource: 'quota-ledger'
       })
     } catch { /* already released */ }
   }
-  process.on('exit', releaseLedger)
-  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { releaseLedger(); process.exit(130) })
+  if (!ledgerRes.inherited) {
+    process.on('exit', releaseLedger)
+    for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { releaseLedger(); process.exit(130) })
+  }
 
   const sessionId = opts.session || task.pinned?.sessionId || null
   let regSession = null
   if (sessionId && (!opts.cli && !task.pinned?.cli || !opts.provider && !task.pinned?.provider)) {
-    const regPath = opts.registry ? resolve(opts.registry) : null
+    const regPath = registryPath
     if (regPath && existsSync(regPath)) {
       try {
         const reg = JSON.parse(readFileSync(regPath, 'utf8'))
@@ -421,6 +471,25 @@ async function main() {
     }
   }
 
+  // Mandatory readiness gate: provider work is forbidden until the exact pinned
+  // CLI/session/provider/model/pool and workspace have current, consistent evidence.
+  // Orchestrator/quota leases fence this decision; no child process or queue result
+  // write occurs when blocked. Local mutation-plan simulation runs first.
+  if (!opts['dry-run'] && !['review', 'publish'].includes(job.type)) {
+    const readiness = collectSwarmReadiness({
+      task,
+      rootDir: resolveExecutionCwd(opts.repository) || process.cwd(),
+      env: stateEnv,
+      registryPath
+    })
+    if (!readiness.dispatchEligible) {
+      const result = { tick: 'readiness_blocked', taskId: task.taskId, reason: 'readiness_gate_blocked', verdict: readiness.verdict, paths: { stateRoot: stateDir, queueDir, quotaLedgerDir, correction: resolvedRunnerPaths.stateDirCorrection }, ...simTelemetry, readiness }
+      if (opts.json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+      else process.stderr.write(`swarm-queue-run: dispatch blocked by readiness gate (${readiness.blockedCount} critical checks)\n`)
+      process.exit(5)
+    }
+  }
+
   const jobStartedAtMs = Date.now()
   let outcome
   try {
@@ -462,7 +531,7 @@ async function main() {
   const written = writeTask(queueDir, next, { expectedRevision: task.queue?.revision ?? null })
 
   if (opts.json) {
-    process.stdout.write(`${JSON.stringify({ tick: 'job', taskId: task.taskId, job: job.id, type: job.type, status: outcome.status, reason: outcome.reason, priority: task.priority || null, sp009Score: Math.round(Number(scoreTask(task)) * 100) / 100, ...failureTelemetry, ...simTelemetry, state: written.state, revision: written.queue.revision }, null, 2)}\n`)
+    process.stdout.write(`${JSON.stringify({ tick: 'job', taskId: task.taskId, job: job.id, type: job.type, status: outcome.status, reason: outcome.reason, priority: task.priority || null, sp009Score: Math.round(Number(scoreTask(task)) * 100) / 100, paths: { stateRoot: stateDir, queueDir, quotaLedgerDir, correction: resolvedRunnerPaths.stateDirCorrection }, ...failureTelemetry, ...simTelemetry, state: written.state, revision: written.queue.revision }, null, 2)}\n`)
   } else {
     process.stdout.write(`${task.taskId} ${job.type} -> ${outcome.status}${outcome.reason ? ` (${outcome.reason})` : ''} [${written.state}]\n`)
   }

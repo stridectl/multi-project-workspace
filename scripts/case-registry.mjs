@@ -10,6 +10,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const DEFAULT_DATABASE = join(ROOT, 'apps', 'api', 'data', 'workspace.sqlite')
 const MAX_STDIN_BYTES = 128 * 1024
 const READ_COMMANDS = new Set(['list', 'get', 'export'])
+const POSITIONAL_TASK_COMMANDS = new Set(['demote-task'])
 const POSITIONAL_CASE_COMMANDS = new Set([
   'get', 'export', 'add-option', 'deprecate-option',
   'add-evidence', 'discuss', 'recommend', 'transition',
@@ -68,6 +69,10 @@ const COMMAND_FLAGS = Object.freeze({
   promote: {
     required: ['actor', 'role', 'authorization-ref', 'idempotency-key', 'expected-version'],
     allowed: ['actor', 'role', 'authorization-ref', 'idempotency-key', 'expected-version', 'expected-generation', 'database']
+  },
+  'demote-task': {
+    required: ['case-id', 'project', 'title', 'actor', 'role', 'authorization-ref', 'idempotency-key'],
+    allowed: ['case-id', 'project', 'title', 'actor', 'role', 'authorization-ref', 'idempotency-key', 'evidence-refs', 'database']
   }
 })
 
@@ -81,7 +86,12 @@ function parse(argv) {
 
   const options = {}
   let caseId = null
+  let taskId = null
   const args = [...rest]
+  if (POSITIONAL_TASK_COMMANDS.has(command)) {
+    taskId = args.shift()
+    if (!taskId || taskId.startsWith('--')) throw new Error('missing_argument:task_id')
+  }
   if (POSITIONAL_CASE_COMMANDS.has(command)) {
     const first = args.shift()
     if (!first || first.startsWith('--')) throw new Error('missing_argument:case_id')
@@ -106,7 +116,7 @@ function parse(argv) {
   for (const key of spec.required) {
     if (!Object.hasOwn(options, key)) throw new Error('missing_argument:--' + key)
   }
-  return { command, caseId, options }
+  return { command, caseId, taskId, options }
 }
 
 function resolveDatabase(raw) {
@@ -187,7 +197,8 @@ function usage() {
     '  node scripts/case-registry.mjs transition <case_id> --to STATUS --actor A --role R [--rationale TEXT] --expected-version V [--database PATH]',
     '  node scripts/case-registry.mjs decide <case_id> --option K --actor A --role operator --authorization-ref REF --idempotency-key KEY --expected-version V [--database PATH] < rationale.txt',
     '  node scripts/case-registry.mjs reopen <case_id> --actor A --role operator --expected-version V [--database PATH] < rationale.txt',
-    '  node scripts/case-registry.mjs promote <case_id> --actor A --role operator --authorization-ref REF --idempotency-key KEY --expected-version V [--expected-generation N] [--database PATH] < tasks.json'
+    '  node scripts/case-registry.mjs promote <case_id> --actor A --role operator --authorization-ref REF --idempotency-key KEY --expected-version V [--expected-generation N] [--database PATH] < tasks.json',
+    '  node scripts/case-registry.mjs demote-task <task_id> --case-id ID --project P --title T --actor A --role operator --authorization-ref REF --idempotency-key KEY [--evidence-refs JSON] [--database PATH] < problem-statement.txt'
   ].join('\n')
 }
 
@@ -212,7 +223,7 @@ async function runReadCommand(command, caseId, options, databasePath) {
 }
 
 async function main(argv) {
-  const { command, caseId, options } = parse(argv)
+  const { command, caseId, taskId, options } = parse(argv)
   if (command === 'help') {
     process.stdout.write(usage() + '\n')
     return
@@ -396,6 +407,21 @@ async function main(argv) {
         actorRole: options.role,
         expectedVersion: parsePositiveInt(options['expected-version'], 'case_expected_version_invalid'),
         expectedGeneration
+      })
+    } else if (command === 'demote-task') {
+      const problemStatement = await readStdinUtf8()
+      const evidenceRefs = options['evidence-refs'] ? JSON.parse(options['evidence-refs']) : []
+      result = db.demoteTaskToCase({
+        taskId: parsePositiveInt(taskId, 'case_task_link_task_id_invalid'),
+        caseId: options['case-id'],
+        projectId: options.project,
+        title: options.title,
+        problemStatement,
+        authorizationRef: options['authorization-ref'],
+        idempotencyKey: options['idempotency-key'],
+        actorId: options.actor,
+        actorRole: options.role,
+        evidenceRefs
       })
     }
     process.stdout.write(JSON.stringify(result, null, 2) + '\n')

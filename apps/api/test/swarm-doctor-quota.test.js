@@ -10,7 +10,7 @@ import { loadPoolBudgets, readLiveSqliteQuota } from '../../../scripts/swarm-quo
 // #190: `swarm doctor` must surface the relay's quota admission view without
 // duplicating the budget math (it reuses loadPoolBudgets + countPoolCallsInWindow).
 
-test('buildRelayQuotaSummary counts eligible vs CONSERVE pools and emits a greppable headline', () => {
+test('buildRelayQuotaSummary counts all provider-available pools without CONSERVE tiers', () => {
   const statusInfo = {
     ok: true,
     source: 'sqlite',
@@ -33,26 +33,26 @@ test('buildRelayQuotaSummary counts eligible vs CONSERVE pools and emits a grepp
   assert.equal(summary.schema, 'relay-quota-summary/v1')
   assert.equal(summary.ok, true)
   assert.equal(summary.source, 'sqlite')
-  // agy-gemini/claude-gpt are CONSERVE-excluded (not weekly-exhausted here).
+  // Monthly/weekly labels and ahead-of-pace conservation no longer exclude pools.
   // #205 registered cline-free / mistral-vibe / codex-exec (+3), #240 added 5 OpenCode console/vercel pools (+5),
   // graphn lane added 'graphn-ai' (+1) -> 19 pools, 16 eligible.
   // #317 audit added 'colab-free'/'kaggle-free' policy entries (+2) -> 21 pools, 18 eligible.
   // agy-argon consolidated into agy-gemini (2026-11-29) -> 20 pools, 18 eligible.
   assert.equal(summary.total, 20)
-  assert.equal(summary.eligibleCount, 18)
-  assert.equal(summary.conserveCount, 2)
+  assert.equal(summary.eligibleCount, 20)
+  assert.equal(summary.conserveCount, 0)
   assert.equal(summary.totalCalls, 14)
-  assert.match(summary.headline, /^relay_quota: 18\/20 eligible pools \(14 calls\/5h\)$/)
+  assert.match(summary.headline, /^relay_quota: 20\/20 available pools \(14 observed calls\/5h; round-robin allocation\)$/)
   // Top lanes are eligible and sorted by weekly remaining desc.
   assert.equal(summary.top.length <= 4, true)
   assert.ok(summary.top.every((b) => b.eligible))
   assert.deepEqual(
     summary.pools.filter((p) => !p.eligible).map((p) => `${p.pool}:${p.reasonCode}`).sort(),
-    ['agy-claude-gpt:conserve', 'agy-gemini:conserve']
+    []
   )
 })
 
-test('buildRelayQuotaSummary honours allowConserve and reports cap5h without a live ledger', () => {
+test('buildRelayQuotaSummary ignores legacy conserve flags and synthetic caps', () => {
   const statusInfo = { ok: true, source: 'sqlite', quota: {}, conservePools: [] }
   const budgets = loadPoolBudgets({ quota: {}, conservePools: [] })
   // Mirror loadPoolBudgets' own cap arithmetic so the injected count agrees.
@@ -67,15 +67,16 @@ test('buildRelayQuotaSummary honours allowConserve and reports cap5h without a l
     countCalls: (pool) => (pool === 'agy-gemini' ? 4 : 0)
   })
 
-  assert.equal(summary.allowConserve, true)
-  assert.match(summary.headline, /allowConserve/)
+  assert.equal(summary.allowConserve, false)
+  assert.match(summary.headline, /round-robin allocation/)
   // agy-gemini has a real 4/5h cap -> reasonCode cap5h; uncapped $0 pools stay admitted.
   // Note loadPoolBudgets already computes admitted=true for a conserve pool whose weekly
   // quota is intact, so eligibility (not admission) is what excludes it by default.
   const gemini = summary.pools.find((p) => p.pool === 'agy-gemini')
   const hermes = summary.pools.find((p) => p.pool === 'nous-hermes-free')
-  assert.equal(gemini.reasonCode, 'cap5h')
+  assert.equal(gemini.reasonCode, 'admitted')
   assert.equal(gemini.eligible, true)
+  assert.equal(gemini.cap, null)
   assert.equal(hermes.quotaAdmitted, true)
   assert.equal(hermes.cap, null)
   assert.equal(quotaReasonCode({ quotaAdmitted: true, conserve: false, callsInWindow: 0 }), 'admitted')
@@ -84,17 +85,17 @@ test('buildRelayQuotaSummary honours allowConserve and reports cap5h without a l
 test('formatRelayQuotaDoctor renders the summary line and lane lines, or an honest unavailable line', () => {
   const summary = {
     ok: true,
-    headline: 'quota: 2/10 eligible pools (3 calls/5h)',
+    headline: 'relay_quota: 2/10 available pools (3 observed calls/5h; round-robin allocation)',
     top: [
-      { pool: 'gemini-api-key', eligible: true, conserve: false, callsInWindow: 3, cap: null, weeklyRemainingPct: 42, reasonCode: 'admitted' }
+      { pool: 'gemini-api-key', eligible: true, quotaAdmitted: true, remainingPct: 42, resetAt: null }
     ]
   }
   assert.deepEqual(formatRelayQuotaDoctor(summary), [
-    'quota: 2/10 eligible pools (3 calls/5h)',
-    '  gemini-api-key: eligible=true conserve=false calls5h=3/uncapped weekly=42%'
+    'relay_quota: 2/10 available pools (3 observed calls/5h; round-robin allocation)',
+    '  gemini-api-key: eligible=true available=true remaining=42% reset=unknown'
   ])
   assert.deepEqual(formatRelayQuotaDoctor({ ...summary, top: [] }), [
-    'quota: 2/10 eligible pools (3 calls/5h)',
+    'relay_quota: 2/10 available pools (3 observed calls/5h; round-robin allocation)',
     '  (no eligible pool)'
   ])
   assert.deepEqual(formatRelayQuotaDoctor({ ok: false }), ['relay_quota: unavailable (quota store unreadable)'])
@@ -111,13 +112,13 @@ test('live quota store + doctor summary agrees with `swarm relay quota-status`',
 
   // Every pool the relay prints must appear in the doctor summary with the same verdict.
   for (const line of out.split('\n')) {
-    const m = line.match(/^\s{2}(\S+): eligible=(\w+) quotaAdmitted=(\w+) conserve=(\w+)/)
+    const m = line.match(/^\s{2}(\S+): eligible=(\w+) available=(\w+)/)
     if (!m) continue
     const pool = summary.pools.find((p) => p.pool === m[1])
     assert.ok(pool, `doctor summary missing pool ${m[1]}`)
     assert.equal(String(pool.eligible), m[2], `${m[1]} eligible`)
     assert.equal(String(pool.quotaAdmitted), m[3], `${m[1]} quotaAdmitted`)
-    assert.equal(String(pool.conserve), m[4], `${m[1]} conserve`)
+    assert.equal(String(pool.conserve), 'false')
   }
 })
 
@@ -131,9 +132,9 @@ test('swarm doctor prints a relay quota summary block', () => {
     writeFileSync(join(stateRoot, 'sessions/swarm-sessions.json'), JSON.stringify({ sessions: [] }))
     const out = execFileSync('bash', [cli, 'doctor'], { encoding: 'utf8', cwd: resolve(new URL('../../', import.meta.url).pathname), env: { ...process.env, HOME: home, SWARM_STATE_ROOT: stateRoot }, timeout: 60_000 })
     assert.match(out, /relay_quota:/)
-    assert.match(out, /eligible pools \([0-9]+ calls\/5h\)/)
+    assert.ok(out.includes('available pools (') && out.includes('round-robin allocation'))
     // The per-lane lines are the doctor's added value over the raw guardrails line.
-    assert.match(out, /\n  \S+: eligible=(true|false) conserve=(true|false) calls5h=\d+\/\S+ weekly=\d+%/)
+    assert.match(out, /\n  \S+: eligible=(true|false) available=(true|false) remaining=/)
   } finally {
     rmSync(home, { recursive: true, force: true })
   }

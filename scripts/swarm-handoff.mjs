@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { safeGitArgs } from '../apps/api/src/gitSafe.js'
 /**
  * Zero-LLM Session Handoff Card generator & reader (`swarm handoff`).
  */
@@ -56,7 +57,7 @@ if (has('--read')) {
 
 function detectHeadSha() {
   try {
-    return execFileSync('git', ['-C', mpwDir, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim()
+    return execFileSync('git', safeGitArgs(mpwDir, ['rev-parse', '--short', 'HEAD']), { encoding: 'utf8' }).trim()
   } catch {
     return 'unknown'
   }

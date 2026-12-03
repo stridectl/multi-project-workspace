@@ -49,8 +49,10 @@ export function readCases(dir = canonicalCasesDir()) {
   assertNoLegacyJsonCases(rootDir)
   const dbPath = join(rootDir, 'cases.sqlite')
   if (!existsSync(dbPath)) return []
-  const { db } = openCaseStore(rootDir)
+  const db = new DatabaseSync(dbPath, { readOnly: true })
   try {
+    const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'case_registry_records'").get()
+    if (!table) return []
     const rows = db.prepare('SELECT payload_json FROM case_registry_records ORDER BY case_id ASC').all()
     return rows.map((r) => JSON.parse(r.payload_json))
   } finally {
@@ -63,8 +65,10 @@ export function readCase(dir, id) {
   assertNoLegacyJsonCases(rootDir)
   const dbPath = join(rootDir, 'cases.sqlite')
   if (!existsSync(dbPath)) return null
-  const { db } = openCaseStore(rootDir)
+  const db = new DatabaseSync(dbPath, { readOnly: true })
   try {
+    const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'case_registry_records'").get()
+    if (!table) return null
     const row = db.prepare('SELECT payload_json FROM case_registry_records WHERE case_id = ?').get(String(id))
     return row ? JSON.parse(row.payload_json) : null
   } finally {

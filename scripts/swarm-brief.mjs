@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { safeGitArgs } from '../apps/api/src/gitSafe.js'
 /**
  * Step 1 Offload: Zero-LLM Executive Brief (`swarm brief "<goal>"`).
  *
@@ -28,7 +29,7 @@ export function buildExecutiveBrief({
 } = {}) {
   let headSha = 'unknown'
   try {
-    headSha = execFileSync('git', ['-C', mpwDir, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8', timeout: 3000 }).trim()
+    headSha = execFileSync('git', safeGitArgs(mpwDir, ['rev-parse', '--short', 'HEAD']), { encoding: 'utf8', timeout: 3000 }).trim()
   } catch {}
 
   const qDir = join(stateRoot, 'queue/active')

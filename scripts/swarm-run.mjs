@@ -155,6 +155,7 @@ async function runGate({ gate, ctx, sessionPolicy, pinned }) {
       model: sessionPolicy === 'pinned' && pinned ? (pinned.model ?? matchedPinnedSession?.model ?? gate.model) : gate.model,
       pinnedSessionId: pinned?.sessionId ?? gate.sessionId ?? null,
       quotaPool: pool,
+      provider: gate.provider ?? null,
       // pinned -> round-robin across independent pools; per-gate -> SP-005 fallback behaviour
       dispatchMode: sessionPolicy === 'pinned' ? 'round-robin' : 'fallback',
       forceRetry: opts['force-retry'] === true
@@ -328,7 +329,7 @@ async function main() {
 
     const effectivePinned = pinned || (sessionId ? { sessionId, cli, model, role: gateDef.role } : null)
     let outcome = await runGate({
-      gate: { ...gateDef, cli, model, sessionId, prompt, verdictText: opts[`${gateDef.key}-verdict`] },
+      gate: { ...gateDef, cli, model, provider: opts[`${gateDef.key}-provider`] || null, sessionId, prompt, verdictText: opts[`${gateDef.key}-verdict`] },
       ctx, sessionPolicy, pinned: effectivePinned
     })
     const gateName = gateDef.key

@@ -16,6 +16,7 @@ import {
   fingerprintPromotionPayload,
   normalizePromotionPayload
 } from '../src/db/cases.js'
+import { createCaseTaskLinkWriter } from '../src/db/caseTaskLinks.js'
 import { assertSchema, validateSchema } from '../../../scripts/workspace-schema.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -60,6 +61,7 @@ function setupFixture({ generation = 45, activeLease = false } = {}) {
   const store = createCasesStore(db.db, {
     tasks: db,
     registerTaskAtCurrentGeneration: db.registerTaskAtCurrentGeneration,
+    recordCaseTaskLink: createCaseTaskLinkWriter(db.db, { clock: () => FIXED_CLOCK_MS }),
     clock: () => FIXED_CLOCK_MS
   })
   return {
@@ -1252,4 +1254,28 @@ test('CLI end-to-end: standalone case-registry.mjs workflow, --verify-file, read
 // Sanity guard: production database integrity and repo paths remain untouched by tests.
 test('regression sanity check: canonicalSerializer handles nested key ordering cleanly', () => {
   assert.equal(canonicalSerializeJson({ z: 1, a: { d: 2, b: [3, { y: 1, x: 2 }] } }), '{"a":{"b":[3,{"x":2,"y":1}],"d":2},"z":1}')
+})
+
+
+test('CLI demote-task creates a linked decision case without changing the source task', () => {
+  const f = setupFixture()
+  try {
+    const source = f.db.createTask({ title: 'Completed implementation needing a decision', project: 'workspace' })
+    const before = f.db.getTask(source.id)
+    const res = runCli(f.databasePath, [
+      'demote-task', String(source.id),
+      '--case-id', 'CLI-C-901', '--project', 'workspace', '--title', 'Review implementation direction',
+      '--actor', 'sunil', '--role', 'operator', '--authorization-ref', 'auth:cli-demote-901',
+      '--idempotency-key', 'cli-demote-901'
+    ], 'Determine whether the implementation should be extended or replaced.')
+    assert.equal(res.status, 0, res.stderr)
+    const output = JSON.parse(res.stdout)
+    assert.equal(output.case.case_id, 'CLI-C-901')
+    assert.equal(output.case.status, 'open')
+    assert.equal(output.replayed, false)
+    const links = f.db.listTaskCaseLinks(source.id)
+    assert.equal(links.length, 1)
+    assert.equal(links[0].caseId, 'CLI-C-901')
+    assert.deepEqual(f.db.getTask(source.id), before)
+  } finally { f.close() }
 })

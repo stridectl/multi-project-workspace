@@ -1,3 +1,4 @@
+import { safeGitArgs } from '../../gitSafe.js'
 /**
  * Lightweight zero-dependency tool-calling loop (<30 MB RAM) for direct HTTP/CLI
  * endpoints (cloudflare-workers-ai, vercel-ai-gateway, llm7, local-llama, colab, kaggle).
@@ -70,7 +71,7 @@ export function executeToolCall({ tool, args }, { repoDir = process.cwd(), allow
     const q = String(args.query || '').trim()
     if (!q) return { ok: false, error: 'query_required' }
     try {
-      const out = execFileSync('git', ['-C', resolve(repoDir), 'grep', '-n', '-I', '--max-count', '5', q], {
+      const out = execFileSync('git', safeGitArgs(repoDir, ['grep', '-n', '-I', '--max-count', '5', q]), {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'],
         timeout: 5000

@@ -5,6 +5,7 @@
 // Important Context: User file. Composed into createDatabase; never grants execution authority or acquires writer leases.
 // Work State: Phase 1 implementation under frozen Case Registry Design Contract v1.0 + C5 Addendum.
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
+import { fingerprintCaseTaskLinkRequest } from './caseTaskLinks.js'
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 
@@ -284,7 +285,7 @@ export function fingerprintPromotionPayload(normalizedPayload) {
   return { canonicalJson, canonicalBytes, sha256 }
 }
 
-export function createCasesStore(connection, { tasks, registerTaskAtCurrentGeneration, clock = () => Date.now() } = {}) {
+export function createCasesStore(connection, { tasks, registerTaskAtCurrentGeneration, recordCaseTaskLink, clock = () => Date.now() } = {}) {
   const statements = new Map()
   const prep = (_key, sql) => {
     let stmt = statements.get(sql)
@@ -1045,6 +1046,37 @@ export function createCasesStore(connection, { tasks, registerTaskAtCurrentGener
       if (existingBatch[0].request_sha256 !== sha256) {
         throw new Error('case_promotion_idempotency_conflict')
       }
+      if (typeof recordCaseTaskLink?.getByIdempotencyKey === 'function') {
+        const replayLinks = existingBatch.map((promotion) => {
+          const linkKey = `case-task:${createHash('sha256').update(`${idempotencyKey}:${promotion.task_index}`).digest('hex')}`
+          return { promotion, linkKey, link: recordCaseTaskLink.getByIdempotencyKey(linkKey) }
+        })
+        const linkedCount = replayLinks.filter((item) => item.link).length
+        if (linkedCount !== 0 && linkedCount !== replayLinks.length) {
+          throw new Error('case_task_link_integrity_incomplete')
+        }
+        for (const item of replayLinks) {
+          if (!item.link) continue // A pre-005 promotion is not silently backfilled on replay.
+          const linkInput = {
+            caseId: row.case_id,
+            taskId: item.promotion.task_id,
+            direction: 'case_to_task',
+            relationType: input?.relationType ?? 'implementation',
+            provenanceKind: 'contemporaneous',
+            caseProjectId: row.project_id,
+            taskProject: item.promotion.project_id,
+            caseVersion: item.link.case_version,
+            selectedOptionKey: normalized.selected_option_key,
+            decisionAuthorizationRef: row.decision_authorization_ref,
+            recordingAuthorizationRef: normalized.authorization_ref,
+            evidenceRefs: assertStringArray(input?.evidenceRefs, 'case_task_link_evidence_refs_invalid')
+          }
+          if (item.link.case_id !== row.case_id || item.link.task_id !== item.promotion.task_id ||
+              item.link.request_sha256 !== fingerprintCaseTaskLinkRequest(linkInput)) {
+            throw new Error('case_task_link_idempotency_conflict')
+          }
+        }
+      }
       return {
         ...CASE_AUTHORITY,
         case_id: row.case_id,
@@ -1202,6 +1234,26 @@ export function createCasesStore(connection, { tasks, registerTaskAtCurrentGener
         actorId,
         promotedAt
       )
+      if (typeof recordCaseTaskLink === 'function') {
+        const linkKey = `case-task:${createHash('sha256').update(`${idempotencyKey}:${entry.taskIndex}`).digest('hex')}`
+        recordCaseTaskLink({
+          caseId: row.case_id,
+          taskId: entry.taskId,
+          direction: 'case_to_task',
+          relationType: input?.relationType ?? 'implementation',
+          provenanceKind: 'contemporaneous',
+          caseProjectId: row.project_id,
+          taskProject: entry.projectId,
+          caseVersion: row.version,
+          selectedOptionKey: normalized.selected_option_key,
+          decisionAuthorizationRef: row.decision_authorization_ref,
+          recordingAuthorizationRef: normalized.authorization_ref,
+          evidenceRefs: assertStringArray(input?.evidenceRefs, 'case_task_link_evidence_refs_invalid'),
+          actorId,
+          actorRole,
+          idempotencyKey: linkKey
+        })
+      }
     }
 
     appendEvent({
@@ -1246,9 +1298,74 @@ export function createCasesStore(connection, { tasks, registerTaskAtCurrentGener
     }
   })
 
+  const demoteTaskToCaseTx = connection.transaction((input) => {
+    const taskId = input?.taskId
+    if (!Number.isSafeInteger(taskId) || taskId < 1) throw new Error('case_task_link_task_id_invalid')
+    const sourceTask = tasks?.getTask?.(taskId)
+    if (!sourceTask) throw new Error('case_task_link_task_not_found')
+    const { actorId, actorRole } = assertActor(input?.actorId, input?.actorRole)
+    if (actorRole !== 'operator') throw new Error('case_task_demotion_operator_required')
+    const authorizationRef = normalizeSingleLineTrimmed(
+      input?.authorizationRef, 'case_task_link_recording_authorization_required', 500
+    )
+    const idempotencyKey = assertSingleLineExact(
+      input?.idempotencyKey, 'case_task_link_idempotency_key_required', 128,
+      { whitespaceCode: 'case_task_link_idempotency_key_invalid' }
+    )
+    const caseId = assertValidCaseId(input?.caseId)
+    const projectId = assertSingleLineExact(input?.projectId, 'case_project_id_invalid', 100)
+    if (projectId !== sourceTask.project) throw new Error('case_task_link_cross_project_disabled')
+    const title = normalizeSingleLineTrimmed(input?.title, 'case_title_required', 200)
+    const problemStatement = assertWellFormedString(
+      input?.problemStatement, 'case_problem_statement_required'
+    ).replace(/\r\n?/g, '\n')
+    if (!problemStatement.trim() || problemStatement.length > 8000) {
+      throw new Error('case_problem_statement_required')
+    }
+    const evidenceRefs = assertStringArray(input?.evidenceRefs, 'case_task_link_evidence_refs_invalid')
+    const linkInput = {
+      caseId, taskId, direction: 'task_to_case', relationType: 'task_demoted_to_case',
+      provenanceKind: 'retrospective', caseProjectId: projectId, taskProject: sourceTask.project,
+      caseVersion: 1, selectedOptionKey: null, decisionAuthorizationRef: null,
+      recordingAuthorizationRef: authorizationRef, evidenceRefs
+    }
+    const requestSha256 = createHash('sha256').update(canonicalSerializeJson({
+      link: fingerprintCaseTaskLinkRequest(linkInput), title, problemStatement
+    })).digest('hex')
+    const existing = prep('taskDemotionByKey',
+      'SELECT * FROM case_task_links WHERE idempotency_key = ?').get(idempotencyKey)
+    if (existing) {
+      if (existing.direction !== 'task_to_case' || existing.task_id !== taskId || existing.request_sha256 !== requestSha256) {
+        throw new Error('case_task_link_idempotency_conflict')
+      }
+      return { ...CASE_AUTHORITY, case: hydrateCase(existing.case_id), source_task_id: taskId,
+        link_id: existing.link_id, replayed: true }
+    }
+    if (prep('getCaseExists', 'SELECT case_id FROM cases WHERE case_id = ?').get(caseId)) {
+      throw new Error('case_already_exists')
+    }
+    const now = new Date(clock()).toISOString()
+    prep('insertCase', `
+      INSERT INTO cases (case_id, project_id, title, problem_statement, status, version, created_at, updated_at)
+      VALUES (?, ?, ?, ?, 'open', 1, ?, ?)
+    `).run(caseId, projectId, title, problemStatement, now, now)
+    appendEvent({ caseId, eventType: 'created', fromStatus: null, toStatus: 'open',
+      actorId, actorRole, payload: { project_id: projectId, title, source_task_id: taskId,
+        lifecycle_operation: 'task_demoted_to_case' }, occurredAt: now })
+    if (typeof recordCaseTaskLink !== 'function') throw new Error('case_task_link_writer_unavailable')
+    const link = recordCaseTaskLink({
+      ...linkInput, actorId, actorRole, idempotencyKey, requestSha256
+    })
+    return { ...CASE_AUTHORITY, case: hydrateCase(caseId), source_task_id: taskId,
+      link_id: link.linkId, replayed: false }
+  })
+
   return {
     createCase(input) {
       return createCaseTx.immediate(input)
+    },
+    demoteTaskToCase(input) {
+      return demoteTaskToCaseTx.immediate(input)
     },
     listCases({ projectId, status } = {}) {
       const clauses = []

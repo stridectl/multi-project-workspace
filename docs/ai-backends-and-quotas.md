@@ -62,18 +62,30 @@ Among ready candidates, automatic selection prefers healthy models with fewer fa
 
 ---
 
-## Quota Profiles, Weekly Pacing & Fallback
+## Quota Profiles, Swarm Pool Scheduling & Fallback
 
 - **Daily, 5-Hour, Compute-Second & Weekly caps**: Set `COLAB_AI_MAX_REQUESTS_PER_DAY`, `COLAB_AI_MAX_COMPUTE_SECONDS_PER_SESSION`, `COLAB_AI_MAX_COMPUTE_SECONDS_PER_DAY`, `KAGGLE_AI_MAX_REQUESTS_PER_DAY`, `KAGGLE_AI_MAX_COMPUTE_SECONDS_PER_WEEK`, `KAGGLE_AI_MAX_COMPUTE_SECONDS_PER_DAY`, `OPENCODE_AI_MAX_REQUESTS_PER_DAY`, `AGY_AI_MAX_REQUESTS_PER_5H`, `AGY_AI_MAX_REQUESTS_PER_WEEK`, and per-pool 5-hour/weekly limits (`AGY_AI_GEMINI_MAX_REQUESTS_PER_5H`, `AGY_AI_GEMINI_MAX_TOKENS_PER_5H`, `AGY_AI_GEMINI_MAX_REQUESTS_PER_WEEK`, `AGY_AI_GEMINI_MAX_TOKENS_PER_WEEK`, `AGY_AI_CLAUDE_GPT_MAX_REQUESTS_PER_5H`, `AGY_AI_CLAUDE_GPT_MAX_TOKENS_PER_5H`, `AGY_AI_CLAUDE_GPT_MAX_REQUESTS_PER_WEEK`, `AGY_AI_CLAUDE_GPT_MAX_TOKENS_PER_WEEK`, `AGY_AI_ARGON_MAX_REQUESTS_PER_5H`, `AGY_AI_ARGON_MAX_TOKENS_PER_5H`, `AGY_AI_ARGON_MAX_REQUESTS_PER_WEEK`, `AGY_AI_ARGON_MAX_TOKENS_PER_WEEK`, etc.; persisted in SQLite `ai_quota`).
 - **Universal Prompt Cache & Audit**: Control cross-backend prompt caching with `AI_PROMPT_CACHE`, `AI_PROMPT_CACHE_TTL_MS`, and `AI_PROMPT_CACHE_MAX_ENTRIES`, and write structured request/response audit logs via `AI_AUDIT_DIR` (or `AGY_AI_AUDIT_DIR` / `COLAB_AI_AUDIT_DIR`).
-- **Cross-Window Weekly Pacing, 5-Hour Arbitrage & Tiering**:
-  - `modelBudget` tracks elapsed week fraction vs. consumed weekly fraction (`targetAllowance = min(1, max(0.05, elapsedFraction) + 0.15)`), including synced exact reset windows (`SYNCED_WEEK_RESET_POLICY`) when calibrated via `./workspace ai quota sync`, surfacing `pacedHeadroom` and `pacing.aheadOfPace` so weekly pools that burn ahead of schedule automatically yield to renewable pools rather than exhausting early in the week.
-  - When a pool is on pace weekly and still has a harvestable renewable 5-hour session window (`>20%` session remaining, `harvestableSession = true`), `modelBudget` preserves `pacedHeadroom` and `providerQuota` prefers draining that 5-hour window (both among worker candidates and when selecting the Tier 1 `reviewer`, prioritizing e.g. under-utilized `agy@claude-gpt`) before the session refreshes.
-  - `providerQuota` classifies routine renewable/daily/flash pools (`local`, `opencode`, `colab`, `kaggle`, `agy@gemini`, Free `gemini-api`) as Tier 0 workhorses, scarce weekly pools (`agy@claude-gpt`, `agy@gemini-4-argon`) as Tier 1 — assigning routine swarm worker slices to Tier 0 first while prioritizing Tier 1 for parent-side `reviewer` verification (or complex slices when explicitly requested via `--agy-models` / `--models`) — and `gemini-api-paid` (`escalationOnly: true`) as Tier 2, excluded from default swarms unless explicitly opted into via `--allow-paid`, `--gemini-api-paid-models`, or `GEMINI_API_PAID_ALLOW_SWARM_ESCALATION=true`.
+### Swarm pool scheduling
+
+The quota-aware relay (`scripts/swarm-relay.mjs`, `scripts/swarm-overnight.mjs`, and `scripts/swarm-quota-ring.mjs`) schedules at the **provider-pool level**, not by individual model alias and not by monthly/weekly quota tier:
+
+- **Availability-first admission:** every registered pool in the selected roster can take a turn when its provider is available, its actual quota/budget admission passes, the task role is supported, and it is not in backoff. Real provider limits, `429` cooldowns, billing circuit breakers, and explicit paid-lane restrictions still apply.
+- **Distinct-pool round-robin:** the next turn starts after the last selected pool. Multiple model aliases mapped to the same quota pool count as one scheduling slot, so aliases cannot crowd out other pools.
+- **60-second default handoff:** `POOL_HANDOFF_DELAY_MS` is the relay default and `SWARM_POOL_HANDOFF_MS` overrides it. The relay inserts this delay after the previous child exits and before the next pool turn begins. It is an idle pause, not an active execution slice or a minimum task runtime.
+- **Soft window and graceful ceiling:** the default `300s` (`5-minute`) soft window is advisory, not the hard process timeout for a single child. The `MAX_POOL_TURN_MS = 15 minutes` deadline requests `SIGTERM`; if the process group does not exit within five seconds, the runner sends `SIGKILL`. This is an absolute ceiling, not a target or required runtime.
+- **Recovery re-entry:** quota/provider observations are refreshed before each turn. A pool skipped for temporary unavailability or cooldown can rejoin once refreshed admission permits it.
+- **Failure handling:** a failed pool is put into backoff and yields to the next normal round-robin turn. The relay does not create an inline cross-pool fallback chain for that failure; eligible same-pool/model retry behavior remains separate.
+- **Restart continuity:** the last selected pool is persisted with relay ring state and supplied to the next selection so rotation can continue after a relay restart.
+- **Overnight runner:** `scripts/swarm-overnight.mjs` uses the last pool from prior ticks and the configured tick interval / `SWARM_POOL_HANDOFF_MS` for its handoff cadence; its task timeout is independently bounded by the runner's configured execution limits.
+
+This policy removes synthetic monthly/weekly **scheduler priority tiers**. It does not erase quota-window metadata or limits: monthly, weekly, daily, session, request, token, and billing limits remain enforced as admission constraints. Nor does it redefine the separate `agentBus` per-provider concurrency gate.
+
+### Generic API fallback (separate from relay rotation)
 - **Rich profiles (`AI_QUOTA_PROFILES`)**: JSON object keyed by model id mapping to limiter arrays (`unit`: `requests | tokens | compute_seconds | usd_micros`, `limit`, `window`: `second | minute | hour | session | day | week | month | none`, `reset`: `rolling | fixed | pool`, optional `timezone`, `windowMs` / `hours`).
 - **Billing categories**: `free`, `payg`, `subscription` (`AI_BILLING_CATEGORIES` or per-backend `*_AI_BILLING`). Ordering metadata only — never bypasses quotas. HTTP `402` trips a `billing-cooldown` circuit breaker (6h default).
 - **Observation & Reservations**: Pre-dispatch `modelBudget.reserve` prevents concurrent over-spend; `observe429` records `observed-requests`, `observed-429`, and `observed-cooldown` rows across restarts; silent zero-usage responses incur conservative token estimates.
-- **Fallback chain (`AI_FALLBACK_CHAIN`)**: `>`-separated fallback order (e.g. `opencode>agy>colab-3b>local-1.5b>local-0.5b`) triggered only on `429`, `503`, `504`, or `gpu_unavailable` (set `AI_FALLBACK_ALLOW_SESSIONS=true` to allow failover on session-bound calls).
+- **Fallback chain (`AI_FALLBACK_CHAIN`)**: This is a separate generic API request-routing feature, not the swarm relay's pool-turn scheduler. It uses a `>`-separated fallback order (e.g. `opencode>agy>colab-3b>local-1.5b>local-0.5b`) triggered only on `429`, `503`, `504`, or `gpu_unavailable` (set `AI_FALLBACK_ALLOW_SESSIONS=true` to allow failover on session-bound calls).
 
 ---
 

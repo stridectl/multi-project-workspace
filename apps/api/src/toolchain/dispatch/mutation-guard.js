@@ -1,3 +1,4 @@
+import { safeGitArgs } from '../../gitSafe.js'
 /**
  * Fail-closed unrecoverable-mutation guard and checksum-verified backup/recovery
  * helper for swarm state & repo operations.
@@ -353,7 +354,7 @@ export function checkpointPassingDiff({
     backups.push({ file: abs, backupPath: bak.backupPath, sha256: bak.sha256 })
   }
 
-  const execGit = runGit || ((args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim())
+  const execGit = runGit || ((args) => execFileSync('git', safeGitArgs(root, args), { encoding: 'utf8' }).trim())
   execGit(['add', '--', ...relFiles])
   execGit(['commit', '-m', message, '--', ...relFiles])
   const commitSha = execGit(['rev-parse', '--short', 'HEAD'])

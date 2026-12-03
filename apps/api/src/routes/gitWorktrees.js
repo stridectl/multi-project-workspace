@@ -1,3 +1,4 @@
+import { safeGitArgs } from '../gitSafe.js'
 // Objective: Own the Git worktree routes and refresh the worktree rows after task worktree changes.
 // Requirements: Worktree rows always associate with a registered repository; scans read the current Git state verbatim.
 // Decisions: refreshGitWorktreeRows takes the database explicitly so the tasks group can reuse it without sharing a closure.
@@ -34,20 +35,20 @@ export function createGitWorktreesRouter({ database }) {
 
   router.post('/api/git-worktrees/scan', async (_request, response) => {
     try {
-      const root = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+      const root = execFileSync('git', safeGitArgs(process.cwd(), ['rev-parse', '--show-toplevel']), {
         cwd: process.cwd(),
         encoding: 'utf8'
       }).trim()
       const remoteUrl = (() => {
         try {
-          return execFileSync('git', ['-C', root, 'remote', 'get-url', 'origin'], {
+          return execFileSync('git', safeGitArgs(root, ['remote', 'get-url', 'origin']), {
             encoding: 'utf8'
           }).trim()
         } catch {
           return ''
         }
       })()
-      const output = execFileSync('git', ['-C', root, 'worktree', 'list', '--porcelain'], {
+      const output = execFileSync('git', safeGitArgs(root, ['worktree', 'list', '--porcelain']), {
         encoding: 'utf8'
       })
       const entries = parseWorktreePorcelain(output, root)

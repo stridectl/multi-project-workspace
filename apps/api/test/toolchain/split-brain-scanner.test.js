@@ -128,6 +128,60 @@ test('MPW-DISCOVER-MTIME-CACHE-001: missing prior file count forces changed: tru
   }
 })
 
+test('state-root reconciliation flags dispatcher lease/run state nested under queue/active without mutating it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sb-queue-state-'))
+  try {
+    const env = { SWARM_STATE_DIR: dir }
+    const paths = statePaths(env)
+    const nestedRuns = join(paths.queueActiveDir, 'runs')
+    mkdirSync(nestedRuns, { recursive: true })
+    const recordPath = join(nestedRuns, 'misplaced.run.json')
+    const record = JSON.stringify({
+      v: 1, kind: 'run', status: 'failed',
+      acquiredAt: '2026-12-01T10:00:00.000Z',
+      expiresAt: '2026-12-02T10:00:00.000Z'
+    })
+    writeFileSync(recordPath, record)
+
+    const res = scanSplitBrainHazards({ env, nowMs: Date.parse('2026-12-01T11:00:00.000Z') })
+    const hazard = res.hazards.find((item) => item.id === 'dispatch_state_inside_queue')
+    assert.ok(hazard)
+    assert.equal(hazard.severity, 'P1')
+    assert.match(hazard.detail, /queue\/active\/runs/)
+    assert.deepEqual(hazard.evidence, [{
+      queueRoot: paths.queueActiveDir,
+      kind: 'runs',
+      count: 1,
+      sample: ['misplaced.run.json']
+    }])
+    assert.equal(readFileSync(recordPath, 'utf8'), record)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+
+test('split-brain scanner flags quota-ledger lock files nested inside queue directories without modifying them', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sb-queue-quota-lock-'))
+  try {
+    const env = { SWARM_STATE_DIR: dir }
+    const paths = statePaths(env)
+    mkdirSync(paths.queueDir, { recursive: true })
+    const lockPath = join(paths.queueDir, 'quota-ledger.lock.json')
+    const lockText = JSON.stringify({ schema: 'orchestrator-lock/v1', runId: 'legacy-queue-lock' })
+    writeFileSync(lockPath, lockText)
+
+    const res = scanSplitBrainHazards({ env })
+    const hazard = res.hazards.find((item) => item.id === 'quota_ledger_lock_inside_queue')
+    assert.ok(hazard)
+    assert.equal(hazard.severity, 'P1')
+    assert.deepEqual(hazard.evidence, [{ queueRoot: paths.queueDir, path: lockPath }])
+    assert.equal(readFileSync(lockPath, 'utf8'), lockText)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('#249: split-brain hazard scanner flags dual_parent_slots, legacy_json_case_files, and stale_orchestrator_lease', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sb-scan-'))
   try {

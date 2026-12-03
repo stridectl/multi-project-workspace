@@ -261,7 +261,9 @@ so a run can be reconstructed without replaying model output.
 ## Swarm orchestration & multi-agent draft routes
 
 For higher-level orchestration built on top of this protocol — including the
-non-native `2+2+2` swarm runner (`./workspace ai swarm` and `/api/agents/swarm/*`),
+non-native swarm runner (`./workspace ai swarm` and `/api/agents/swarm/*`),
 `parent_mode` (`deterministic`, `auto`, `ai`), reviewer retry rounds, register
 backfill, context hydration, and multi-agent execution across `/api/local-ai/*` and
-`/api/ai/*` — see [AGENTS.md](../AGENTS.md).
+`/api/ai/*` — see [AGENTS.md](../AGENTS.md). The quota-aware relay's separate
+provider-pool rotation contract is documented in
+[AI Backends & Quotas](ai-backends-and-quotas.md#swarm-pool-scheduling).

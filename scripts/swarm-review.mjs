@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { safeGitArgs } from '../apps/api/src/gitSafe.js'
 /**
  * Step 5 Offload: Zero-AGY Independent Diff Review & Test Gate (`swarm review`).
  *
@@ -14,6 +15,42 @@ import { fileURLToPath } from 'node:url'
 import { protectedWriteFile } from '../apps/api/src/toolchain/dispatch/mutation-guard.js'
 import { redactSecrets } from '../apps/api/src/toolchain/dispatch/session-handoff.js'
 
+const TEST_DIRECTORY_PATH = /(?:^|\/)(?:test|tests|__tests__)(?:\/|$)/
+const SYNTHETIC_TOKEN_FIXTURE_ANNOTATION = /\/\/\s*swarm-review-fixture:\s*synthetic-token\b/
+const SYNTHETIC_TOKEN_FIXTURE_ASSIGNMENT = /\b(?:const|let|var)\s+[A-Za-z_$][\w$]*(?:fixture|sentinel)[\w$]*\s*=\s*(?<quote>["'])(?<token>sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\k<quote>\s*;/i
+
+/**
+ * Mask only an explicitly annotated token literal assigned to a fixture-named
+ * variable in a test directory. The rest of the added line remains subject to
+ * the normal secret scanner, including any second credential on that line.
+ */
+export function maskAnnotatedSyntheticTokenFixtures(diffText = '') {
+  let currentPath = ''
+  return String(diffText).split(/\r?\n/).map((line) => {
+    if (line.startsWith('+++ b/')) {
+      currentPath = line.slice('+++ b/'.length).replace(/\\/g, '/')
+      return line
+    }
+    if (!line.startsWith('+') || line.startsWith('+++') || !TEST_DIRECTORY_PATH.test(currentPath)) {
+      return line
+    }
+
+    const addedContent = line.slice(1)
+    const annotation = SYNTHETIC_TOKEN_FIXTURE_ANNOTATION.exec(addedContent)
+    if (!annotation) return line
+
+    const fixtureAssignment = SYNTHETIC_TOKEN_FIXTURE_ASSIGNMENT.exec(addedContent.slice(0, annotation.index))
+    if (!fixtureAssignment?.groups?.token) return line
+
+    const token = fixtureAssignment.groups.token
+    const tokenOffset = fixtureAssignment.index + fixtureAssignment[0].indexOf(token)
+    const maskedContent = addedContent.slice(0, tokenOffset) +
+      '[SWARM_SYNTHETIC_TOKEN_FIXTURE]' +
+      addedContent.slice(tokenOffset + token.length)
+    return `+${maskedContent}`
+  }).join('\n')
+}
+
 export function evaluateDeterministicDiff({ diffText = '', diffCheckExitCode = 0, testExitCode = 0 } = {}) {
   if (diffCheckExitCode !== 0) {
     return { ok: false, verdict: 'REJECT', reason: 'git_diff_check_failed' }
@@ -21,13 +58,14 @@ export function evaluateDeterministicDiff({ diffText = '', diffCheckExitCode = 0
   if (testExitCode !== 0) {
     return { ok: false, verdict: 'REJECT', reason: 'unit_tests_failed' }
   }
-  const addedOrRaw = diffText.includes('\n+')
-    ? diffText
+  const secretScanDiff = maskAnnotatedSyntheticTokenFixtures(diffText)
+  const addedOrRaw = secretScanDiff.includes('\n+')
+    ? secretScanDiff
       .split(/\r?\n/)
       .filter((line) => line.startsWith('+') && !line.startsWith('+++'))
       .map((line) => line.slice(1))
       .join('\n')
-    : diffText
+    : secretScanDiff
   const redacted = redactSecrets(addedOrRaw)
   if (redacted !== addedOrRaw) {
     return { ok: false, verdict: 'REJECT', reason: 'secret_pattern_detected_in_diff' }
@@ -52,8 +90,8 @@ if (isMain) {
   const useLlm = argv.includes('--llm')
   const provider = flag('--provider', 'cloudflare')
 
-  const diffCheck = spawnSync('git', ['-C', repoDir, 'diff', '--check'], { encoding: 'utf8', timeout: 5000 })
-  const diffRes = spawnSync('git', ['-C', repoDir, 'diff', 'HEAD'], { encoding: 'utf8', timeout: 5000 })
+  const diffCheck = spawnSync('git', safeGitArgs(repoDir, ['diff', '--check']), { encoding: 'utf8', timeout: 5000 })
+  const diffRes = spawnSync('git', safeGitArgs(repoDir, ['diff', 'HEAD']), { encoding: 'utf8', timeout: 5000 })
   let testExitCode = 0
   if (testFile) {
     const tr = spawnSync(process.execPath, ['--test', resolve(repoDir, testFile)], { cwd: resolve(repoDir, 'apps/api'), encoding: 'utf8', timeout: 60_000 })
@@ -82,7 +120,7 @@ if (isMain) {
     }
   }
 
-  const headRes = spawnSync('git', ['-C', repoDir, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8', timeout: 5000 })
+  const headRes = spawnSync('git', safeGitArgs(repoDir, ['rev-parse', '--short', 'HEAD']), { encoding: 'utf8', timeout: 5000 })
   const headSha = (headRes.stdout || '').trim() || 'unknown'
   const { reportsDir } = statePaths()
   const defaultVerdictPath = join(reportsDir, `review-latest-${headSha}.json`)

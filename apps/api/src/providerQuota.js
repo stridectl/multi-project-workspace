@@ -251,9 +251,6 @@ function describeModel(model, modelBudget, resourceMap = null) {
   const pacedHeadroom = resourceBlocked ? 0 : (quota.pacedHeadroom ?? headroom)
   const agyPool = model.provider === 'agy' && scope ? agyQuotaPoolForScope(scope) : null
   const escalationOnly = Boolean(model.escalationOnly || model.provider === 'gemini-api-paid')
-  const utilizationTier = escalationOnly
-    ? 2
-    : (model.provider === 'agy' && (agyPool === 'claude-gpt') ? 1 : 0)
   return {
     id: model.id,
     label: model.label,
@@ -272,10 +269,7 @@ function describeModel(model, modelBudget, resourceMap = null) {
     ok,
     headroom,
     pacedHeadroom,
-    aheadOfPace: Boolean(quota.pacing?.aheadOfPace),
-    harvestableSession: Boolean(quota.harvestableSession),
     ...(quota.sessionWindow ? { sessionWindow: quota.sessionWindow } : {}),
-    utilizationTier,
     ...(resourceBlocked
       ? {
         resourceBlocked: true,
@@ -312,28 +306,9 @@ export function compareRosterCandidates(a, b) {
   const bRemote = b.remote === true && b.limitKind !== 'resource'
   if (aRemote !== bRemote) return aRemote ? -1 : 1
 
-  if (Boolean(a.aheadOfPace) !== Boolean(b.aheadOfPace)) {
-    return a.aheadOfPace ? 1 : -1
-  }
-
-  // Workers prefer renewable Tier 0 pools (`agy@gemini`, local, opencode,
-  // colab, kaggle) even when a scarce Tier 1 weekly pool has fresher headroom;
-  // Tier 1 stays available for the reviewer or pass-2 fan-out.
-  const aTier = a.utilizationTier ?? 0
-  const bTier = b.utilizationTier ?? 0
-  if (aTier !== bTier) return aTier - bTier
-
-  // Within the same tier, prefer pools with a renewable 5-hour session buffer
-  // (`harvestableSession`) over weekly-only buckets.
-  if (Boolean(a.harvestableSession) !== Boolean(b.harvestableSession)) {
-    return a.harvestableSession ? -1 : 1
-  }
-
-  const aEffectiveHeadroom = a.pacedHeadroom ?? a.headroom
-  const bEffectiveHeadroom = b.pacedHeadroom ?? b.headroom
-  if (Math.abs(aEffectiveHeadroom - bEffectiveHeadroom) > 0.05) {
-    return bEffectiveHeadroom - aEffectiveHeadroom
-  }
+  // All non-exhausted quota pools participate equally; headroom is health
+  // evidence, not a monthly/weekly utilization tier or burn-order override.
+  if (a.headroom !== b.headroom) return b.headroom - a.headroom
 
   const aObserved = Number(a.observedRequests ?? 0)
   const bObserved = Number(b.observedRequests ?? 0)
@@ -699,26 +674,10 @@ export function buildSwarmRoster({
     } else if (selectionPool.length > 0) {
       const isNonLocal = (entry) => entry.provider !== 'local'
       const reviewerCandidate = selectionPool.find(
-        (entry) => entry.ok
-          && isNonLocal(entry)
-          && !usedDomains.has(entry.groupKey)
-          && entry.utilizationTier === 1
-          && !entry.aheadOfPace
-          && entry.harvestableSession
+        (entry) => entry.ok && isNonLocal(entry) && !usedDomains.has(entry.groupKey)
       )
-        ?? selectionPool.find(
-          (entry) => entry.ok
-            && isNonLocal(entry)
-            && !usedDomains.has(entry.groupKey)
-            && entry.utilizationTier === 1
-            && !entry.aheadOfPace
-        )
         ?? (authorization?.constrained ? undefined : rankedPool.find((entry) => entry.ok && isNonLocal(entry) && !usedDomains.has(entry.groupKey)))
-        ?? selectionPool.find((entry) => entry.ok && isNonLocal(entry) && !usedDomains.has(entry.groupKey))
-        ?? (authorization?.constrained ? undefined : rankedPool.find((entry) => entry.ok && isNonLocal(entry)))
         ?? selectionPool.find((entry) => entry.ok && isNonLocal(entry))
-        ?? (authorization?.constrained ? undefined : rankedPool.find((entry) => entry.ok && !usedDomains.has(entry.groupKey)))
-        ?? selectionPool.find((entry) => entry.ok && !usedDomains.has(entry.groupKey))
         ?? (authorization?.constrained ? undefined : rankedPool.find((entry) => entry.ok))
         ?? selectionPool[0]
       reviewer = toAgentEntry('reviewer', 'reviewer', reviewerCandidate)

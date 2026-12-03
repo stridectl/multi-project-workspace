@@ -1,3 +1,4 @@
+import { safeGitArgs } from '../../gitSafe.js'
 /**
  * SPLIT-BRAIN GUARD (#212) — pre-build dirty-worktree quarantine.
  *
@@ -57,7 +58,7 @@ export function quarantineDirtyWorktree({
   backupRoot = null,
   isOwned = () => false,
   nowIso = () => new Date().toISOString(),
-  runGit = (args, cwd) => spawnSync('git', args, { cwd, encoding: 'utf8' }),
+  runGit = (args, cwd) => spawnSync('git', safeGitArgs(cwd, args), { encoding: 'utf8' }),
   existsSync: existsFn = existsSync,
   copyFileSync: copyFn = copyFileSync,
   mkdirSync: mkdirFn = mkdirSync,

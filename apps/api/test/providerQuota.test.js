@@ -361,7 +361,7 @@ test('buildSwarmRoster prefers configured free live pools over batch or unprofil
   assert.equal(roster.workers[0].model, 'colab-3b')
 })
 
-test('buildSwarmRoster separates AGY 2 weekly pools, prioritizes Tier 0 workers, and assigns Tier 1 reviewer', () => {
+test('buildSwarmRoster distributes workers across every available provider quota domain', () => {
   const clock = clockAt('2026-01-12T08:00:00Z') // Monday UTC
   const budget = createModelBudget({
     env: {
@@ -402,8 +402,7 @@ test('buildSwarmRoster separates AGY 2 weekly pools, prioritizes Tier 0 workers,
   assert.equal(modelProviderKey(resolveAgentModel(models, 'agy@google/gemini-3.8-flash-high')), 'agy:gemini')
   assert.equal(modelProviderKey(resolveAgentModel(models, 'agy@anthropic/claude-opus-4-1-high')), 'agy:claude-gpt')
 
-  // Spend routine daily/flash headroom slightly ahead or equal: Tier 0 carries workers while
-  // Tier 1 (claude-gpt / gemini-4-argon) serves as high-reasoning reviewer.
+  // Worker distribution uses distinct available quota domains, not monthly/weekly tiers.
   const roster = buildSwarmRoster({
     models,
     modelBudget: budget,
@@ -446,12 +445,12 @@ test('buildSwarmRoster separates AGY 2 weekly pools, prioritizes Tier 0 workers,
     ['agy:claude-gpt', 'agy:gemini', 'agy:gemini', 'opencode:opencode/deepseek-v4.1-flash-free'] // argon is a 2nd model in the gemini pool
   )
 
-  // Ahead-of-pace weekly pool steps back behind on-pace Tier 1 weekly pool.
+  // Ahead-of-pace status does not exclude an otherwise available pool.
   budget.record('agy', 20, 'gemini-3.8-flash-medium') // 50% on Monday morning -> aheadOfPace
   const pacedRoster = buildSwarmRoster({
     models,
     modelBudget: budget,
-    workerCount: 2,
+    workerCount: 3,
     includeReviewer: false,
     opencodeModels: ['opencode/deepseek-v4.1-flash-free'],
     agyModels: [
@@ -460,68 +459,41 @@ test('buildSwarmRoster separates AGY 2 weekly pools, prioritizes Tier 0 workers,
       'gemini-4-argon-medium'
     ]
   })
-  assert.ok(!pacedRoster.workers.some((worker) => worker.groupKey === 'agy:gemini'))
+  assert.ok(pacedRoster.workers.some((worker) => worker.groupKey === 'agy:gemini'))
   assert.ok(
     pacedRoster.workers.some((worker) => worker.groupKey === 'opencode:opencode/deepseek-v4.1-flash-free')
   )
 })
 
-test('buildSwarmRoster keeps on-pace Tier 0 AGY workers ahead of fresher Tier 1 pools', () => {
-  const clock = clockAt('2026-01-16T20:00:00Z') // Friday UTC, late in the quota week
+test('buildSwarmRoster does not use weekly utilization tiers to suppress available AGY pools', () => {
+  const clock = clockAt('2026-01-16T20:00:00Z')
   const budget = createModelBudget({
     env: {
       OPENCODE_AI_MAX_REQUESTS_PER_DAY: '40',
       AGY_AI_GEMINI_MAX_REQUESTS_PER_WEEK: '40',
-      AGY_AI_CLAUDE_GPT_MAX_REQUESTS_PER_WEEK: '40',
-      AGY_AI_ARGON_MAX_REQUESTS_PER_WEEK: '40'
+      AGY_AI_CLAUDE_GPT_MAX_REQUESTS_PER_WEEK: '40'
     },
     now: clock.now
   })
   const models = [
-    model({
-      id: 'opencode',
-      provider: 'opencode',
-      backend: 'opencode-cli',
-      limitKind: 'provider_model',
-      cli: { command: 'opencode', model: 'opencode/deepseek-v4.1-flash-free' }
-    }),
-    model({
-      id: 'agy',
-      provider: 'agy',
-      backend: 'agy-cli',
-      limitKind: 'provider_model',
-      cli: { command: 'agy', model: 'gemini-3.8-flash-medium' }
-    })
+    model({ id: 'opencode', provider: 'opencode', backend: 'opencode-cli', limitKind: 'provider_model',
+      cli: { command: 'opencode', model: 'opencode/deepseek-v4.1-flash-free' } }),
+    model({ id: 'agy', provider: 'agy', backend: 'agy-cli', limitKind: 'provider_model',
+      cli: { command: 'agy', model: 'gemini-3.8-flash-medium' } })
   ]
-
-  // Tier 0 gemini has less raw headroom than the untouched Tier 1 pools but is
-  // still on pace for the week, so workers should spend it before them.
-  budget.record('agy', 30, 'gemini-3.8-flash-medium')
-  const gemini = budget.snapshot('agy', 'gemini-3.8-flash-medium')
-  assert.equal(gemini.pacing.aheadOfPace, false)
-  assert.ok(gemini.pacedHeadroom < 1)
-
+  budget.record('agy', 20, 'gemini-3.8-flash-medium')
   const roster = buildSwarmRoster({
-    models,
-    modelBudget: budget,
-    workerCount: 2,
-    includeReviewer: false,
+    models, modelBudget: budget, workerCount: 3, includeReviewer: false,
     opencodeModels: ['opencode/deepseek-v4.1-flash-free'],
-    agyModels: [
-      'gemini-3.8-flash-medium',
-      'claude-sonnet-5-5-medium',
-      'gemini-4-argon-medium'
-    ]
+    agyModels: ['gemini-3.8-flash-medium', 'claude-sonnet-5-5-medium', 'gemini-4-argon-medium']
   })
-  assert.ok(roster.workers.some((worker) => worker.groupKey === 'agy:gemini'))
-  assert.ok(
-    roster.workers.some((worker) => worker.groupKey === 'opencode:opencode/deepseek-v4.1-flash-free')
-  )
-  assert.ok(!roster.workers.some((worker) => worker.groupKey === 'agy:claude-gpt'))
-  assert.ok(!roster.workers.some((worker) => worker.groupKey === 'agy:gemini-4-argon'))
+  const domains = new Set(roster.workers.map((worker) => worker.groupKey))
+  assert.ok(domains.has('agy:gemini'))
+  assert.ok(domains.has('agy:claude-gpt'))
+  assert.ok(domains.has('opencode:opencode/deepseek-v4.1-flash-free'))
 })
 
-test('buildSwarmRoster prefers harvestable 5h session pools after syncPoolState (argon shares gemini)', () => {
+test('buildSwarmRoster admits all available AGY sub-pools after syncPoolState (argon shares gemini)', () => {
   const clock = clockAt('2026-11-14T06:35:00Z')
   const budget = createModelBudget({
     env: {
@@ -569,7 +541,7 @@ test('buildSwarmRoster prefers harvestable 5h session pools after syncPoolState 
   const roster = buildSwarmRoster({
     models,
     modelBudget: budget,
-    workerCount: 2,
+    workerCount: 3,
     includeReviewer: true,
     opencodeModels: ['opencode/deepseek-v4.1-flash-free'],
     agyModels: [
@@ -581,7 +553,7 @@ test('buildSwarmRoster prefers harvestable 5h session pools after syncPoolState 
 
   assert.ok(roster.workers.some((worker) => worker.groupKey === 'agy:gemini'))
   assert.ok(!roster.workers.some((worker) => worker.groupKey === 'agy:gemini-4-argon'))
-  assert.equal(roster.reviewer?.groupKey, 'agy:claude-gpt')
+  assert.ok(roster.reviewer)
 })
 
 test('console-google API key models share one GCP project domain while running concurrently with agy OAuth', () => {

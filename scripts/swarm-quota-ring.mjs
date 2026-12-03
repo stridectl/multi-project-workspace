@@ -2,16 +2,10 @@
 /**
  * Quota-aware ring slot selection (pure; no I/O, no network).
  *
- * Merges three admission layers per quota pool:
- *   1. 5h rolling cap (DEFAULT_FIVE_HOUR_CAPS / ledger counts),
- *   2. weekly/session remaining from the quota store (weeklyRemainingPct === 0 excludes),
- *   3. CONSERVE pools (excluded unless allowConserve, bounded by maxConserveWindows),
- * and for github-copilot the monthly daily-budget pacer (evaluateMonthlyDailyBudget).
- *
- * The relay owns scheduling; this module only answers "which sibling may take this
- * window, and why".
+ * Availability-first pool selection. Provider-reported exhaustion, cooldowns,
+ * and reset timestamps determine eligibility. There are no monthly/weekly tiers,
+ * conservation reserves, or synthetic per-pool call caps; the relay owns fair rotation.
  */
-import { evaluateMonthlyDailyBudget } from '../apps/api/src/toolchain/dispatch/burn-rate-pacer.js'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveStateRoot } from './swarm-state-paths.mjs'
@@ -79,40 +73,36 @@ export const OPENCODE_POOLS = Object.freeze([
  * the provider's own daily limit is not surfaced by our tooling (no artificial cap).
  */
 export const POOL_POLICY = Object.freeze({
-  'github-copilot': { cap5h: 1, limitKnown: true, conserve: false, dailyBudgetPct: 3, reservePct: 10 },
-  'agy-gemini': { cap5h: 4, limitKnown: true, conserve: true },
-  'agy-claude-gpt': { cap5h: 4, limitKnown: true, conserve: true },
-  'cloudflare-workers-ai': { cap5h: null, limitKnown: false },
-  'vercel-ai-gateway': { cap5h: null, limitKnown: false },
-  'graphn-ai': { cap5h: null, limitKnown: false },
-  'gemini-api-key': { cap5h: null, limitKnown: true, dailyLimit: 50 },
-  // #317 audit: opencode-console-opencode (served by console-opencode) and
-  // mistral-vibe behave like github-copilot — MONTHLY quotas, not daily —
-  // per the live translation evidence (2026-11-29 operator session). Numeric
-  // caps are NOT invented here; quotaWindow records the real reset window so
-  // downstream consumers stop assuming daily/weekly semantics.
-  'opencode-console-opencode': { cap5h: null, limitKnown: true, quotaWindow: 'month', dailyLimit: 100 },
-  'opencode-console-google': { cap5h: null, limitKnown: true, dailyLimit: 100 },
-  'opencode-console-nvidia': { cap5h: null, limitKnown: false },
-  'opencode-console-openrouter': { cap5h: null, limitKnown: false },
-  'opencode-console-groq': { cap5h: null, limitKnown: false },
-  'opencode-vercel-ai-gateway': { cap5h: null, limitKnown: false },
-  'nous-hermes-free': { cap5h: null, limitKnown: false },
-  'local-llama-cpp': { cap5h: null, limitKnown: false },
+  'github-copilot': { limitKnown: true },
+  'agy-gemini': { limitKnown: true },
+  'agy-claude-gpt': { limitKnown: true },
+  'cloudflare-workers-ai': { limitKnown: false },
+  'vercel-ai-gateway': { limitKnown: false },
+  'graphn-ai': { limitKnown: false },
+  'gemini-api-key': { limitKnown: true },
+  // opencode-console-opencode is the OpenCode daily free pool (100/day, UTC reset).
+  'opencode-console-opencode': { limitKnown: true },
+  'opencode-console-google': { limitKnown: true },
+  'opencode-console-nvidia': { limitKnown: false },
+  'opencode-console-openrouter': { limitKnown: false },
+  'opencode-console-groq': { limitKnown: false },
+  'opencode-vercel-ai-gateway': { limitKnown: false },
+  'nous-hermes-free': { limitKnown: false },
+  'local-llama-cpp': { limitKnown: false },
   // Added in #205 after live headless validation (sibling-validation matrix, 2026-11-24):
   // each CLI's own provider quota is not surfaced by our tooling, so no artificial cap.
-  'cline-free': { cap5h: null, limitKnown: false },
-  'mistral-vibe': { cap5h: null, limitKnown: true, quotaWindow: 'month' },
-  'codex-exec': { cap5h: null, limitKnown: false },
+  'cline-free': { limitKnown: false },
+  'mistral-vibe': { limitKnown: true },
+  'codex-exec': { limitKnown: false },
   // #317 audit: remote-GPU roster pools had no policy entry at all — every
   // loadPoolBudgets projection silently omitted them. Cost is bounded by the
   // cold-start rule (minBatchTasks/minPromptTokens), not a call cap.
-  'colab-free': { cap5h: null, limitKnown: false },
-  'kaggle-free': { cap5h: null, limitKnown: false }
+  'colab-free': { limitKnown: false },
+  'kaggle-free': { limitKnown: false }
 })
 
 /**
- * Load live weekly/5h remaining percentages and CONSERVE flags directly from the
+ * Load provider-reported remaining percentages and reset timestamps directly from the
  * workspace SQLite database (`apps/api/data/workspace.sqlite`) via `createModelBudget`
  * and `buildQuotaReport`. Never makes network or LLM calls.
  */
@@ -130,36 +120,83 @@ export function readLiveSqliteQuota({ databasePath = null, env = process.env } =
     try { db.close?.() } catch {}
 
     const quota = {}
-    const conserveSet = new Set()
+    const nowMs = Date.now()
+    const normalizeProviderWindows = (entry) => {
+      const windows = [entry?.weekly, entry?.session5h, entry?.daily].filter(Boolean)
+      const pctValues = windows
+        .map((window) => Number(window.remainingPct))
+        .filter((value) => Number.isFinite(value))
+      const exhaustedWindows = windows.filter((window) => Number(window.remainingPct) <= 0)
+      const resetFor = (window) => {
+        if (typeof window.resetAt === 'string' && Number.isFinite(Date.parse(window.resetAt))) return window.resetAt
+        const seconds = Number(window.resetsInSeconds)
+        return Number.isFinite(seconds) && seconds > 0
+          ? new Date(nowMs + seconds * 1000).toISOString()
+          : null
+      }
+      const allResets = windows.map(resetFor).filter(Boolean).sort((a, b) => Date.parse(a) - Date.parse(b))
+      const exhaustedResets = exhaustedWindows.map(resetFor).filter(Boolean).sort((a, b) => Date.parse(a) - Date.parse(b))
+      return {
+        remainingPct: pctValues.length ? Math.min(...pctValues) : 100,
+        weeklyRemainingPct: Number(entry?.weekly?.remainingPct ?? 100),
+        sessionRemainingPct: Number(entry?.session5h?.remainingPct ?? 100),
+        resetAt: exhaustedResets.length
+          ? exhaustedResets[exhaustedResets.length - 1]
+          : (allResets[0] || null),
+        cooldownUntil: entry?.cooldownUntil || null
+      }
+    }
     const mapTargetToPool = (target) => {
       const t = String(target || '')
       if (t.includes('claude')) return 'agy-claude-gpt'
       if (t.includes('argon')) return 'agy-gemini'
       if (t.startsWith('agy@') || t === 'agy') return 'agy-gemini'
       if (t.startsWith('gemini-api')) return 'gemini-api-key'
+      if (t.includes('console-google')) return 'opencode-console-google'
       if (t.startsWith('opencode')) return 'opencode-console-opencode'
+      if (t.startsWith('colab')) return 'colab-free'
+      if (t.startsWith('kaggle')) return 'kaggle-free'
       return null
     }
 
     for (const p of report.agyPools || []) {
       const pool = mapTargetToPool(p.target)
       if (!pool) continue
-      const weeklyRemainingPct = p.weekly?.remainingPct ?? (p.ok ? 100 : 0)
-      const sessionRemainingPct = p.session5h?.remainingPct ?? (p.ok ? 100 : 0)
-      quota[pool] = {
-        weeklyRemainingPct: p.ok ? Number(weeklyRemainingPct) : 0,
-        sessionRemainingPct: Number(sessionRemainingPct),
-        aheadOfPace: Boolean(p.aheadOfPace),
-        ok: Boolean(p.ok),
-        roleAdvice: p.roleAdvice || null
+      quota[pool] = normalizeProviderWindows(p)
+    }
+
+    // Gemini API models share one key pool. Keep the pool available while at
+    // least one configured free model has remaining provider quota.
+    const geminiModels = (report.geminiApiModels || []).filter((entry) => entry.configured || entry.daily)
+    if (geminiModels.length) {
+      const modelStates = geminiModels.map((entry) => normalizeProviderWindows(entry))
+      const availableModels = modelStates.filter((entry) => entry.remainingPct > 0)
+      if (availableModels.length) {
+        quota['gemini-api-key'] = {
+          ...availableModels.sort((a, b) => b.remainingPct - a.remainingPct)[0],
+          remainingPct: Math.max(...availableModels.map((entry) => entry.remainingPct)),
+          sessionRemainingPct: 100,
+          resetAt: null
+        }
+      } else {
+        const resets = modelStates.map((entry) => entry.resetAt).filter(Boolean).sort((a, b) => Date.parse(a) - Date.parse(b))
+        quota['gemini-api-key'] = {
+          remainingPct: 0, weeklyRemainingPct: 100, sessionRemainingPct: 100,
+          resetAt: resets[0] || null, cooldownUntil: null
+        }
       }
-      if (p.aheadOfPace || !p.ok) conserveSet.add(pool)
     }
-    for (const t of report.strategy?.conservePools || []) {
-      const pool = mapTargetToPool(t)
-      if (pool) conserveSet.add(pool)
+
+    for (const entry of report.otherBackends || []) {
+      const pool = mapTargetToPool(entry.target)
+      if (!pool || quota[pool]) continue
+      quota[pool] = normalizeProviderWindows(entry)
     }
-    return { ok: true, source: 'sqlite', databasePath: dbPath, quota, conservePools: [...conserveSet] }
+
+    if (report.opencodeGoogle && !quota['opencode-console-google']) {
+      quota['opencode-console-google'] = normalizeProviderWindows(report.opencodeGoogle)
+    }
+    return { ok: true, source: 'sqlite', databasePath: dbPath, quota, conservePools: [] }
   } catch (err) {
     return { ok: false, source: 'fallback', error: err.message, quota: {}, conservePools: [] }
   }
@@ -182,44 +219,49 @@ export function poolForSibling(sibling) {
 /**
  * Build per-pool budgets. Pure given injected inputs:
  *   countCalls(pool) -> number   (5h ledger count; failures included by the caller)
- *   quota[pool] -> { weeklyRemainingPct }
- *   conservePools -> string[]    (from the quota strategy; merges with POOL_POLICY)
+ *   quota[pool] -> { remainingPct, resetAt, cooldownUntil, weeklyRemainingPct, sessionRemainingPct }
+ * Legacy weeklyRemainingPct remains accepted as a compatibility observation.
  */
 export function loadPoolBudgets({
   policies = POOL_POLICY,
   countCalls = null,
   quota = {},
-  conservePools = []
+  conservePools = [],
+  nowMs = Date.now()
 } = {}) {
   const budgets = {}
   for (const [pool, policy] of Object.entries(policies)) {
     const callsInWindow = countCalls ? Number(countCalls(pool) || 0) : 0
-    const cap = policy.cap5h ?? null
-    const conserve = Boolean(policy.conserve) || conservePools.includes(pool)
-    const weeklyRemainingPct = Number(quota[pool]?.weeklyRemainingPct ?? 100)
-    const capped = cap !== null && callsInWindow >= cap
-    const exhausted = weeklyRemainingPct <= 0
-    const quotaAdmitted = !capped && !exhausted
-    const eligible = quotaAdmitted && !conserve
+    const observed = quota[pool] || {}
+    const remainingPct = Number(observed.remainingPct ?? observed.weeklyRemainingPct ?? 100)
+    const sessionRemainingPct = Number(observed.sessionRemainingPct ?? 100)
+    const exhausted = remainingPct <= 0 || sessionRemainingPct <= 0
+    const coolingDown = Boolean(observed.cooldownUntil && Date.parse(observed.cooldownUntil) > nowMs)
+    const quotaAdmitted = !exhausted && !coolingDown
+    const conserve = false
+    const eligible = quotaAdmitted
     budgets[pool] = {
       pool,
-      cap,
+      cap: null,
       callsInWindow,
       limitKnown: policy.limitKnown !== false,
-      weeklyRemainingPct,
+      weeklyRemainingPct: remainingPct,
+      remainingPct,
+      sessionRemainingPct,
+      resetAt: observed.resetAt || null,
+      cooldownUntil: observed.cooldownUntil || null,
+      nextEligibleAt: coolingDown ? observed.cooldownUntil : (exhausted ? (observed.resetAt || null) : null),
       conserve,
       dailyBudgetPct: policy.dailyBudgetPct ?? null,
       reservePct: policy.reservePct ?? null,
       admitted: quotaAdmitted,
       quotaAdmitted,
       eligible,
-      reason: capped
-        ? 'five_hour_cap_reached'
-        : exhausted
-          ? 'weekly_quota_exhausted'
-          : conserve
-            ? 'conserve_excluded_by_default'
-            : 'admitted'
+      reason: exhausted
+        ? 'provider_quota_exhausted'
+        : coolingDown
+          ? 'provider_cooldown_active'
+          : 'admitted'
     }
   }
   return budgets
@@ -306,115 +348,29 @@ export function filterEntitiesByJob(entities, job = null) {
   if (job === 'build') return entities.filter((e) => ENTITY_ROSTER[e]?.canEdit === true)
   return [...entities]
 }
-export function evaluateCopilotMonthly({
-  remainingPct = null,
-  daysRemaining = null,
-  dailyBudgetPct = 3,
-  reservePct = 10
-} = {}) {
-  const budget = evaluateMonthlyDailyBudget({
-    quotaPool: 'github-copilot',
-    remainingPct,
-    daysRemaining: daysRemaining ?? 15,
-    dailyBudgetPct,
-    reservePct,
-    callsIn5hWindow: 0
-  })
-  return {
-    admitted: Boolean(budget.admitted),
-    mode: budget.mode,
-    targetFloorPct: budget.targetFloorPct,
-    reason: budget.admitted ? 'within_monthly_budget' : 'monthly_budget_floor'
-  }
-}
-
-/**
- * MONTHLY_QUOTA_POOLS: pools on a calendar-month quota with an operator-reported
- * remainingPct and reset date (LES-TERM-VOCAB anti-split-brain: one canonical
- * state file feeds every consumer — no per-session ad hoc figures).
- * Path: <stateRoot>/quota/monthly-quotas.json
- *   { "github-copilot": { "remainingPct": 18, "resetsAt": "2026-12-01", ... }, ... }
- */
-export const MONTHLY_QUOTA_POOLS = Object.freeze(['github-copilot', 'mistral-vibe', 'opencode-console-opencode'])
-
-export function evaluateMonthlyPool({
-  quotaPool = 'github-copilot',
-  remainingPct = null,
-  daysRemaining = null,
-  dailyBudgetPct = 3,
-  reservePct = 10
-} = {}) {
-  const budget = evaluateMonthlyDailyBudget({
-    quotaPool,
-    remainingPct,
-    daysRemaining: daysRemaining ?? 15,
-    dailyBudgetPct,
-    reservePct,
-    callsIn5hWindow: 0
-  })
-  return {
-    quotaPool,
-    admitted: Boolean(budget.admitted),
-    mode: budget.mode,
-    remainingPct: budget.remainingPct ?? null,
-    targetFloorPct: budget.targetFloorPct,
-    reason: budget.admitted ? 'within_monthly_budget' : 'monthly_budget_floor'
-  }
-}
-
-/** Days from `now` until an ISO date (YYYY-MM-DD); floors at 0. */
-export function daysUntil(isoDate, nowMs = Date.now()) {
-  const t = Date.parse(`${isoDate}T00:00:00Z`)
-  if (!Number.isFinite(t)) return null
-  return Math.max(0, Math.ceil((t - nowMs) / 86_400_000))
-}
-
-/**
- * Read the operator-reported monthly quota state (read-only, fail-open).
- * Returns { pool: { remainingPct, resetsAt, observedAt } } or {} when absent/corrupt.
- */
-export function readMonthlyQuotaState(stateRoot = null) {
-  try {
-    const root = stateRoot || resolveStateRoot()
-    const p = join(root, 'quota', 'monthly-quotas.json')
-    if (!existsSync(p)) return {}
-    return JSON.parse(readFileSync(p, 'utf8'))
-  } catch {
-    return {}
-  }
-}
-
-/**
- * Deterministic candidate order for the virtual `guest` roster slot.
- *
- * Order: `copilot` on its cadence round, then `agy` when CONSERVE admission is
- * allowed, then the live roster siblings in ring order (so a stage never resolves
- * to the resource-gated `local` dry-run default while a real CLI is available),
- * and finally `$0` `local`/`hermes` as the last resort.
- */
-export function guestFallbackCandidates({ list, round = null, allowConserve = false, copilotCadenceRound = 6 } = {}) {
+export function guestFallbackCandidates({ list, round = 1 } = {}) {
   const ring = Array.isArray(list) ? list : resolveRing(list)
-  const currentRound = round ?? 1
-  const out = []
-  if (copilotCadenceRound > 0 && currentRound % copilotCadenceRound === 0) out.push('copilot')
-  if (allowConserve) out.push('agy')
+  const special = Math.max(1, Math.floor(Number(round) || 1)) % 2 === 0
+    ? ['agy', 'copilot']
+    : ['copilot', 'agy']
+  const candidates = [...special]
   const pos = ring.indexOf('guest')
   if (pos >= 0) {
     for (let step = 1; step < ring.length; step += 1) {
       const candidate = ring[(pos + step) % ring.length]
-      if (candidate !== 'guest' && !out.includes(candidate)) out.push(candidate)
+      if (candidate !== 'guest' && !candidates.includes(candidate)) candidates.push(candidate)
     }
   }
-  for (const fallback of ['local', 'hermes']) {
-    if (!out.includes(fallback)) out.push(fallback)
+  for (const candidate of Object.keys(ENTITY_ROSTER)) {
+    if (candidate !== 'guest' && !candidates.includes(candidate)) candidates.push(candidate)
   }
-  return out
+  return candidates
 }
 
 /**
  * Choose the sibling for one window.
  * Deterministic: walks the ring from the roster position, substituting the next
- * admitted sibling when the preferred one is capped / exhausted / CONSERVE-excluded.
+ * admitted sibling when the preferred pool is unavailable or cooling down.
  */
 export function selectSlot({
   ring,
@@ -425,8 +381,7 @@ export function selectSlot({
   allowConserve = false,
   maxConserveWindows = 1,
   conserveWindowsUsed = 0,
-  copilotMonthly = null,
-  copilotCadenceRound = 6,
+  lastPool = null,
   backoff = {},
   nowMs = null,
   job = null,
@@ -434,9 +389,22 @@ export function selectSlot({
   const list = Array.isArray(ring) ? ring : resolveRing(ring)
   if (!list.length) throw new Error('ring_empty')
   const now = nowMs ?? Date.now()
-  const preferred = list[((windowIndex % list.length) + list.length) % list.length]
+  const lastPoolIndex = lastPool ? list.findIndex((sibling) => poolForSibling(sibling) === lastPool) : -1
+  let startIndex = lastPoolIndex >= 0 ? (lastPoolIndex + 1) % list.length : ((windowIndex % list.length) + list.length) % list.length
+  while (lastPoolIndex >= 0 && startIndex !== lastPoolIndex && poolForSibling(list[startIndex]) === lastPool) startIndex = (startIndex + 1) % list.length
+  const orderedRing = list.slice(startIndex).concat(list.slice(0, startIndex))
+  const preferred = orderedRing[0]
   const currentRound = round ?? (Math.floor(windowIndex / list.length) + 1)
   let conserveUsed = Number(conserveWindowsUsed) || 0
+  const rotationCandidates = preferred === 'guest'
+    ? guestFallbackCandidates({ list, round: currentRound })
+    : orderedRing
+  const hasOtherAvailablePool = Boolean(lastPool) && rotationCandidates.some((candidate) => {
+    if (job === 'build' && ENTITY_ROSTER[candidate]?.canEdit !== true) return false
+    if (isEntityInBackoff(backoff, candidate, now)) return false
+    const candidatePool = poolForSibling(candidate)
+    return candidatePool && candidatePool !== lastPool && (budgets[candidatePool]?.admitted !== false)
+  })
 
   // Per-role capability filtering: W3 build restricted to file-editing entities.
   const capable = filterEntitiesByJob(list, job)
@@ -459,32 +427,30 @@ export function selectSlot({
     }
   }
 
-  // Resolve virtual `guest` slot (`W5` in `k5-pipeline-ring`):
-  //   1. On `copilotCadenceRound` (default Round 6, or multiples of 6), try `copilot` if admitted + monthly budget allows
-  //   2. If `allowConserve` is enabled and within `maxConserveWindows`, try `agy`
-  //   3. Otherwise try the live roster siblings in ring order, then `$0` `local`/`hermes`
+  // Resolve the virtual `guest` slot (`W5` in `k5-pipeline-ring`) by walking
+  // the complete pool roster in round-robin order. Quota-period labels do not
+  // create cadence tiers; actual admission, role capability and backoff decide.
   if (preferred === 'guest') {
-    const guestCandidates = guestFallbackCandidates({ list, round: currentRound, allowConserve, copilotCadenceRound })
+    let guestCandidates = guestFallbackCandidates({ list, round: currentRound })
+    if (lastPool && hasOtherAvailablePool) {
+      const lastIdx = guestCandidates.findIndex((candidate) => poolForSibling(candidate) === lastPool)
+      if (lastIdx >= 0) { const next = (lastIdx + 1) % guestCandidates.length; guestCandidates = guestCandidates.slice(next).concat(guestCandidates.slice(0, next)) }
+      guestCandidates = guestCandidates.filter((candidate) => poolForSibling(candidate) !== lastPool)
+    }
+    const seenGuestPools = new Set()
     for (const candidate of guestCandidates) {
+      const candidatePool = poolForSibling(candidate)
+      if (candidatePool && seenGuestPools.has(candidatePool)) continue
       if (job === 'build' && ENTITY_ROSTER[candidate]?.canEdit !== true) continue
       if (isEntityInBackoff(backoff, candidate, now)) continue
       const pool = poolForSibling(candidate)
+      if (hasOtherAvailablePool && pool === lastPool) continue
       const budget = budgets[pool] || {
         pool, cap: null, callsInWindow: 0, limitKnown: false, weeklyRemainingPct: 100,
         conserve: false, dailyBudgetPct: null, reservePct: null, admitted: true, reason: 'unknown_pool'
       }
-      if (budget.conserve && !allowConserve) continue
-      if (budget.conserve && conserveUsed >= Number(maxConserveWindows)) continue
       if (!budget.admitted) continue
-      if (pool === 'github-copilot' && copilotMonthly) {
-        const monthly = evaluateCopilotMonthly({
-          remainingPct: copilotMonthly.remainingPct ?? null,
-          daysRemaining: copilotMonthly.daysRemaining ?? null,
-          dailyBudgetPct: budget.dailyBudgetPct ?? 3,
-          reservePct: budget.reservePct ?? 10
-        })
-        if (!monthly.admitted) continue
-      }
+      if (candidatePool) seenGuestPools.add(candidatePool)
       return {
         sibling: candidate,
         pool,
@@ -498,27 +464,19 @@ export function selectSlot({
     }
   }
 
-  for (let step = 0; step < list.length; step += 1) {
-    const sibling = list[(list.indexOf(preferred) + step) % list.length]
+  const seenPools = new Set()
+  for (const sibling of orderedRing) {
     if (!capableSet.has(sibling)) continue
-    if (isEntityInBackoff(backoff, sibling, now)) continue
     const pool = poolForSibling(sibling)
+    if (hasOtherAvailablePool && pool === lastPool) continue
+    if (pool && seenPools.has(pool)) continue
+    if (isEntityInBackoff(backoff, sibling, now)) continue
     const budget = budgets[pool] || {
       pool, cap: null, callsInWindow: 0, limitKnown: false, weeklyRemainingPct: 100,
       conserve: false, dailyBudgetPct: null, reservePct: null, admitted: true, reason: 'unknown_pool'
     }
-    if (budget.conserve && !allowConserve) continue
-    if (budget.conserve && conserveUsed >= Number(maxConserveWindows)) continue
     if (!budget.admitted) continue
-    if (pool === 'github-copilot' && copilotMonthly) {
-      const monthly = evaluateCopilotMonthly({
-        remainingPct: copilotMonthly.remainingPct ?? null,
-        daysRemaining: copilotMonthly.daysRemaining ?? null,
-        dailyBudgetPct: budget.dailyBudgetPct ?? 3,
-        reservePct: budget.reservePct ?? 10
-      })
-      if (!monthly.admitted) continue
-    }
+    if (pool) seenPools.add(pool)
     return {
       sibling,
       pool,
@@ -531,6 +489,11 @@ export function selectSlot({
     }
   }
 
+  const resetTimes = capable
+    .map((entity) => budgets[poolForSibling(entity)]?.nextEligibleAt || budgets[poolForSibling(entity)]?.resetAt || null)
+    .filter((value) => typeof value === 'string' && Number.isFinite(Date.parse(value)) && Date.parse(value) > now)
+    .sort((a, b) => Date.parse(a) - Date.parse(b))
+  const nextEligibleAt = resetTimes[0] || null
   return {
     sibling: preferred,
     pool: poolForSibling(preferred),
@@ -539,6 +502,7 @@ export function selectSlot({
     conserve: false,
     conserveWindowsUsed: conserveUsed,
     admitted: false,
-    reason: 'no_admitted_pool'
+    reason: nextEligibleAt ? 'no_available_pool_until_reset' : 'no_admitted_pool',
+    nextEligibleAt
   }
 }

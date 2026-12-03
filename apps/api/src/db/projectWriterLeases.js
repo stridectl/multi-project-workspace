@@ -1,3 +1,4 @@
+import { safeGitArgs } from '../gitSafe.js'
 // Local SQLite project-wide lease coordinator; not a multi-host distributed lock.
 import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -6,13 +7,13 @@ import { dirname, resolve } from 'node:path'
 const stable = (v) => Array.isArray(v) ? '['+v.map(stable).join(',')+']' : v && typeof v==='object' ? '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}' : JSON.stringify(v)
 const digest = (v) => createHash('sha256').update(stable(v)).digest('hex')
 const iso = (n) => new Date(n).toISOString()
-const listGitWorktrees = (repoRoot) => { const out = execFileSync('git', ['-C', repoRoot, 'worktree', 'list', '--porcelain', '-z'], { encoding: 'buffer' }); const entries = out.toString('utf8').split('\0').filter(Boolean); return entries.filter((line) => line.startsWith('worktree ')).map((line) => line.slice('worktree '.length)) }
+const listGitWorktrees = (repoRoot) => { const out = execFileSync('git', safeGitArgs(repoRoot, ['worktree', 'list', '--porcelain', '-z']), { encoding: 'buffer' }); const entries = out.toString('utf8').split('\0').filter(Boolean); return entries.filter((line) => line.startsWith('worktree ')).map((line) => line.slice('worktree '.length)) }
 const normalizePath = (p) => { if (typeof p !== 'string' || !p) throw Error('worktree_path_invalid'); if (!existsSync(p)) throw Error('worktree_path_missing'); if (lstatSync(p).isSymbolicLink()) throw Error('worktree_path_symlink'); return realpathSync(p) }
 const assertNoSymlinkComponents = (p) => { let cur = resolve(p); const chain = []; while (true) { chain.push(cur); const parent = dirname(cur); if (parent === cur) break; cur = parent } for (const part of chain) { if (lstatSync(part).isSymbolicLink()) throw Error('worktree_path_symlink') } }
 function validateWorktreePin({ db, pin, repoRow }) {
   if (!pin.worktreePath) return
-  const canonicalBranch = execFileSync('git', ['-C', repoRow.root_path, 'branch', '--show-current'], { encoding: 'utf8' }).trim()
-  const canonicalHead = execFileSync('git', ['-C', repoRow.root_path, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  const canonicalBranch = execFileSync('git', safeGitArgs(repoRow.root_path, ['branch', '--show-current']), { encoding: 'utf8' }).trim()
+  const canonicalHead = execFileSync('git', safeGitArgs(repoRow.root_path, ['rev-parse', 'HEAD']), { encoding: 'utf8' }).trim()
   if (canonicalBranch !== pin.branch || canonicalHead !== pin.headCommit) throw Error('writer_lease_repository_anchor_changed:' + pin.name)
   const row = db.prepare('SELECT * FROM git_worktrees WHERE worktree_path = ?').get(pin.worktreePath)
   if (!row) throw Error('writer_worktree_not_registered')
@@ -23,8 +24,8 @@ function validateWorktreePin({ db, pin, repoRow }) {
   if (worktree === canonical) throw Error('writer_worktree_alias_rejected')
   const listed = listGitWorktrees(repoRow.root_path).map(normalizePath)
   if (!listed.includes(worktree)) throw Error('writer_worktree_not_a_worktree')
-  const branch = execFileSync('git', ['-C', pin.worktreePath, 'branch', '--show-current'], { encoding: 'utf8' }).trim()
-  const head = execFileSync('git', ['-C', pin.worktreePath, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  const branch = execFileSync('git', safeGitArgs(pin.worktreePath, ['branch', '--show-current']), { encoding: 'utf8' }).trim()
+  const head = execFileSync('git', safeGitArgs(pin.worktreePath, ['rev-parse', 'HEAD']), { encoding: 'utf8' }).trim()
   if (branch !== pin.worktreeBranch) throw Error('writer_worktree_branch_changed')
   if (head !== pin.worktreeHead) throw Error('writer_worktree_head_changed')
   if (row.branch !== branch || row.head_commit !== head) throw Error('writer_worktree_registration_stale')

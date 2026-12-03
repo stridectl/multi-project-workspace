@@ -26,7 +26,7 @@ export const TASK_PLAN_SANDBOX_TYPE = 'task-plan-archive'
 /** Materialize a throwaway copy of the repo's tracked files at HEAD. */
 export function materializeSandbox(repoDir) {
   const sandboxDir = mkdtempSync(join(tmpdir(), 'task-plan-sandbox-'))
-  execFileSync('bash', ['-c', `git -C "$1" archive HEAD | tar -x -C "$2"`, 'task-plan-sandbox', repoDir, sandboxDir], { timeout: 60000 })
+  execFileSync('bash', ['-c', `git -c safe.directory="$1" -C "$1" archive HEAD | tar -x -C "$2"`, 'task-plan-sandbox', repoDir, sandboxDir], { timeout: 60000 })
   return sandboxDir
 }
 

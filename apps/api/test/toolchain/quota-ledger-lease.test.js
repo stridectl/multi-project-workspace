@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { recordPoolCall, ledgerLockPath } from '../../src/toolchain/dispatch/overnight-supervisor.js'
+import { resolveInheritedQuotaLedgerLease } from '../../../../scripts/swarm-queue-run.mjs'
 import { buildRelayQuotaSummary } from '../../../../scripts/swarm-doctor-quota.mjs'
 import { acquireOrchestratorLock, releaseOrchestratorLock } from '../../../../scripts/swarm-orchestrator-lock.mjs'
 import { createTask } from '../../src/toolchain/dispatch/job-queue.js'
@@ -59,13 +60,50 @@ test('#216 recordPoolCall keeps legacy/unleased operator CLI writes working', ()
   }
 })
 
+
+test('#216 queue runner accepts only the exact inherited quota-ledger lease generation and pid', () => {
+  const root = mkdtempSync(join(tmpdir(), 'ledger-parent-'))
+  const quotaLedgerDir = join(root, 'overnight')
+  mkdirSync(quotaLedgerDir, { recursive: true })
+  let held
+  try {
+    held = acquireOrchestratorLock({ stateDir: quotaLedgerDir, runId: 'overnight-parent', resource: 'quota-ledger', holder: 'swarm-overnight' })
+    assert.equal(held.ok, true)
+    const env = {
+      SWARM_QUOTA_LEDGER_LEASE_PARENT: 'overnight-parent',
+      SWARM_QUOTA_LEDGER_LEASE_GENERATION: String(held.lock.generation),
+      SWARM_QUOTA_LEDGER_LEASE_PID: String(held.lock.pid)
+    }
+    const inherited = resolveInheritedQuotaLedgerLease({ quotaLedgerDir, env })
+    assert.equal(inherited.ok, true)
+    assert.equal(inherited.inherited, true)
+    assert.equal(inherited.lock.runId, 'overnight-parent')
+
+    const stale = resolveInheritedQuotaLedgerLease({
+      quotaLedgerDir,
+      env: { ...env, SWARM_QUOTA_LEDGER_LEASE_GENERATION: String(Number(held.lock.generation) + 1) }
+    })
+    assert.equal(stale.ok, false)
+    assert.equal(stale.reason, 'quota_ledger_parent_lease_mismatch')
+
+    assert.deepEqual(resolveInheritedQuotaLedgerLease({ quotaLedgerDir, env: {} }), {
+      ok: true, inherited: false, lock: null
+    })
+  } finally {
+    if (held?.ok) releaseOrchestratorLock({ stateDir: quotaLedgerDir, runId: 'overnight-parent', generation: held.lock.generation, resource: 'quota-ledger' })
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('#216 swarm-queue-run fails closed when the quota-ledger lease is held elsewhere', () => {
   const root = mkdtempSync(join(tmpdir(), 'queue-lease-'))
   const stateDir = join(root, 'state')
+  const quotaLedgerDir = join(stateDir, 'overnight')
   const queueDir = join(root, 'queue')
   mkdirSync(stateDir, { recursive: true })
+  mkdirSync(quotaLedgerDir, { recursive: true })
   mkdirSync(queueDir, { recursive: true })
-  const res = acquireOrchestratorLock({ stateDir, runId: 'relay-live', resource: 'quota-ledger', holder: 'swarm-relay' })
+  const res = acquireOrchestratorLock({ stateDir: quotaLedgerDir, runId: 'relay-live', resource: 'quota-ledger', holder: 'swarm-relay' })
   try {
     createTask(queueDir, { taskId: 'T-LEASE-1', state: 'queued', jobs: [{ type: 'plan' }] })
     const child = spawnSync(process.execPath, [SCRIPT, '--state-dir', stateDir, '--queue-dir', queueDir, '--json'], { encoding: 'utf8' })
@@ -76,7 +114,7 @@ test('#216 swarm-queue-run fails closed when the quota-ledger lease is held else
     assert.equal(out.holder, 'swarm-relay')
     assert.equal(out.runId, 'relay-live')
   } finally {
-    releaseOrchestratorLock({ stateDir, runId: 'relay-live', generation: res.lock.generation, resource: 'quota-ledger' })
+    releaseOrchestratorLock({ stateDir: quotaLedgerDir, runId: 'relay-live', generation: res.lock.generation, resource: 'quota-ledger' })
     rmSync(root, { recursive: true, force: true })
   }
 })

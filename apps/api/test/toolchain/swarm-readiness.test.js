@@ -1,0 +1,204 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { evaluateSwarmReadiness, collectSwarmReadiness, READINESS_SCHEMA } from '../../../../scripts/swarm-readiness.mjs'
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const ready = {
+  nowMs: Date.parse('2026-12-01T00:00:00Z'),
+  cliAvailable: true,
+  sessionFound: true,
+  sessionMode: 'pinned',
+  sessionBinding: { valid: true, detail: 'pin matches registry' },
+  auth: { state: 'authenticated', detail: 'native auth confirmed' },
+  provider: { state: 'healthy', detail: 'fresh provider observation' },
+  quota: { state: 'healthy', detail: 'fresh quota observation' },
+  modelFallbackPolicy: { state: 'strict', detail: 'no fallback models configured' },
+  authority: { state: 'valid', detail: 'operator verified' },
+  workspace: { state: 'valid', detail: 'repository verified' },
+  killSwitchArmed: false
+}
+
+test('readiness gate passes only when every critical dimension is verified', () => {
+  const result = evaluateSwarmReadiness(ready)
+  assert.equal(result.schema, READINESS_SCHEMA)
+  assert.equal(result.verdict, 'PASS')
+  assert.equal(result.dispatchEligible, true)
+  assert.equal(result.blockedCount, 0)
+})
+
+test('missing CLI authentication blocks dispatch', () => {
+  const result = evaluateSwarmReadiness({ ...ready, auth: { state: 'unknown' } })
+  assert.equal(result.verdict, 'BLOCKED')
+  assert.equal(result.dispatchEligible, false)
+  assert.ok(result.checks.some(c => c.id === 'authentication' && c.state === 'BLOCKED'))
+})
+
+test('stale or unavailable provider health blocks dispatch independently of quota', () => {
+  const result = evaluateSwarmReadiness({ ...ready, provider: { state: 'unknown' } })
+  assert.equal(result.verdict, 'BLOCKED')
+  assert.ok(result.checks.some(c => c.id === 'provider_model_health' && c.state === 'BLOCKED'))
+  assert.ok(result.checks.some(c => c.id === 'quota_freshness' && c.state === 'PASS'))
+})
+
+test('quota eligibility does not imply provider health', () => {
+  const result = evaluateSwarmReadiness({ ...ready, provider: { state: 'unknown' } })
+  assert.equal(result.checks.find(c => c.id === 'quota_freshness').state, 'PASS')
+  assert.equal(result.checks.find(c => c.id === 'provider_model_health').state, 'BLOCKED')
+})
+
+test('missing operator authority, workspace identity, or an armed kill switch blocks dispatch', () => {
+  const result = evaluateSwarmReadiness({
+    ...ready,
+    authority: { state: 'invalid' },
+    workspace: { state: 'invalid' },
+    killSwitchArmed: true
+  })
+  assert.equal(result.verdict, 'BLOCKED')
+  assert.equal(result.blockedCount, 3)
+})
+
+test('mismatched pinned CLI/provider/model/pool blocks dispatch', () => {
+  const result = evaluateSwarmReadiness({ ...ready, sessionBinding: { valid: false, detail: 'provider mismatch' } })
+  assert.equal(result.verdict, 'BLOCKED')
+  assert.ok(result.checks.some(c => c.id === 'session_binding' && c.state === 'BLOCKED'))
+})
+
+test('missing explicitly pinned session registration blocks dispatch', () => {
+  const result = evaluateSwarmReadiness({ ...ready, sessionFound: false, sessionMode: 'pinned' })
+  assert.equal(result.verdict, 'BLOCKED')
+  assert.ok(result.checks.some(c => c.id === 'session_registration' && c.state === 'BLOCKED'))
+})
+
+test('an unpinned task may select an exact registered session or create a new one', () => {
+  const result = evaluateSwarmReadiness({ ...ready, sessionFound: false, sessionMode: 'select_or_create' })
+  assert.equal(result.checks.find(c => c.id === 'session_registration').state, 'PASS')
+  assert.equal(result.checks.find(c => c.id === 'session_binding').state, 'PASS')
+  assert.equal(result.verdict, 'PASS')
+})
+
+test('OpenCode headless readiness treats explicit --model dispatch as strict without bypassing auth or health gates', () => {
+  const report = collectSwarmReadiness({
+    task: { taskId: 'OPENCODE-HEADLESS-EVAL', pinned: {
+      cli: 'opencode', provider: 'opencode', model: 'opencode/beam-free', quotaPool: 'opencode-console-opencode'
+    } },
+    rootDir: process.cwd(),
+    env: { ...process.env, HOME: '/home/sunilkr' }
+  })
+  assert.equal(report.checks.find(c => c.id === 'cli_runtime').state, 'PASS')
+  assert.equal(report.checks.find(c => c.id === 'model_fallback_policy').state, 'PASS')
+  assert.equal(report.checks.find(c => c.id === 'authentication').state, 'BLOCKED')
+  assert.equal(report.checks.find(c => c.id === 'provider_model_health').state, 'BLOCKED')
+  assert.equal(report.checks.find(c => c.id === 'quota_freshness').state, 'BLOCKED')
+  assert.equal(report.dispatchEligible, false)
+})
+
+test('configured Hermes fallback models block strict model pinning', () => {
+  const result = evaluateSwarmReadiness({ ...ready, modelFallbackPolicy: { state: 'unrestricted', detail: 'fallbacks may change model' } })
+  assert.equal(result.verdict, 'BLOCKED')
+  assert.ok(result.checks.some(c => c.id === 'model_fallback_policy' && c.state === 'BLOCKED'))
+})
+
+test('readiness exact candidate matching requires all four target dimensions', async () => {
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-readiness-exact-match-'))
+  try {
+    const registryPath = join(dir, 'swarm-sessions.json')
+    const registry = {
+      updatedAt: '2026-12-01T16:00:00.000Z',
+      sessions: [
+        {
+          sessionId: 'partial-match',
+          cli: 'hermes',
+          provider: 'nous',
+          model: 'stepfun/step-3.7-flash:free',
+          quotaPool: 'other-pool',
+          health: { state: 'healthy', observedAt: '2026-12-01T16:05:00.000Z' }
+        },
+        {
+          sessionId: 'exact-match',
+          cli: 'hermes',
+          provider: 'nous',
+          model: 'stepfun/step-3.7-flash:free',
+          quotaPool: 'nous-hermes-free',
+          health: { state: 'healthy', observedAt: '2026-12-01T16:05:00.000Z' }
+        }
+      ],
+      quotaObservations: [{
+        quotaPool: 'nous-hermes-free',
+        observedAt: '2026-12-01T16:05:00.000Z',
+        policy: 'independent-free'
+      }]
+    }
+    writeFileSync(registryPath, JSON.stringify(registry))
+    const report = collectSwarmReadiness({
+      task: { taskId: 'EXACT-MATCH', pinned: {
+        cli: 'hermes', provider: 'nous', model: 'stepfun/step-3.7-flash:free', quotaPool: 'nous-hermes-free'
+      } },
+      rootDir: process.cwd(),
+      env: { HOME: dir, SWARM_STATE_DIR: join(dir, 'state') },
+      registryPath,
+      nowMs: Date.parse('2026-12-01T16:10:00.000Z')
+    })
+    assert.equal(report.evidenceFreshness.providerModel.candidateCount, 1)
+    assert.equal(report.evidenceFreshness.providerModel.sessionId, 'exact-match')
+    assert.equal(report.evidenceFreshness.providerModel.state, 'fresh_healthy')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('readiness report exposes registry, exact provider/model and quota evidence ages without refreshing them', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-readiness-freshness-'))
+  try {
+    const registryPath = join(dir, 'swarm-sessions.json')
+    const registry = {
+      schemaVersion: 'agy-session-registry/v1.9',
+      updatedAt: '2026-11-22T18:58:20.666Z',
+      sessions: [{
+        name: 'different-hermes-model',
+        sessionId: 'old-session',
+        cli: 'hermes',
+        provider: 'nous-research',
+        model: 'meituan/longcat-2.5:free',
+        quotaPool: 'nous-hermes-free',
+        health: { state: 'healthy', observedAt: '2026-11-22T18:58:00.000Z' }
+      }],
+      quotaObservations: [{
+        quotaPool: 'nous-hermes-free',
+        observedAt: '2026-11-20T16:27:25.000Z',
+        policy: 'independent-free'
+      }]
+    }
+    writeFileSync(registryPath, JSON.stringify(registry))
+    const nowMs = Date.parse('2026-12-01T16:13:50.000Z')
+    const report = collectSwarmReadiness({
+      task: {
+        taskId: 'STALE-EVIDENCE-TEST',
+        pinned: {
+          cli: 'hermes',
+          provider: 'nous',
+          model: 'stepfun/step-3.7-flash:free',
+          quotaPool: 'nous-hermes-free'
+        }
+      },
+      rootDir: process.cwd(),
+      env: { HOME: dir, SWARM_STATE_DIR: join(dir, 'state') },
+      registryPath,
+      nowMs
+    })
+    assert.equal(report.evidenceFreshness.registry.updatedAt, registry.updatedAt)
+    assert.equal(report.evidenceFreshness.registry.state, 'stale')
+    assert.equal(report.evidenceFreshness.providerModel.candidateCount, 0)
+    assert.equal(report.evidenceFreshness.providerModel.state, 'missing')
+    assert.equal(report.evidenceFreshness.quota.observedAt, '2026-11-20T16:27:25.000Z')
+    assert.equal(report.evidenceFreshness.quota.state, 'stale')
+    assert.match(report.checks.find(check => check.id === 'quota_freshness').detail, /observedAt=2026-11-20T16:27:25.000Z/)
+    assert.deepEqual(JSON.parse(readFileSync(registryPath, 'utf8')), registry)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

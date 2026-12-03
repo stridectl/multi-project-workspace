@@ -16,6 +16,7 @@ import { createTaskReadinessStore } from './db/taskReadiness.js'
 import { createProjectWriterLeaseGuard } from './projectWriterLease.js'
 import { createTaskProposalsStore } from './db/taskProposals.js'
 import { createCasesStore } from './db/cases.js'
+import { createCaseTaskLinksStore, createCaseTaskLinkWriter } from './db/caseTaskLinks.js'
 import { createAiJobsStore } from './db/aiJobs.js'
 import { createAiQuotaStore } from './db/aiQuota.js'
 import { createUserFilesStore } from './db/userFiles.js'
@@ -60,9 +61,11 @@ export function createDatabase(
   const toolRuns = createToolRunsStore(connection)
   const tasks = createTasksStore(connection, { toolRuns, writerLeaseGuard })
   const proposals = createTaskProposalsStore(connection, { tasks })
+  const recordCaseTaskLink = createCaseTaskLinkWriter(connection)
   const cases = createCasesStore(connection, {
     tasks,
-    registerTaskAtCurrentGeneration: currentGenerationTaskBootstrap.registerTaskAtCurrentGeneration
+    registerTaskAtCurrentGeneration: currentGenerationTaskBootstrap.registerTaskAtCurrentGeneration,
+    recordCaseTaskLink
   })
   const agentRuns = createAgentRunsStore(connection)
   const agentTaskOps = createAgentTaskOpsStore(connection, { tasks, proposals, agentRuns })
@@ -79,6 +82,7 @@ export function createDatabase(
     ...createFoldersStore(connection),
     ...proposals,
     ...cases,
+    ...createCaseTaskLinksStore(connection),
     ...agentRuns,
     ...agentTaskOps,
     ...createAgentScriptsStore(connection, artifactDir ? { artifactDir } : {}),

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { safeGitArgs } from '../apps/api/src/gitSafe.js'
 // Local-only CLI for auditable swarm-plan-v1 task readiness recording. No provider, network, or lease calls.
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -35,8 +36,8 @@ function readCurrentAnchors(db) {
     repositoryId: repo.repositoryId,
     name: repo.name,
     rootPath: repo.rootPath,
-    branch: execFileSync('git', ['-C', repo.rootPath, 'branch', '--show-current'], { encoding: 'utf8' }).trim(),
-    headCommit: execFileSync('git', ['-C', repo.rootPath, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+    branch: execFileSync('git', safeGitArgs(repo.rootPath, ['branch', '--show-current']), { encoding: 'utf8' }).trim(),
+    headCommit: execFileSync('git', safeGitArgs(repo.rootPath, ['rev-parse', 'HEAD']), { encoding: 'utf8' }).trim()
   }))
 }
 

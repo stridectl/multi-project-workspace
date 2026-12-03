@@ -1,0 +1,711 @@
+{
+  "schema": "registry-reconciliation-report/v1",
+  "mode": "read-only-snapshot",
+  "registryWritesPerformed": 0,
+  "capturedAt": "2026-12-01T14:10:04.657Z",
+  "paths": {
+    "applicationDatabase": "/home/sunilkr/Code/multi-project-workspace/apps/api/data/workspace.sqlite",
+    "stateRoot": "/home/sunilkr/.local/state/curl-ai-bridge",
+    "findingsDatabase": "/home/sunilkr/.local/state/curl-ai-bridge/queue/cases/cases.sqlite",
+    "jobRegistry": "/home/sunilkr/.local/state/curl-ai-bridge/registries/jobs",
+    "workItemRegistry": "/home/sunilkr/.local/state/curl-ai-bridge/registries/work-items"
+  },
+  "counts": {
+    "tasks": 353,
+    "tasksWithParent": 0,
+    "taskStatus": {
+      "done": 310,
+      "blocked": 30,
+      "closed": 1,
+      "todo": 12
+    },
+    "governedCases": 24,
+    "governedCaseStatus": {
+      "closed": 24
+    },
+    "casesWithRecommendation": 18,
+    "casesWithSelection": 21,
+    "casesWithoutSelection": 3,
+    "selectedStandardPromotionCases": 20,
+    "selectedNoTaskRequiredCases": 1,
+    "selectedCasesWithoutPromotion": 20,
+    "casePromotions": 0,
+    "appCaseProjectionRows": 0,
+    "findingsCases": 29,
+    "findingsStoreExists": true,
+    "findingsState": {
+      "decided": 8,
+      "resolved": 19,
+      "blocked": 1,
+      "retired": 1
+    },
+    "caseIdentityOverlap": 7,
+    "governedOnly": 17,
+    "findingsOnly": 22,
+    "jobs": 0,
+    "workItems": 0,
+    "queueActive": 9,
+    "queueActiveState": {
+      "parked": 2,
+      "done": 4,
+      "queued": 1,
+      "review_plan": 2
+    },
+    "queueArchive": 22,
+    "queueArchiveState": {
+      "done": 14,
+      "parked": 8
+    },
+    "queueActiveEmbeddedJobs": 27,
+    "queueActiveEmbeddedEntries": 27,
+    "agentRuns": 20,
+    "agentAgents": 79,
+    "agentRoleCounts": {
+      "worker": 46,
+      "parent": 20,
+      "reviewer": 13
+    },
+    "agentRunStates": {
+      "completed": 6,
+      "failed": 9,
+      "running": 3,
+      "cancelled": 2
+    },
+    "agentRunsWithoutTaskLink": 11,
+    "agentRoleInvariantViolations": 0
+  },
+  "identityCrosswalk": {
+    "governedAndFindingsShared": [
+      "AETH-C-316",
+      "CACHE-C-314",
+      "MEAS-C-311",
+      "MEAS-C-312",
+      "REG-C-310",
+      "SCHED-C-321",
+      "SESS-C-315"
+    ],
+    "governedOnly": [
+      "AUTH-C-308",
+      "STRIDE-C-001",
+      "STRIDE-C-002",
+      "SWARM-C-001",
+      "SWARM-C-002",
+      "SWARM-C-003",
+      "SWARM-C-004",
+      "SWARM-C-005",
+      "SWARM-C-006",
+      "SWARM-C-007",
+      "SWARM-C-008",
+      "SWARM-C-009",
+      "SWARM-C-010",
+      "WFL-C-309",
+      "WFL-C-313",
+      "WFL-C-325",
+      "WFL-C-326"
+    ],
+    "findingsOnly": [
+      "CAB-C-001",
+      "case-auth001-resume",
+      "case-compaction-lossy-gap",
+      "case-disctodo1-parked",
+      "case-fastest-free-reviewer",
+      "case-lightning-activation-403",
+      "case-mc-206-lock-scope",
+      "case-opencode-nvidia",
+      "case-queue-run-allow-publish",
+      "case-recover-opencode-cloudflare",
+      "case-recover-opencode-groq",
+      "case-recover-opencode-vercel",
+      "case-recover-opencode-xai",
+      "case-sc68-placeholder",
+      "case-split-brain-enforcement",
+      "case-swarm-lease-lifecycle",
+      "case-timeout-artifact-harvest",
+      "case-wf001-trustbundle",
+      "disc-extroot-2f7a65171f",
+      "disc-extroot-c8794b0ce0",
+      "disc-extroot-db81b93dbb",
+      "disc-extroot-e8d05c799f"
+    ],
+    "queueIdMatches": {
+      "activeToApplicationTask": [],
+      "archiveToApplicationTask": []
+    }
+  },
+  "taskOriginReferences": [
+    {
+      "taskId": "144",
+      "originJobId": "swarm-plan-v1:project-wide-fenced-writer-lease:task-144"
+    }
+  ],
+  "agentRunAudit": [
+    {
+      "runId": "run_12fb5902-d9b4-4bf1-8884-90afd368e3d3",
+      "taskId": null,
+      "state": "completed",
+      "parentCount": 1,
+      "reviewerCount": 1,
+      "workerCount": 2,
+      "primaryMatches": true,
+      "reviewerMatches": true
+    },
+    {
+      "runId": "run_14b30e9d-cc3a-436f-bec5-b4b3d98196e9",
+      "taskId": null,
+      "state": "failed",
+      "parentCount": 1,
+      "reviewerCount": 1,
+      "workerCount": 2,
+      "primaryMatches": true,
+      "reviewerMatches": true
+    },
+    {
+      "runId": "run_1c50abe1-ca7f-4644-a97d-a51ab027cda2",
+      "taskId": null,
+      "state": "failed",
+      "parentCount": 1,
+      "reviewerCount": 1,
+      "workerCount": 2,
+      "primaryMatches": true,
+      "reviewerMatches": true
+    },
+    {
+      "runId": "run_43c80e42-70de-4a1f-b61e-59f5a573368a",
+      "taskId": "70",
+      "state": "completed",
+      "parentCount": 1,
+      "reviewerCount": 0,
+      "workerCount": 2,
+      "primaryMatches": true,
+      "reviewerMatches": true
+    },
+    {
+      "runId": "run_4453e2a8-1b1e-4d6d-9eda-5f773f1ee61c",
+      "taskId": null,
+      "state": "failed",
+      "parentCount": 1,
+      "reviewerCount": 1,
+      "workerCount": 2,
+      "primaryMatches": true,
+      "reviewerMatches": true
+    },
+    {
+      "runId": "run_51081130-c480-4543-b9bd-e2d948d01b82",
+      "taskId": null,
+      "state": "failed",
+      "parentCount": 1,
+      "reviewerCount": 1,
+      "workerCount": 2,
+      "primaryMatches": true,
+      "reviewerMatches": true
+    },
+    {
+      "runId": "run_5d882373-8ed2-4eb9-958f-e97c42a41d4c",
+      "taskId": "69",
+      "state": "completed",
+      "parentCount": 1,
+      "reviewerCount": 0,
+      "workerCount": 2,
+      "primaryMatches": true,
+      "reviewerMatches": true
+    },
+    {
+      "runId": "run_66812ad2-6338-431d-b526-ad05f3c54df7",
+      "taskId": null,
+      "state": "completed",
+      "parentCount": 1,
+      "reviewerCount": 0,
+      "workerCount": 2,
+      "primaryMatches": true,
+      "reviewerMatches": true
+    },
+    {
+      "runId": "run_688b5981-b38a-45e8-8860-e7a54bf8f89a",
+      "taskId": null,
+      "state": "completed",
+      "parentCount": 1,
+      "reviewerCount": 1,
+      "workerCount": 2,
+      "primaryMatches": true,
+      "reviewerMatches": true
+    },
+    {
+      "runId": "run_74e6dda3-b50b-4753-a847-51e5f59b13ca",
+      "taskId": null,
+      "state": "failed",
+      "parentCount": 1,
+      "reviewerCount": 1,
+      "workerCount": 2,
+      "primaryMatches": true,
+      "reviewerMatches": true
+    },
+    {
+      "runId": "run_77ebe824-8be6-486f-86b9-cc121ba55781",
+      "taskId": "160",
+      "state": "running",
+      "parentCount": 1,
+      "reviewerCount": 0,
+      "workerCount": 2,
+      "primaryMatches": true,
+      "reviewerMatches": true
+    },
+    {
+      "runId": "run_7d0c0a87-0e02-4809-9006-e0554713dda9",
+      "taskId": "90",
+      "state": "completed",
+      "parentCount": 1,
+      "reviewerCount": 1,
+      "workerCount": 2,
+      "primaryMatches": true,
+      "reviewerMatches": true
+    },
+    {
+      "runId": "run_898e9ccb-96c5-417e-bb57-ae7dd00df48c",
+      "taskId": "70",
+      "state": "failed",
+      "parentCount": 1,
+      "reviewerCount": 0,
+      "workerCount": 3,
+      "primaryMatches": true,
+      "reviewerMatches": true
+    },
+    {
+      "runId": "run_9a434b8b-179a-46cc-8c2e-7a7b7e304afc",
+      "taskId": null,
+      "state": "failed",
+      "parentCount": 1,
+      "reviewerCount": 1,
+      "workerCount": 2,
+      "primaryMatches": true,
+      "reviewerMatches": true
+    },
+    {
+      "runId": "run_9c54385b-5faf-4e06-bc2c-654ad0887afb",
+      "taskId": "90",
+      "state": "cancelled",
+      "parentCount": 1,
+      "reviewerCount": 1,
+      "workerCount": 6,
+      "primaryMatches": true,
+      "reviewerMatches": true
+    },
+    {
+      "runId": "run_a11d7d24-4ff1-4405-9535-4da8a3df62b9",
+      "taskId": "70",
+      "state": "running",
+      "parentCount": 1,
+      "reviewerCount": 0,
+      "workerCount": 2,
+      "primaryMatches": true,
+      "reviewerMatches": true
+    },
+    {
+      "runId": "run_ad0e85ee-3282-431b-a21f-9337d6b16929",
+      "taskId": null,
+      "state": "failed",
+      "parentCount": 1,
+      "reviewerCount": 1,
+      "workerCount": 2,
+      "primaryMatches": true,
+      "reviewerMatches": true
+    },
+    {
+      "runId": "run_d0f7bc3e-9288-4187-8b70-2cf1e2ff246c",
+      "taskId": "84",
+      "state": "cancelled",
+      "parentCount": 1,
+      "reviewerCount": 1,
+      "workerCount": 3,
+      "primaryMatches": true,
+      "reviewerMatches": true
+    },
+    {
+      "runId": "run_d47e646d-7999-4037-b1cf-4d61cf9444e4",
+      "taskId": null,
+      "state": "running",
+      "parentCount": 1,
+      "reviewerCount": 1,
+      "workerCount": 2,
+      "primaryMatches": true,
+      "reviewerMatches": true
+    },
+    {
+      "runId": "run_eb1767c4-5bbe-4fc9-aa72-730942c7cede",
+      "taskId": "69",
+      "state": "failed",
+      "parentCount": 1,
+      "reviewerCount": 0,
+      "workerCount": 2,
+      "primaryMatches": true,
+      "reviewerMatches": true
+    }
+  ],
+  "bridgePreview": {
+    "schema": "registry-bridge-preview/v1",
+    "mode": "dry-run",
+    "writesPlanned": 0,
+    "counts": {
+      "tasks": 353,
+      "cases": 24,
+      "jobs": 0,
+      "workItems": 0,
+      "links": 0,
+      "conflicts": 0
+    },
+    "links": [],
+    "conflicts": [],
+    "fingerprint": "46392d32c28374a9cce2f22f8ef280b87f0bf0b0a0d5e66a72dd3deb52601ff8"
+  },
+  "conflicts": [
+    {
+      "code": "active_queue_uses_separate_task_id_namespace",
+      "severity": "info"
+    },
+    {
+      "code": "application_db_case_projection_empty",
+      "severity": "info"
+    },
+    {
+      "code": "archive_queue_uses_separate_task_id_namespace",
+      "severity": "info"
+    },
+    {
+      "code": "job_registry_directory_absent",
+      "severity": "info"
+    },
+    {
+      "code": "no_governed_case_promotions_recorded",
+      "severity": "info"
+    },
+    {
+      "code": "work_item_registry_directory_absent",
+      "severity": "info"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "CAB-C-001"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "case-auth001-resume"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "case-compaction-lossy-gap"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "case-disctodo1-parked"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "case-fastest-free-reviewer"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "case-lightning-activation-403"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "case-mc-206-lock-scope"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "case-opencode-nvidia"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "case-queue-run-allow-publish"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "case-recover-opencode-cloudflare"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "case-recover-opencode-groq"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "case-recover-opencode-vercel"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "case-recover-opencode-xai"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "case-sc68-placeholder"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "case-split-brain-enforcement"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "case-swarm-lease-lifecycle"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "case-timeout-artifact-harvest"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "case-wf001-trustbundle"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "disc-extroot-2f7a65171f"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "disc-extroot-c8794b0ce0"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "disc-extroot-db81b93dbb"
+    },
+    {
+      "code": "findings_record_without_governed_case",
+      "severity": "review",
+      "id": "disc-extroot-e8d05c799f"
+    },
+    {
+      "code": "governed_case_without_findings_projection",
+      "severity": "review",
+      "id": "AUTH-C-308"
+    },
+    {
+      "code": "governed_case_without_findings_projection",
+      "severity": "review",
+      "id": "STRIDE-C-001"
+    },
+    {
+      "code": "governed_case_without_findings_projection",
+      "severity": "review",
+      "id": "STRIDE-C-002"
+    },
+    {
+      "code": "governed_case_without_findings_projection",
+      "severity": "review",
+      "id": "SWARM-C-001"
+    },
+    {
+      "code": "governed_case_without_findings_projection",
+      "severity": "review",
+      "id": "SWARM-C-002"
+    },
+    {
+      "code": "governed_case_without_findings_projection",
+      "severity": "review",
+      "id": "SWARM-C-003"
+    },
+    {
+      "code": "governed_case_without_findings_projection",
+      "severity": "review",
+      "id": "SWARM-C-004"
+    },
+    {
+      "code": "governed_case_without_findings_projection",
+      "severity": "review",
+      "id": "SWARM-C-005"
+    },
+    {
+      "code": "governed_case_without_findings_projection",
+      "severity": "review",
+      "id": "SWARM-C-006"
+    },
+    {
+      "code": "governed_case_without_findings_projection",
+      "severity": "review",
+      "id": "SWARM-C-007"
+    },
+    {
+      "code": "governed_case_without_findings_projection",
+      "severity": "review",
+      "id": "SWARM-C-008"
+    },
+    {
+      "code": "governed_case_without_findings_projection",
+      "severity": "review",
+      "id": "SWARM-C-009"
+    },
+    {
+      "code": "governed_case_without_findings_projection",
+      "severity": "review",
+      "id": "SWARM-C-010"
+    },
+    {
+      "code": "governed_case_without_findings_projection",
+      "severity": "review",
+      "id": "WFL-C-309"
+    },
+    {
+      "code": "governed_case_without_findings_projection",
+      "severity": "review",
+      "id": "WFL-C-313"
+    },
+    {
+      "code": "governed_case_without_findings_projection",
+      "severity": "review",
+      "id": "WFL-C-325"
+    },
+    {
+      "code": "governed_case_without_findings_projection",
+      "severity": "review",
+      "id": "WFL-C-326"
+    },
+    {
+      "code": "selected_case_without_promotion_record",
+      "severity": "review",
+      "id": "AETH-C-316",
+      "expectedTaskCount": "multiple"
+    },
+    {
+      "code": "selected_case_without_promotion_record",
+      "severity": "review",
+      "id": "AUTH-C-308",
+      "expectedTaskCount": "one"
+    },
+    {
+      "code": "selected_case_without_promotion_record",
+      "severity": "review",
+      "id": "CACHE-C-314",
+      "expectedTaskCount": "one"
+    },
+    {
+      "code": "selected_case_without_promotion_record",
+      "severity": "review",
+      "id": "MEAS-C-311",
+      "expectedTaskCount": "one"
+    },
+    {
+      "code": "selected_case_without_promotion_record",
+      "severity": "review",
+      "id": "MEAS-C-312",
+      "expectedTaskCount": "one"
+    },
+    {
+      "code": "selected_case_without_promotion_record",
+      "severity": "review",
+      "id": "SCHED-C-321",
+      "expectedTaskCount": "one"
+    },
+    {
+      "code": "selected_case_without_promotion_record",
+      "severity": "review",
+      "id": "SESS-C-315",
+      "expectedTaskCount": "one"
+    },
+    {
+      "code": "selected_case_without_promotion_record",
+      "severity": "review",
+      "id": "STRIDE-C-001",
+      "expectedTaskCount": "one"
+    },
+    {
+      "code": "selected_case_without_promotion_record",
+      "severity": "review",
+      "id": "STRIDE-C-002",
+      "expectedTaskCount": "one"
+    },
+    {
+      "code": "selected_case_without_promotion_record",
+      "severity": "review",
+      "id": "SWARM-C-001",
+      "expectedTaskCount": "one"
+    },
+    {
+      "code": "selected_case_without_promotion_record",
+      "severity": "review",
+      "id": "SWARM-C-002",
+      "expectedTaskCount": "one"
+    },
+    {
+      "code": "selected_case_without_promotion_record",
+      "severity": "review",
+      "id": "SWARM-C-003",
+      "expectedTaskCount": "one"
+    },
+    {
+      "code": "selected_case_without_promotion_record",
+      "severity": "review",
+      "id": "SWARM-C-004",
+      "expectedTaskCount": "one"
+    },
+    {
+      "code": "selected_case_without_promotion_record",
+      "severity": "review",
+      "id": "SWARM-C-005",
+      "expectedTaskCount": "one"
+    },
+    {
+      "code": "selected_case_without_promotion_record",
+      "severity": "review",
+      "id": "SWARM-C-006",
+      "expectedTaskCount": "one"
+    },
+    {
+      "code": "selected_case_without_promotion_record",
+      "severity": "review",
+      "id": "SWARM-C-007",
+      "expectedTaskCount": "one"
+    },
+    {
+      "code": "selected_case_without_promotion_record",
+      "severity": "review",
+      "id": "SWARM-C-008",
+      "expectedTaskCount": "one"
+    },
+    {
+      "code": "selected_case_without_promotion_record",
+      "severity": "review",
+      "id": "SWARM-C-009",
+      "expectedTaskCount": "one"
+    },
+    {
+      "code": "selected_case_without_promotion_record",
+      "severity": "review",
+      "id": "SWARM-C-010",
+      "expectedTaskCount": "one"
+    },
+    {
+      "code": "selected_case_without_promotion_record",
+      "severity": "review",
+      "id": "WFL-C-309",
+      "expectedTaskCount": "one"
+    },
+    {
+      "code": "task_origin_job_reference_requires_semantic_resolution",
+      "severity": "review",
+      "taskId": "144",
+      "originJobId": "swarm-plan-v1:project-wide-fenced-writer-lease:task-144"
+    }
+  ],
+  "conflictCounts": {
+    "info": 6,
+    "review": 60
+  },
+  "fingerprint": "80181e04cbafb86fcee9e0e6387b82bdd92d76fcbff8eaa9179aa33b68971468"
+}

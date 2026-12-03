@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { createWorkItem } from '../../src/toolchain/dispatch/case-task-lifecycle.js'
 import {
   canonicalCasesDir,
@@ -113,6 +114,26 @@ test('SWARM-C-005: promotion authority contract, finalized-case guard, orphaned 
     assert.equal(winner, 'opt-live')
     assert.equal(capturedMeta.authority, 'db/cases.js')
     assert.equal(capturedMeta.grantsExecutionAuthority, false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('case-registry reads are strictly read-only and do not create missing tables', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'case-reg-readonly-'))
+  const dbPath = join(dir, 'cases.sqlite')
+  try {
+    const db = new DatabaseSync(dbPath)
+    db.close()
+    assert.deepEqual(readCases(dir), [])
+    assert.equal(readCase(dir, 'missing'), null)
+    const verify = new DatabaseSync(dbPath, { readOnly: true })
+    try {
+      const table = verify.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='case_registry_records'").get()
+      assert.equal(table, undefined)
+    } finally {
+      verify.close()
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

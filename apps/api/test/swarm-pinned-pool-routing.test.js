@@ -65,7 +65,7 @@ describe('SWARM-PINNED-POOL-ROUTING-001: resolveTaskQuotaPool', () => {
     assert.equal(r0.decision, 'auto_round_robin')
     assert.equal(r0.selectedPool, 'opencode-console-nvidia')
     assert.equal(r1.selectedPool, 'opencode-console-opencode')
-    assert.equal(r0.eligiblePoolsCount, 2)
+    assert.equal(r0.eligiblePoolsCount, 4)
 
     // With allowBillablePools: true, billingGuard pool becomes eligible
     const rBill = resolveTaskQuotaPool(
@@ -74,11 +74,23 @@ describe('SWARM-PINNED-POOL-ROUTING-001: resolveTaskQuotaPool', () => {
     )
     assert.equal(rBill.selectedPool, 'opencode-console-vercel')
 
-    // Without registry, falls back to TIER_DEFAULT_POOL
+    // Without registry, uses the neutral compatibility default
     const rFallback = resolveTaskQuotaPool({ taskId: 'T-2d', costTier: 'daily' }, { registry: null })
     assert.equal(rFallback.ok, true)
     assert.equal(rFallback.decision, 'auto_routed')
     assert.equal(rFallback.selectedPool, 'opencode-console-opencode')
+  })
+
+  it('selects the next available distinct pool after the previous pool turn', () => {
+    const first = resolveTaskQuotaPool({ taskId: 'rr-1' }, { registry: SAMPLE_REGISTRY })
+    const second = resolveTaskQuotaPool({ taskId: 'rr-2' }, { registry: SAMPLE_REGISTRY, lastPool: first.selectedPool })
+    assert.equal(first.selectedPool, 'opencode-console-nvidia')
+    assert.equal(second.selectedPool, 'opencode-console-opencode')
+    const afterUnavailable = resolveTaskQuotaPool({ taskId: 'rr-3' }, {
+      registry: { ...SAMPLE_REGISTRY, sessions: SAMPLE_REGISTRY.sessions.filter((s) => s.quotaPool !== 'opencode-console-opencode') },
+      lastPool: 'opencode-console-nvidia'
+    })
+    assert.equal(afterUnavailable.selectedPool, 'github-copilot')
   })
 
   it('fails closed on unknown pinned pool without fallback', () => {
@@ -128,32 +140,22 @@ describe('SWARM-PINNED-POOL-ROUTING-001: resolveTaskQuotaPool', () => {
     assert.equal(res.decision, 'deferred_unavailable_pinned_pool')
   })
 
-  it('blocks T1 (daily) task pinned to higher-tier monthly/weekly pool', () => {
+  it('allows available monthly/weekly-labelled pools regardless of task cost tier', () => {
     const resMonthly = resolveTaskQuotaPool(
-      {
-        taskId: 'T-6a',
-        costTier: 'daily',
-        pinned: { quotaPool: 'github-copilot' }
-      },
+      { taskId: 'T-6a', costTier: 'daily', pinned: { quotaPool: 'github-copilot' } },
       { registry: SAMPLE_REGISTRY }
     )
-    assert.equal(resMonthly.ok, false)
-    assert.equal(resMonthly.selectedPool, null)
-    assert.equal(resMonthly.decision, 'blocked_tier_violation')
-    assert.match(resMonthly.reason, /pinned_pool_tier_exceeds_task_policy:github-copilot:monthly>daily/)
+    assert.equal(resMonthly.ok, true)
+    assert.equal(resMonthly.selectedPool, 'github-copilot')
+    assert.equal(resMonthly.decision, 'pinned_pool_selected')
 
     const resWeekly = resolveTaskQuotaPool(
-      {
-        taskId: 'T-6b',
-        costTier: 'daily',
-        pinned: { quotaPool: 'agy-gemini' }
-      },
+      { taskId: 'T-6b', costTier: 'daily', pinned: { quotaPool: 'agy-gemini' } },
       { registry: SAMPLE_REGISTRY }
     )
-    assert.equal(resWeekly.ok, false)
-    assert.equal(resWeekly.selectedPool, null)
-    assert.equal(resWeekly.decision, 'blocked_tier_violation')
-    assert.match(resWeekly.reason, /pinned_pool_tier_exceeds_task_policy:agy-gemini:weekly>daily/)
+    assert.equal(resWeekly.ok, true)
+    assert.equal(resWeekly.selectedPool, 'agy-gemini')
+    assert.equal(resWeekly.decision, 'pinned_pool_selected')
   })
 })
 

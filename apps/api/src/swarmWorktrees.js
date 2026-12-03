@@ -1,9 +1,10 @@
+import { safeGitArgs } from './gitSafe.js'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, symlinkSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 function runGit(cwd, args) {
-  return execFileSync('git', args, {
+  return execFileSync('git', safeGitArgs(cwd, args), {
     cwd,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe']

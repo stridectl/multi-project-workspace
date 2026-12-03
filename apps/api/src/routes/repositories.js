@@ -1,3 +1,4 @@
+import { safeGitArgs } from '../gitSafe.js'
 // Objective: Own the repository registry routes and the scoping helpers shared by the file and folder groups.
 // Requirements: Unique names and roots; reject nested or containing roots so walks never double-track a path; register the primary repository lazily when a default-scoped write needs one.
 // Decisions: The scope helpers close over the database and are exported as one factory so files and folders consume the identical resolution logic; scannable roots must exist on disk before registration.
@@ -18,7 +19,7 @@ export function createRepositoryScope(database) {
   let workspaceRoot = null
   function resolveWorkspaceRoot() {
     if (workspaceRoot !== null) return workspaceRoot
-    workspaceRoot = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+    workspaceRoot = execFileSync('git', safeGitArgs(process.cwd(), ['rev-parse', '--show-toplevel']), {
       cwd: process.cwd(),
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore']

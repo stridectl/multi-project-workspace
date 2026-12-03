@@ -2,8 +2,8 @@
  * SP-010 Overnight Watchdog & Supervisor for safe unattended swarm runs.
  *
  * Provides:
- * - Persistent 5-hour rolling pool-call ledger (JSONL) so `evaluateFiveHourCap`
- *   survives restarts and enforces `copilot=1/5h`, `agy=4/5h` across ticks.
+ * - Persistent 5-hour rolling pool-call ledger (JSONL) for usage diagnostics only.
+ *   survives restarts for diagnostics only; provider reset/cooldown observations control availability.
  * - Graceful kill-switch sentinel (`STOP_SWARM` file in stateDir).
  * - Wall-clock budget (`maxDurationMs`), `maxTicks`, and consecutive-failure
  *   circuit breaker (`maxConsecutiveFailures`).
@@ -159,58 +159,7 @@ export function evaluateOvernightGuard({
   return { continue: true, reason: 'ok' }
 }
 
-export const TIER_DEFAULT_POOL = Object.freeze({
-  weekly: 'agy-gemini',
-  monthly: 'github-copilot',
-  daily: 'opencode-console-opencode',
-  local: 'local-llama-cpp'
-})
-
-const TIER_RANK = Object.freeze({
-  local: 0,
-  t0: 0,
-  daily: 1,
-  t1: 1,
-  monthly: 2,
-  t2: 2,
-  weekly: 3,
-  t3: 3,
-  remote: 4,
-  t4: 4
-})
-
-const CADENCE_TIER_TO_NAME = Object.freeze({
-  localResourceGated: 'local',
-  dailyOrRollingRateLimited: 'daily',
-  monthlyPool: 'monthly',
-  weeklyPools: 'weekly',
-  remoteGpuPools: 'remote'
-})
-
 const UNAVAILABLE_SESSION_STATUSES = new Set(['disabled', 'exhausted', 'unavailable', 'cooldown', 'blocked'])
-
-function normalizeTier(tier) {
-  if (!tier) return null
-  const key = String(tier).trim().toLowerCase()
-  if (key in TIER_RANK) return { name: key, rank: TIER_RANK[key] }
-  return null
-}
-
-function resolvePoolTier(pool, registry) {
-  const cadence = registry?.routingPolicy?.quotaCadenceTiers
-  if (cadence && typeof cadence === 'object') {
-    for (const [bucket, tierName] of Object.entries(CADENCE_TIER_TO_NAME)) {
-      const list = cadence[bucket]
-      if (Array.isArray(list) && list.includes(pool)) {
-        return { name: tierName, rank: TIER_RANK[tierName] }
-      }
-    }
-  }
-  for (const [tierName, defaultPool] of Object.entries(TIER_DEFAULT_POOL)) {
-    if (defaultPool === pool) return { name: tierName, rank: TIER_RANK[tierName] }
-  }
-  return null
-}
 
 function isPoolRegistered(pool, registry) {
   if (!registry || typeof registry !== 'object') return false
@@ -262,7 +211,8 @@ export function resolveTaskQuotaPool(task, {
   nowMs = Date.now(),
   excludePools = ['local-llama-cpp'],
   allowBillablePools = false,
-  rotationIndex = 0
+  rotationIndex = 0,
+  lastPool = null
 } = {}) {
   const pinnedQuotaPool = typeof task?.pinned?.quotaPool === 'string' ? task.pinned.quotaPool.trim() : ''
   const pinnedCompositePool = typeof task?.pinned?.compositeKey === 'string' ? task.pinned.compositeKey.split(':')[0].trim() : ''
@@ -270,7 +220,6 @@ export function resolveTaskQuotaPool(task, {
 
   if (!requestedPool) {
     const excluded = new Set(Array.isArray(excludePools) ? excludePools : [])
-    const taskTier = normalizeTier(task?.costTier)
     if (registry && Array.isArray(registry.sessions) && registry.sessions.length > 0) {
       const seen = new Set()
       const candidates = []
@@ -279,27 +228,25 @@ export function resolveTaskQuotaPool(task, {
         if (!pool || seen.has(pool) || excluded.has(pool)) continue
         seen.add(pool)
         if (s?.billingGuard === true && !allowBillablePools) continue
-        const poolTier = resolvePoolTier(pool, registry)
-        if (taskTier && poolTier && poolTier.rank > taskTier.rank) continue
         if (!isPoolAvailable(pool, registry, nowMs)) continue
         candidates.push(pool)
       }
       if (candidates.length > 0) {
-        const idx = Math.abs(Number(rotationIndex) || 0) % candidates.length
+        const lastIndex = lastPool ? candidates.indexOf(lastPool) : -1
+        const ordered = lastIndex >= 0 ? candidates.slice(lastIndex + 1).concat(candidates.slice(0, lastIndex + 1)) : candidates
+        const idx = lastIndex >= 0 ? 0 : Math.abs(Number(rotationIndex) || 0) % ordered.length
         return {
           ok: true,
           requestedPool: null,
-          selectedPool: candidates[idx],
+          selectedPool: ordered[idx],
           decision: 'auto_round_robin',
           reason: null,
           eligiblePoolsCount: candidates.length
         }
       }
     }
-    const selectedPool =
-      TIER_DEFAULT_POOL[task?.costTier] ||
-      task?.costTier ||
-      'local-llama-cpp'
+    // No registry means no availability data to rotate through. Use one neutral compatibility default.
+    const selectedPool = 'opencode-console-opencode'
     return {
       ok: true,
       requestedPool: null,
@@ -319,15 +266,16 @@ export function resolveTaskQuotaPool(task, {
     }
   }
 
-  const taskTier = normalizeTier(task?.costTier)
-  const poolTier = resolvePoolTier(requestedPool, registry)
-  if (taskTier && poolTier && poolTier.rank > taskTier.rank) {
+  const pinnedSessions = Array.isArray(registry?.sessions)
+    ? registry.sessions.filter((session) => session?.quotaPool === requestedPool)
+    : []
+  if (!allowBillablePools && pinnedSessions.some((session) => session?.billingGuard === true)) {
     return {
       ok: false,
       requestedPool,
       selectedPool: null,
-      decision: 'blocked_tier_violation',
-      reason: `pinned_pool_tier_exceeds_task_policy:${requestedPool}:${poolTier.name}>${taskTier.name}`
+      decision: 'blocked_billing_guard',
+      reason: 'billing_guard_excluded:' + requestedPool
     }
   }
 

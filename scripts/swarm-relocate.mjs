@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { safeGitArgs } from '../apps/api/src/gitSafe.js'
 /**
  * WFL-313 (Task #311): `swarm relocate <from> <to>` — mechanical rename/move workflow:
  *   1. scan refs
@@ -99,7 +100,7 @@ export function relocatePath({
   let moveMethod = 'fs.rename'
   if (fs.existsSync(path.join(resolvedRoot, '.git'))) {
     try {
-      execFileSync('git', ['mv', relFrom, relTo], { cwd: resolvedRoot, stdio: 'pipe' })
+      execFileSync('git', safeGitArgs(resolvedRoot, ['mv', relFrom, relTo]), { stdio: 'pipe' })
       moveMethod = 'git mv'
     } catch {
       fs.renameSync(absFrom, absTo)

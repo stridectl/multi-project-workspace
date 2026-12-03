@@ -1,3 +1,4 @@
+import { safeGitArgs } from './gitSafe.js'
 import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { createApp } from './app.js'
@@ -18,7 +19,7 @@ import {
 // repository row so tracked rows always associate with a real repository.
 function resolveRepositoryRoot() {
   try {
-    return execFileSync('git', ['rev-parse', '--show-toplevel'], {
+    return execFileSync('git', safeGitArgs(process.cwd(), ['rev-parse', '--show-toplevel']), {
       cwd: process.cwd(),
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore']

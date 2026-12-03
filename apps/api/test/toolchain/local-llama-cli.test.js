@@ -60,7 +60,7 @@ test('local-llama-cli.mjs --dry-run --json supports --skill, --session, --prompt
     const out = execFileSync(
       process.execPath,
       [CLI_PATH, '--model', '0.5b', '--skill', skillFile, '--prompt-file', promptFile, '--session', 'test-s1', '--dry-run', '--json'],
-      { encoding: 'utf8', env: { ...process.env, LOCAL_LLAMA_SESSIONS_DIR: dir } }
+      { encoding: 'utf8', env: { ...process.env, LOCAL_LLAMA_SESSIONS_DIR: dir, DISPATCH_MAX_LOAD_RATIO: '100' } }
     )
     const parsed = JSON.parse(out)
     assert.strictEqual(parsed.ok, true)

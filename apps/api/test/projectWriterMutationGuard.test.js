@@ -1,3 +1,4 @@
+import { safeGitArgs } from '../src/gitSafe.js'
 import assert from 'node:assert/strict'
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,symlinkSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -15,8 +16,8 @@ test('managed task and event writes fail closed without lease and pass with curr
  const seed=new Database(dbPath);seed.exec('CREATE TABLE repositories(id INTEGER PRIMARY KEY,name TEXT UNIQUE,root_path TEXT UNIQUE,created_at TEXT,updated_at TEXT)');seed.prepare('INSERT INTO repositories VALUES(?,?,?,?,?)').run(1,'multi-project-workspace',repoRoot,new Date().toISOString(),new Date().toISOString());seed.prepare('INSERT INTO repositories VALUES(?,?,?,?,?)').run(4,'curl-ai-bridge',bridgeRoot,new Date().toISOString(),new Date().toISOString());seed.close()
  const db=createDatabase(dbPath,{rootDir:repoRoot})
  try {
-  const branch=execFileSync('git',['-C',repoRoot,'branch','--show-current'],{encoding:'utf8'}).trim()
-  const head=execFileSync('git',['-C',repoRoot,'rev-parse','HEAD'],{encoding:'utf8'}).trim(),bridgeBranch=execFileSync('git',['-C',bridgeRoot,'branch','--show-current'],{encoding:'utf8'}).trim(),bridgeHead=execFileSync('git',['-C',bridgeRoot,'rev-parse','HEAD'],{encoding:'utf8'}).trim()
+  const branch=execFileSync('git',safeGitArgs(repoRoot,['branch','--show-current']),{encoding:'utf8'}).trim()
+  const head=execFileSync('git',safeGitArgs(repoRoot,['rev-parse','HEAD']),{encoding:'utf8'}).trim(),bridgeBranch=execFileSync('git',['-C',bridgeRoot,'branch','--show-current'],{encoding:'utf8'}).trim(),bridgeHead=execFileSync('git',['-C',bridgeRoot,'rev-parse','HEAD'],{encoding:'utf8'}).trim()
   const fixtureTask=db.createTask({title:'fenced mutation test',project:'workspace'})
   const lease=db.writerLeases.acquire({taskId:fixtureTask.id,runId:'mutation-test',workerId:'mutation-test-worker',authorizationRef:'test:mutation-guard',repositories:[{repositoryId:1,name:'multi-project-workspace',rootPath:repoRoot,branch,headCommit:head},{repositoryId:4,name:'curl-ai-bridge',rootPath:bridgeRoot,branch:bridgeBranch,headCommit:bridgeHead}],allowlist:{files:[],mutations:['tasks','task_events']},idempotencyKey:'mutation-test-lease'})
   assert.throws(()=>db.createTask({title:'must fail',project:'curl-ai-bridge'}),/writer_lease_task_scope_missing/)

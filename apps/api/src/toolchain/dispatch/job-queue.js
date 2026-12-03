@@ -15,11 +15,11 @@ import { rankTasks } from './task-prioritizer.js'
 export const JOB_TYPES = Object.freeze(['plan', 'replan', 'build', 'publish', 'review'])
 
 export const DEFAULT_JOB_TIMEOUT_MS = Object.freeze({
-  plan: 180_000,
-  replan: 180_000,
-  build: 300_000,
-  review: 120_000,
-  publish: 180_000
+  plan: 15 * 60_000,
+  replan: 15 * 60_000,
+  build: 15 * 60_000,
+  review: 15 * 60_000,
+  publish: 15 * 60_000
 })
 
 export function shouldHarvestTimeoutArtifact({ planDocPath, jobStartedAtMs, minBytes = 200 } = {}) {

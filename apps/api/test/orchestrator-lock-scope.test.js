@@ -39,7 +39,7 @@ test('MC-206: swarm-queue-run fails closed exit 3 when the shared orchestrator l
   const lease = holdSharedOrchestratorLease(root, 'run-other')
   try {
     createTask(join(root, 'queue'), { taskId: 'T-MC206-1', state: 'queued', jobs: [{ type: 'plan' }] })
-    const child = spawnSync(process.execPath, [QUEUE_SCRIPT, '--state-dir', join(root, 'state'), '--queue-dir', join(root, 'queue'), '--json'], {
+    const child = spawnSync(process.execPath, [QUEUE_SCRIPT, '--state-dir', root, '--queue-dir', join(root, 'queue'), '--json'], {
       encoding: 'utf8',
       env: { ...process.env, SWARM_STATE_DIR: root }
     })
@@ -59,14 +59,16 @@ test('MC-206: swarm-queue-run fails closed exit 3 when the shared orchestrator l
 
 test('MC-206: swarm-queue-run skips the orchestrator lease when inheriting from overnight', () => {
   const root = setupRoot()
-  const shared = join(root, '.local', 'state', 'curl-ai-bridge')
+  const shared = root
+  const quotaLedgerDir = join(root, 'overnight')
+  mkdirSync(quotaLedgerDir, { recursive: true })
   const parentLease = acquireOrchestratorLock({ stateDir: shared, runId: 'overnight-1', resource: 'orchestrator', holder: 'swarm-overnight' })
-  // Also hold the quota-ledger in the queue-run state dir: reaching THIS refusal proves
+  // Hold the canonical overnight quota ledger: reaching THIS refusal proves
   // the child got past the shared orchestrator stage without self-deadlocking.
-  const ql = acquireOrchestratorLock({ stateDir: join(root, 'state'), runId: 'other', resource: 'quota-ledger', holder: 'other' })
+  const ql = acquireOrchestratorLock({ stateDir: quotaLedgerDir, runId: 'other', resource: 'quota-ledger', holder: 'other' })
   try {
     createTask(join(root, 'queue'), { taskId: 'T-MC206-2', state: 'queued', jobs: [{ type: 'plan' }] })
-    const child = spawnSync(process.execPath, [QUEUE_SCRIPT, '--state-dir', join(root, 'state'), '--queue-dir', join(root, 'queue'), '--json'], {
+    const child = spawnSync(process.execPath, [QUEUE_SCRIPT, '--state-dir', root, '--queue-dir', join(root, 'queue'), '--json'], {
       encoding: 'utf8',
       env: { ...process.env, SWARM_STATE_DIR: root, SWARM_ORCHESTRATOR_LEASE_PARENT: 'overnight-1' }
     })
@@ -76,7 +78,7 @@ test('MC-206: swarm-queue-run skips the orchestrator lease when inheriting from 
     assert.equal(out.resource, 'quota-ledger')
   } finally {
     releaseOrchestratorLock({ stateDir: shared, runId: 'overnight-1', generation: parentLease.lock.generation, resource: 'orchestrator' })
-    releaseOrchestratorLock({ stateDir: join(root, 'state'), runId: 'other', generation: ql.lock.generation, resource: 'quota-ledger' })
+    releaseOrchestratorLock({ stateDir: quotaLedgerDir, runId: 'other', generation: ql.lock.generation, resource: 'quota-ledger' })
     rmSync(root, { recursive: true, force: true })
   }
 })

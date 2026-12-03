@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { discoverCandidates, discoverGithubIssues, syncDiscoveredToQueue } from '../../../../scripts/swarm-discover.mjs'
+import { discoverCandidates, discoverGithubIssues, safeGit, syncDiscoveredToQueue } from '../../../../scripts/swarm-discover.mjs'
 import { readQueue, selectNextTask } from '../../src/toolchain/dispatch/job-queue.js'
 
 test('discoverCandidates emits disc-unpushed-commits only when unpushed commits exist', () => {
@@ -162,6 +162,44 @@ test('discoverGithubIssues maps gh JSON output to disc-issue-<number> candidates
     // Default exec against a non-GitHub temp repo must not fail (or emit issues).
     const plain = discoverCandidates({ repoDir: dir, splitBrain: false })
     assert.ok(!plain.some((c) => c.taskId.startsWith('disc-issue-')))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('safeGit scopes safe.directory to the requested checkout and sees staged plus untracked work', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-discover-safe-git-'))
+  const calls = []
+  try {
+    const output = safeGit(dir, ['status', '--short'], {
+      exec: (cmd, args) => { calls.push({ cmd, args }); return ' M tracked.js\n?? new.js\n' }
+    })
+    assert.equal(output, 'M tracked.js\n?? new.js')
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].cmd, 'git')
+    assert.equal(calls[0].args[0], '-c')
+    assert.equal(calls[0].args[1], `safe.directory=${dir}`)
+    assert.deepEqual(calls[0].args.slice(2, 4), ['-C', dir])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('discoverCandidates emits a separate review-only candidate for untracked files', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-discover-untracked-'))
+  const runGit = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' })
+  try {
+    runGit('init', '-q')
+    runGit('config', 'user.email', 'test@example.com')
+    runGit('config', 'user.name', 'Test')
+    runGit('commit', '--allow-empty', '-q', '-m', 'base')
+    writeFileSync(join(dir, 'candidate.txt'), 'candidate\n', 'utf8')
+    const candidates = discoverCandidates({ repoDir: dir, splitBrain: false, githubIssues: false })
+    const candidate = candidates.find((entry) => entry.taskId === 'disc-untracked-files')
+    assert.ok(candidate)
+    assert.equal(candidate.source, 'git_untracked')
+    assert.equal(candidate.priority, 'P2')
+    assert.deepEqual(candidate.jobs.map((job) => job.type), ['plan', 'review'])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

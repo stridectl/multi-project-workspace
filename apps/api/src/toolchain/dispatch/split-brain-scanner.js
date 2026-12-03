@@ -108,6 +108,7 @@ export function scanWorkspaceProgressive({
  *   - `dual_parent_slots` in `ring-state.json`
  *   - `legacy_json_case_files` in `statePaths().casesDir`
  *   - `stale_orchestrator_lease` in `statePaths().orchestratorLockPath`
+ *   - `dispatch_state_inside_queue` for lease/run/slot/obs records nested under queue roots
  */
 export function scanSplitBrainHazards({ env = process.env, nowMs = Date.now() } = {}) {
   const paths = statePaths(env)
@@ -150,6 +151,47 @@ export function scanSplitBrainHazards({ env = process.env, nowMs = Date.now() } 
         })
       }
     } catch { /* ignore unreadable lock */ }
+  }
+
+
+  // Queue records and dispatcher runtime state have different ownership roots.
+  // Detect historical launchers that passed queue/active as --state-dir and
+  // consequently created leases/runs/slots/obs inside the queue itself. This
+  // scan is read-only and intentionally does not migrate or reap those records.
+  const misplacedRuntime = []
+  const queueRoots = [...new Set([paths.queueDir, paths.queueActiveDir])]
+  for (const queueRoot of queueRoots) {
+    for (const kind of ['leases', 'runs', 'slots', 'obs']) {
+      const dir = join(queueRoot, kind)
+      if (!existsSync(dir)) continue
+      try {
+        const records = readdirSync(dir, { withFileTypes: true })
+          .filter((entry) => entry.isFile() && entry.name.endsWith('.json'))
+          .map((entry) => entry.name)
+        if (records.length) misplacedRuntime.push({ queueRoot, kind, count: records.length, sample: records.slice(0, 3) })
+      } catch { /* unreadable state is not treated as empty or as an invented hazard */ }
+    }
+  }
+  if (misplacedRuntime.length) {
+    const summary = misplacedRuntime.map((item) => item.queueRoot + '/' + item.kind + ' (' + item.count + ' record(s))').join('; ')
+    hazards.push({
+      id: 'dispatch_state_inside_queue',
+      severity: 'P1',
+      detail: 'Found dispatcher runtime records inside queue directories rather than the canonical state root: ' + summary,
+      evidence: misplacedRuntime
+    })
+  }
+
+  const misplacedQuotaLocks = queueRoots
+    .map((queueRoot) => ({ queueRoot, path: join(queueRoot, 'quota-ledger.lock.json') }))
+    .filter((item) => existsSync(item.path))
+  if (misplacedQuotaLocks.length) {
+    hazards.push({
+      id: 'quota_ledger_lock_inside_queue',
+      severity: 'P1',
+      detail: 'Found quota-ledger lock file(s) inside queue directories instead of the overnight ledger directory: ' + misplacedQuotaLocks.map((item) => item.path).join('; '),
+      evidence: misplacedQuotaLocks
+    })
   }
 
   return { ok: hazards.length === 0, hazardCount: hazards.length, hazards }

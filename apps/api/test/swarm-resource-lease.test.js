@@ -232,7 +232,7 @@ test('overnight --execute defers the tick instead of writing under a foreign quo
       process.execPath,
       [cli, '--state-dir', stateDir, '--queue-dir', queueDir, '--max-ticks', '1',
         '--no-lesson-sync', '--no-auto-compact', '--no-self-improve', '--execute', '--json'],
-      { encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: stateDir } }
+      { encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: stateDir, DISPATCH_MAX_LOAD_RATIO: '100' } }
     )
     const out = JSON.parse(String(res.stdout))
     assert.equal(out.ok, true)

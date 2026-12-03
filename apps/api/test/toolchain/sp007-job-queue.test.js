@@ -5,6 +5,8 @@ import { join, resolve, dirname } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { resolveQueueRunnerPaths } from '../../../../scripts/swarm-queue-run.mjs'
+import { exitCodeForPlans } from '../../src/toolchain/dispatch/session-pool-dispatcher.js'
 import {
   createTask,
   readQueue,
@@ -23,6 +25,62 @@ const RUNNER = join(REPO, 'scripts', 'swarm-queue-run.mjs')
 
 function tmp() { return mkdtempSync(join(tmpdir(), 'sp007-')) }
 
+test('swarm-run propagates execution failure separately from a successful session-selection action', () => {
+  assert.equal(exitCodeForPlans({ action: 'create_session', outcome: 'succeeded' }), 0)
+  assert.equal(exitCodeForPlans({ action: 'reuse_session', outcome: 'failed' }), 1)
+  assert.equal(exitCodeForPlans({ action: 'create_session', outcome: 'timed_out' }), 1)
+  assert.equal(exitCodeForPlans({ action: 'blocked', outcome: 'blocked' }), 2)
+  assert.equal(exitCodeForPlans({ action: 'deferred', outcome: 'deferred' }), 3)
+  assert.equal(exitCodeForPlans([
+    { action: 'create_session', outcome: 'succeeded' },
+    { action: 'reuse_session', outcome: 'failed' }
+  ]), 1)
+})
+
+test('queue runner resolves durable state root independently from active queue path', () => {
+  const root = join(tmpdir(), 'swarm-state-fixture')
+  const queue = join(root, 'queue', 'active')
+  const normal = resolveQueueRunnerPaths({ stateDir: root, queueDir: queue, env: {} })
+  assert.equal(normal.stateDir, resolve(root))
+  assert.equal(normal.queueDir, resolve(queue))
+  assert.equal(normal.registryPath, join(resolve(root), 'sessions', 'swarm-sessions.json'))
+  assert.equal(normal.stateDirCorrection, null)
+  assert.equal(normal.quotaLedgerDir, join(resolve(root), 'overnight'))
+
+  const defaults = resolveQueueRunnerPaths({ env: { SWARM_STATE_DIR: root } })
+  assert.equal(defaults.stateDir, resolve(root))
+  assert.equal(defaults.queueDir, join(resolve(root), 'queue', 'active'))
+  assert.equal(defaults.quotaLedgerDir, join(resolve(root), 'overnight'))
+
+  const customLedger = join(root, 'separate-ledger')
+  const independentLedger = resolveQueueRunnerPaths({ stateDir: root, queueDir: queue, quotaLedgerDir: customLedger, env: {} })
+  assert.equal(independentLedger.stateDir, resolve(root))
+  assert.equal(independentLedger.queueDir, resolve(queue))
+  assert.equal(independentLedger.quotaLedgerDir, resolve(customLedger))
+
+  const legacy = resolveQueueRunnerPaths({ stateDir: queue, queueDir: queue, env: {} })
+  assert.equal(legacy.stateDir, resolve(root))
+  assert.equal(legacy.queueDir, resolve(queue))
+  assert.deepEqual(legacy.stateDirCorrection, {
+    from: resolve(queue),
+    to: resolve(root),
+    reason: 'state_dir_pointed_to_queue_active'
+  })
+
+  const queueOnly = resolveQueueRunnerPaths({ stateDir: join(root, 'queue'), queueDir: queue, env: {} })
+  assert.equal(queueOnly.stateDir, resolve(root))
+  assert.equal(queueOnly.queueDir, resolve(queue))
+  assert.equal(queueOnly.stateDirCorrection.reason, 'state_dir_pointed_to_queue_directory')
+
+  const explicitIndependentPaths = resolveQueueRunnerPaths({
+    stateDir: queue,
+    queueDir: join(tmpdir(), 'separate-queue', 'active'),
+    env: {}
+  })
+  assert.equal(explicitIndependentPaths.stateDir, resolve(queue))
+  assert.equal(explicitIndependentPaths.stateDirCorrection, null)
+})
+
 function seed(dir, taskId, overrides = {}) {
   const jobs = [
     { id: 'j1', type: 'plan' },
@@ -36,10 +94,11 @@ function seed(dir, taskId, overrides = {}) {
 }
 
 test('default job timeouts match the operator decision', () => {
-  assert.equal(DEFAULT_JOB_TIMEOUT_MS.plan, 180000)
-  assert.equal(DEFAULT_JOB_TIMEOUT_MS.build, 300000)
-  assert.equal(DEFAULT_JOB_TIMEOUT_MS.review, 120000)
-  assert.equal(DEFAULT_JOB_TIMEOUT_MS.publish, 180000)
+  assert.equal(DEFAULT_JOB_TIMEOUT_MS.plan, 900000)
+  assert.equal(DEFAULT_JOB_TIMEOUT_MS.replan, 900000)
+  assert.equal(DEFAULT_JOB_TIMEOUT_MS.build, 900000)
+  assert.equal(DEFAULT_JOB_TIMEOUT_MS.review, 900000)
+  assert.equal(DEFAULT_JOB_TIMEOUT_MS.publish, 900000)
 })
 
 test('writeTask is atomic and increments revision', () => {
@@ -117,17 +176,20 @@ test('selectNextTask rotates across pools by last use', () => {
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
-test('runner executes exactly one job per tick and exits', () => {
+test('runner blocks dispatch when readiness evidence is missing and preserves the queue item', () => {
   const dir = tmp()
   try {
     seed(dir, 'T1')
-    const res = spawnSync(process.execPath, [RUNNER, '--queue-dir', dir, '--json'], { encoding: 'utf8' })
+    const testStateDir = join(dir, 'state')
+    const res = spawnSync(process.execPath, [RUNNER, '--state-dir', testStateDir, '--queue-dir', dir, '--json'], {
+      encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: testStateDir }
+    })
     const out = JSON.parse(res.stdout)
-    assert.equal(out.tick, 'job')
-    assert.equal(out.type, 'plan')
+    assert.equal(out.tick, 'readiness_blocked')
+    assert.equal(out.verdict, 'BLOCKED')
     const after = readTask(dir, 'T1')
-    assert.equal(after.jobs.filter((j) => j.status !== 'pending').length, 1, 'only one job may move per tick')
-    assert.equal(after.queue.revision, 2)
+    assert.equal(after.jobs.filter((j) => j.status !== 'pending').length, 0, 'readiness block must not mutate the job')
+    assert.equal(after.queue.revision, 1)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -137,32 +199,36 @@ test('SOLVE-005: buildFailureTelemetry classifies a failed job result instead of
   const throttled = buildFailureTelemetry({ status: 'failed', result: { stdout: '', stderr: '429 RESOURCE_EXHAUSTED: rate limit\n' } })
   assert.equal(throttled.failureClass, 'rpm_throttled')
   assert.match(throttled.stderrTail, /RESOURCE_EXHAUSTED/)
+  // Hermes may put its provider error inside structured stdout while stderr is empty.
+  const modelUnavailable = buildFailureTelemetry({ status: 'failed', result: {
+    stderr: '',
+    stdout: JSON.stringify({ gates: [{ errorClass: 'execution_failed', execution: { stdout: "HTTP 404: This model's free period has ended." } }] })
+  } })
+  assert.equal(modelUnavailable.failureClass, 'model_unavailable')
+  assert.match(modelUnavailable.stderrTail, /HTTP 404/)
   // Real failure, ok result, and non-failed statuses carry no telemetry.
   assert.equal(buildFailureTelemetry({ status: 'failed', result: { stdout: '', stderr: 'panic: bad state\n' } }).failureClass, 'real_failure')
   assert.deepEqual(buildFailureTelemetry({ status: 'failed', result: { stdout: '', stderr: '' } }), {})
   assert.deepEqual(buildFailureTelemetry({ status: 'done', result: {} }), {})
 })
 
-test('SOLVE-005: a failed job tick carries failureClass + stderrTail instead of a bare exit code', () => {
+test('readiness gate blocks an unregistered pinned session before the stub CLI executes', () => {
   const dir = tmp()
   try {
     // A task whose pinned CLI is a failing stub that writes a rate-limit error to stderr.
     const stub = join(dir, 'failing-cli.mjs')
     writeFileSync(stub, 'process.stderr.write("429 RESOURCE_EXHAUSTED: rate limit\\n"); process.exit(1)\n')
     seed(dir, 'T-FAIL', { pinned: { sessionId: 's1', compositeKey: 'stub-pool:s1', cli: process.execPath, model: stub } })
-    // Keep the registry outside the queue dir: readQueue treats every *.json in
-    // the queue dir as a task.
-    const registry = join(dir, '..', 'registry.json')
-    writeFileSync(registry, '{"sessions":[]}\n')
-    const res = spawnSync(process.execPath, [RUNNER, '--queue-dir', dir, '--json', '--registry', registry], { encoding: 'utf8' })
+    const testStateDir = join(dir, 'state')
+    const res = spawnSync(process.execPath, [RUNNER, '--state-dir', testStateDir, '--queue-dir', dir, '--json'], {
+      encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: testStateDir }
+    })
     // A failed job is the designed exit 1; the tick JSON on stdout still carries the telemetry.
     const out = JSON.parse(res.stdout)
-    assert.equal(out.tick, 'job')
-    assert.equal(out.status, 'failed')
-    // The dispatch was blocked before the stub CLI ran, so no provider stderr exists:
-    // no failureClass is fabricated, and the task parks with the honest reason.
-    assert.equal(out.failureClass, undefined)
-    assert.equal(out.state, 'parked')
+    assert.equal(out.tick, 'readiness_blocked')
+    assert.equal(out.verdict, 'BLOCKED')
+    // No provider process runs and the queue record remains byte-for-byte at its prior revision.
+    assert.equal(readTask(dir, 'T-FAIL').queue.revision, 1)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -179,7 +245,10 @@ test('runner never authorizes publish: publish job is skipped and task waits', (
     const skippedReview = { ...publishPending, jobs: publishPending.jobs.map((j) => (j.status === 'pending' && j.type === 'review' ? { ...j, status: 'skipped' } : j)) }
     writeTask(dir, skippedReview, { expectedRevision: t.queue.revision })
 
-    const res = spawnSync(process.execPath, [RUNNER, '--queue-dir', dir, '--json'], { encoding: 'utf8' })
+    const testStateDir = join(dir, 'state')
+    const res = spawnSync(process.execPath, [RUNNER, '--state-dir', testStateDir, '--queue-dir', dir, '--json'], {
+      encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: testStateDir }
+    })
     const out = JSON.parse(res.stdout)
     assert.equal(out.type, 'publish')
     assert.equal(out.status, 'skipped')
@@ -279,6 +348,17 @@ test('dual-mode session pinning: missing model/repo metadata, build-stage confli
           quotaPool: 'mistral-vibe',
           model: 'model-a',
           status: 'idle'
+        },
+        {
+          compositeKey: 'pool-alt:planner:sess-alt',
+          sessionId: 'sess-alt',
+          cli: 'vibe',
+          role: 'planner',
+          repository: dir,
+          provider: 'provider-alt',
+          quotaPool: 'pool-alt',
+          model: 'model-alt',
+          status: 'idle'
         }
       ]
     }))
@@ -341,6 +421,22 @@ test('dual-mode session pinning: missing model/repo metadata, build-stage confli
     assert.equal(stdoutJson.gates[0].plan.selectedSession.model, 'zai-glm-5-3-flash-vibe-free')
     assert.equal(stdoutJson.gates[0].plan.selectedSession.provider, 'mistral-vibe')
 
+    // 4b. Explicit task quotaPool survives the queue-run wrapper into swarm-run.
+    writeFileSync(join(dir, 'T-Q-ALT.json'), JSON.stringify({
+      taskId: 'T-Q-ALT', title: 'Test explicit quota pool forwarding', state: 'queued', priority: 'P1',
+      costTier: 'daily', pinned: { sessionId: 'sess-alt', quotaPool: 'pool-alt' },
+      jobs: [{ id: 'j1', type: 'plan', status: 'pending', attempts: 0, timeoutMs: 60000, result: {} }],
+      queue: { revision: 1 }
+    }))
+    const qrAlt = spawnSync(process.execPath, [
+      fileURLToPath(new URL('../../../../scripts/swarm-queue-run.mjs', import.meta.url)),
+      '--queue-dir', dir, '--registry', regPath, '--repository', dir, '--dry-run', '--json'
+    ], { cwd: fileURLToPath(new URL('../../../..', import.meta.url)), encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: dir } })
+    assert.equal(qrAlt.status, 0)
+    const savedAlt = readTask(dir, 'T-Q-ALT')
+    const altStdoutJson = JSON.parse(savedAlt.jobs[0].result?.stdout || '{}')
+    assert.equal(altStdoutJson.gates[0].pool, 'pool-alt')
+
     // 5. Plan -> review -> build continuity preserves exact sessionId and model
     writeFileSync(join(dir, 'T-BUILD.json'), JSON.stringify({
       taskId: 'T-BUILD',
@@ -373,4 +469,30 @@ test('dual-mode session pinning: missing model/repo metadata, build-stage confli
     rmSync(dir, { recursive: true, force: true })
     rmSync(regDir, { recursive: true, force: true })
   }
+})
+
+
+test('swarm-run preserves an explicit per-gate provider and quota pool for Hermes dispatch', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sp007-hermes-provider-'))
+  try {
+    const regPath = join(dir, 'swarm-sessions.json')
+    writeFileSync(regPath, JSON.stringify({ sessions: [{
+      compositeKey: 'nous-hermes-free:planner:sess-nous', sessionId: 'sess-nous',
+      cli: 'hermes', role: 'planner', repository: dir, provider: 'nous',
+      quotaPool: 'nous-hermes-free', model: 'stepfun/step-3.7-flash:free', status: 'idle'
+    }] }))
+    const result = spawnSync(process.execPath, [
+      fileURLToPath(new URL('../../../../scripts/swarm-run.mjs', import.meta.url)),
+      '--registry', regPath, '--session-policy', 'pinned', '--plan-only',
+      '--plan-cli', 'hermes', '--plan-model', 'stepfun/step-3.7-flash:free',
+      '--plan-provider', 'nous', '--plan-prompt', 'read-only provider routing test',
+      '--work-item', 'SWARM-PROVIDER-ROUTING-TEST', '--quota-pool', 'nous-hermes-free',
+      '--repository', dir, '--dry-run', '--json'
+    ], { cwd: fileURLToPath(new URL('../../../..', import.meta.url)), encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: dir } })
+    assert.equal(result.status, 0, result.stderr)
+    const output = JSON.parse(result.stdout)
+    assert.equal(output.gates[0].plan.selectedSession.provider, 'nous')
+    assert.equal(output.gates[0].plan.selectedSession.quotaPool, 'nous-hermes-free')
+    assert.equal(output.gates[0].plan.selectedSession.cli, 'hermes')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
