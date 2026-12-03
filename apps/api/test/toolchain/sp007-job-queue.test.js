@@ -446,7 +446,7 @@ test('dual-mode session pinning: missing model/repo metadata, build-stage confli
       costTier: 'daily',
       pinned: { sessionId: 'sess-vibe', quotaPool: 'mistral-vibe' },
       jobs: [
-        { id: 'j1', type: 'plan', status: 'done', attempts: 1, timeoutMs: 60000, result: { planArtifact: { path: join(dir, 'plan.md') } } },
+        { id: 'j1', type: 'plan', status: 'done', attempts: 1, timeoutMs: 60000, verdict: 'ACCEPT', reviewedAt: new Date().toISOString(), result: { planArtifact: { path: join(dir, 'plan.md') } } },
         { id: 'j2', type: 'review', status: 'done', attempts: 1, timeoutMs: 60000, result: { verdict: 'ACCEPT' } },
         { id: 'j3', type: 'build', status: 'pending', attempts: 0, timeoutMs: 60000, result: {} }
       ],

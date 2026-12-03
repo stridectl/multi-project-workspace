@@ -566,6 +566,9 @@ export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, cas
         blocker: c.blocker,
         unblocksCount: c.unblocksCount || 0,
         costTier: c.costTier,
+        source: c.source,
+        summary: c.summary,
+        options: c.options,
         jobs: c.jobs
       })
     }

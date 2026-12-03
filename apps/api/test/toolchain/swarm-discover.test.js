@@ -297,3 +297,49 @@ test('seedOnly admission admits only seed tasks without generic discovery or sta
     rmSync(queueDir, { recursive: true, force: true })
   }
 })
+
+test('seedOnly admission preserves optional source, summary, and options without altering default callers', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-discover-meta-repo-'))
+  const queueDir = mkdtempSync(join(tmpdir(), 'swarm-discover-meta-q-'))
+  try {
+    const candidates = discoverCandidates({
+      repoDir: dir,
+      seedOnly: true,
+      seedTasks: [
+        {
+          taskId: 'SEED-META-1',
+          priority: 'P1',
+          costTier: 'local',
+          source: 'operator_seed_governance',
+          summary: 'Preserve seed metadata on admission',
+          options: ['Keep source, summary, and options']
+        }
+      ],
+      splitBrain: false,
+      githubIssues: false
+    })
+    const sync = syncDiscoveredToQueue(queueDir, candidates, { apply: true, reconcile: false })
+    assert.equal(sync.createdCount, 1)
+    const admitted = readQueue(queueDir).find((t) => t.taskId === 'SEED-META-1')
+    assert.equal(admitted.source, 'operator_seed_governance')
+    assert.equal(admitted.summary, 'Preserve seed metadata on admission')
+    assert.deepEqual(admitted.options, [{ id: 'opt-1', label: 'Keep source, summary, and options' }])
+
+    // Default caller omitting optional metadata does not get spurious keys
+    const plainSync = syncDiscoveredToQueue(queueDir, [{
+      taskId: 'PLAIN-NO-META-1',
+      priority: 'P2',
+      blocker: false,
+      costTier: 'daily',
+      jobs: [{ id: 'j1', type: 'plan', status: 'pending' }]
+    }], { apply: true, reconcile: false })
+    assert.equal(plainSync.createdCount, 1)
+    const plain = readQueue(queueDir).find((t) => t.taskId === 'PLAIN-NO-META-1')
+    assert.equal('source' in plain, false)
+    assert.equal('summary' in plain, false)
+    assert.equal('options' in plain, false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(queueDir, { recursive: true, force: true })
+  }
+})

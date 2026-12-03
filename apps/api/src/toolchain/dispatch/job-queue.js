@@ -98,7 +98,10 @@ export function createTask(dir, {
   costTier = 'daily',
   maxReplans = 2,
   replanCount = 0,
-  mutationPlan = null
+  mutationPlan = null,
+  source = undefined,
+  summary = undefined,
+  options = undefined
 }) {
   if (!VALID_STATES.has(state)) throw new Error(`queue_state_invalid:${state}`)
   const task = {
@@ -115,6 +118,9 @@ export function createTask(dir, {
     // timeoutMs} — when present, the queue-runner simulates it before admitting
     // the live mutating build job (fail-closed on sim failure).
     mutationPlan: mutationPlan && Array.isArray(mutationPlan.steps) ? mutationPlan : null,
+    ...(source !== undefined && source !== null ? { source } : {}),
+    ...(summary !== undefined && summary !== null ? { summary } : {}),
+    ...(Array.isArray(options) ? { options } : {}),
     jobs: jobs.map((j, i) => ({
       id: j.id ?? `j${i + 1}`,
       type: j.type,
