@@ -1,9 +1,10 @@
 /**
- * Case <-> Task lifecycle (SP-009):
- * - Single option (<= 1): creates a `task` (state: `queued`) ready for execution.
- * - Multiple options (> 1): creates a `case` (state: `open_case`) awaiting option selection.
- * - Selecting 1 option promotes a `case` -> `task`.
- * - Discovering multiple options during execution demotes a `task` -> `case`.
+ * Discovery <-> Case <-> Task trio lifecycle (SP-009):
+ * - 0 options (`createTrioItem`): creates a `discovery` (state: `open_discovery`) for findings with no immediate options.
+ * - 1 option: creates a `task` (state: `queued`) ready for execution.
+ * - > 1 options: creates a `case` (state: `open_case`) awaiting option selection.
+ * - Promotions: `discovery -> task`, `discovery -> case`, `case -> task`.
+ * - Demotions: `task -> case`, `task -> discovery`, `case -> discovery`.
  */
 
 function nowIso() {
@@ -90,5 +91,97 @@ export function demoteTaskToCase(item, newOptions, { reason = null } = {}) {
     options: normalized,
     selectedOption: null,
     history: [...(item.history || []), { event: 'demoted_to_case', optionCount: normalized.length, reason, at: nowIso() }]
+  }
+}
+
+/**
+ * Trio entry point:
+ * - 0 options  -> `discovery` (state: `open_discovery`)
+ * - 1 option   -> `task` (state: `queued`)
+ * - >1 options -> `case` (state: `open_case`)
+ */
+export function createTrioItem({ id, title, options = [], priority = 'P2', costTier = 'daily', evidence = null }) {
+  const normalized = normalizeOptions(options)
+  if (normalized.length === 0) {
+    return {
+      id,
+      title,
+      kind: 'discovery',
+      state: 'open_discovery',
+      priority,
+      costTier,
+      options: [],
+      selectedOption: null,
+      evidence,
+      history: [{ event: 'created_as_discovery', optionCount: 0, at: nowIso() }]
+    }
+  }
+  return createCaseOrTask({ id, title, options: normalized, priority, costTier })
+}
+
+export function promoteDiscoveryToTask(item, option, { reason = null } = {}) {
+  if (item?.kind !== 'discovery') {
+    throw new Error(`cannot_promote_non_discovery:${item?.id}:${item?.kind}`)
+  }
+  const normalized = normalizeOptions(Array.isArray(option) ? option : [option])
+  if (normalized.length !== 1) {
+    throw new Error(`promote_discovery_to_task_requires_single_option:${item.id}:${normalized.length}`)
+  }
+  const chosen = normalized[0]
+  return {
+    ...item,
+    kind: 'task',
+    state: 'queued',
+    parentDiscoveryId: item.parentDiscoveryId || item.id,
+    options: [chosen],
+    selectedOption: chosen,
+    history: [...(item.history || []), { event: 'promoted_discovery_to_task', optionId: chosen.id, reason, at: nowIso() }]
+  }
+}
+
+export function promoteDiscoveryToCase(item, newOptions, { reason = null } = {}) {
+  if (item?.kind !== 'discovery') {
+    throw new Error(`cannot_promote_non_discovery:${item?.id}:${item?.kind}`)
+  }
+  const normalized = normalizeOptions(newOptions)
+  if (normalized.length < 2) {
+    throw new Error(`promote_discovery_to_case_requires_multiple_options:${item.id}:${normalized.length}`)
+  }
+  return {
+    ...item,
+    kind: 'case',
+    state: 'open_case',
+    parentDiscoveryId: item.parentDiscoveryId || item.id,
+    options: normalized,
+    selectedOption: null,
+    history: [...(item.history || []), { event: 'promoted_discovery_to_case', optionCount: normalized.length, reason, at: nowIso() }]
+  }
+}
+
+export function demoteTaskToDiscovery(item, { reason = null } = {}) {
+  if (item?.kind !== 'task') {
+    throw new Error(`cannot_demote_non_task:${item?.id}:${item?.kind}`)
+  }
+  return {
+    ...item,
+    kind: 'discovery',
+    state: 'open_discovery',
+    options: [],
+    selectedOption: null,
+    history: [...(item.history || []), { event: 'demoted_task_to_discovery', reason, at: nowIso() }]
+  }
+}
+
+export function demoteCaseToDiscovery(item, { reason = null } = {}) {
+  if (item?.kind !== 'case') {
+    throw new Error(`cannot_demote_non_case:${item?.id}:${item?.kind}`)
+  }
+  return {
+    ...item,
+    kind: 'discovery',
+    state: 'open_discovery',
+    options: [],
+    selectedOption: null,
+    history: [...(item.history || []), { event: 'demoted_case_to_discovery', reason, at: nowIso() }]
   }
 }
