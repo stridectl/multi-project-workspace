@@ -29,6 +29,7 @@ import { createTask, readQueue, queueStats } from '../apps/api/src/toolchain/dis
 import { rankTasks, scoreTask } from '../apps/api/src/toolchain/dispatch/task-prioritizer.js'
 import { createWorkItem } from '../apps/api/src/toolchain/dispatch/case-task-lifecycle.js'
 import { readCases, writeCase } from '../apps/api/src/toolchain/dispatch/case-registry.js'
+import { defaultDiscoveryDir, readDiscoveries, writeDiscovery } from '../apps/api/src/toolchain/dispatch/discovery-registry.js'
 import { isReconcilable } from '../apps/api/src/toolchain/dispatch/cas-state.js'
 import { appendLifecycleTransition } from '../apps/api/src/toolchain/dispatch/lifecycle-audit.js'
 
@@ -351,13 +352,16 @@ export function discoverCandidates({
       })
     }
 
-    const todos = safeGit(scanDir, ['grep', '-n', '-I', '-E', 'FIXME|TODO', '--', 'scripts/', 'apps/api/src/toolchain/', ':!scripts/swarm-discover.mjs'])
+    const todos = safeGit(scanDir, ['grep', '-n', '-I', '-E', 'FIXME|TODO', '--', 'scripts/', 'src/', 'packages/', 'apps/api/src/toolchain/', ':!scripts/swarm-discover.mjs'])
     if (todos) {
       const lines = todos.split(/\r?\n/).filter(Boolean).slice(0, maxTodos)
       lines.forEach((line, idx) => {
         const isFixme = /\bFIXME\b/.test(line)
         candidates.push({
           taskId: `disc-${prefix}todo-${idx + 1}`,
+          kind: 'discovery',
+          state: 'open_discovery',
+          options: [],
           source: isFixme ? 'git_fixme' : 'git_todo',
           priority: isFixme ? 'P1' : 'P2',
           blocker: false,
@@ -365,6 +369,22 @@ export function discoverCandidates({
           summary: `${repoTag}${line}`.slice(0, 160),
           jobs: [{ type: 'plan' }, { type: 'build' }, { type: 'review' }]
         })
+      })
+    }
+
+    // $0 defect detector: repo requires .node-version in pretest (scripts/require-node.mjs) but file is missing.
+    if (existsSync(join(scanDir, 'scripts', 'require-node.mjs')) && !existsSync(join(scanDir, '.node-version'))) {
+      candidates.push({
+        taskId: `disc-${prefix}missing-node-version`,
+        kind: 'discovery',
+        state: 'open_discovery',
+        options: [],
+        source: 'pretest_probe',
+        priority: 'P1',
+        blocker: false,
+        costTier: 'local',
+        summary: `${repoTag}Missing .node-version required by scripts/require-node.mjs (breaks npm test pretest)`.slice(0, 160),
+        jobs: [{ type: 'plan' }, { type: 'build' }, { type: 'review' }]
       })
     }
 
@@ -382,6 +402,9 @@ export function discoverCandidates({
           : []
         candidates.push({
           taskId: `disc-${prefix}issue-${num}`,
+          kind: 'discovery',
+          state: 'open_discovery',
+          options: [],
           source: 'github_issue',
           priority: 'P2',
           blocker: false,
@@ -459,19 +482,22 @@ export function reconcileStaleDiscoveredTasks(queueDir, candidates, { apply = fa
   return { expiredCount: expired.length, expired }
 }
 
-export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, caseDir = null, auditDir = null } = {}) {
+export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, caseDir = null, discoveryDir = null, auditDir = null } = {}) {
   const reconciled = reconcileStaleDiscoveredTasks(queueDir, candidates, { apply })
   const existing = readQueue(queueDir)
   const existingIds = new Set(existing.map((t) => t.taskId))
   const existingCaseIds = new Set(caseDir ? readCases(caseDir).map((c) => c.id) : [])
+  const existingDiscoveryIds = new Set(discoveryDir ? readDiscoveries(discoveryDir).map((d) => d.id) : [])
   // #210/#212: fingerprint dedupe. A candidate matching an already-tracked resting record
-  // is attached to it rather than duplicated into a second contradictory task/case.
+  // is attached to it rather than duplicated into a second contradictory task/case/discovery.
   const knownFingerprints = new Set([
     ...existing.map((t) => t.fingerprint || t.evidenceFingerprint),
-    ...(caseDir ? readCases(caseDir).map((c) => c.fingerprint || c.evidenceFingerprint) : [])
+    ...(caseDir ? readCases(caseDir).map((c) => c.fingerprint || c.evidenceFingerprint) : []),
+    ...(discoveryDir ? readDiscoveries(discoveryDir).map((d) => d.fingerprint || d.evidenceFingerprint) : [])
   ].filter(Boolean))
   const created = []
   const cases = []
+  const discoveries = []
   const skipped = []
 
   for (const c of candidates) {
@@ -484,6 +510,28 @@ export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, cas
         fingerprint: fp,
         taskId: c.taskId ?? null
       })
+      continue
+    }
+    if (c.kind === 'discovery') {
+      if (existingDiscoveryIds.has(c.taskId)) {
+        skipped.push(c.taskId)
+        continue
+      }
+      if (apply && discoveryDir) {
+        writeDiscovery(discoveryDir, {
+          id: c.taskId,
+          title: c.summary,
+          kind: 'discovery',
+          state: 'open_discovery',
+          priority: c.priority,
+          costTier: c.costTier,
+          options: [],
+          selectedOption: null,
+          source: c.source || 'discover',
+          evidenceFingerprint: fp || null
+        })
+      }
+      discoveries.push(c.taskId)
       continue
     }
     if (c.kind === 'case') {
@@ -529,6 +577,8 @@ export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, cas
     created,
     caseCount: cases.length,
     cases,
+    discoveryCount: discoveries.length,
+    discoveries,
     skippedCount: skipped.length,
     skipped,
     expiredCount: reconciled.expiredCount,
@@ -687,6 +737,7 @@ if (isMain) {
     ? syncDiscoveredToQueue(opts.queueDir, candidates, {
       apply: opts.apply,
       caseDir: opts.caseDir,
+      discoveryDir: defaultDiscoveryDir(),
       auditDir: statePaths().root
     })
     : null

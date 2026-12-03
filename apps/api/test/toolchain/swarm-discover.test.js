@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { discoverCandidates, discoverGithubIssues, safeGit, syncDiscoveredToQueue } from '../../../../scripts/swarm-discover.mjs'
 import { readQueue, selectNextTask } from '../../src/toolchain/dispatch/job-queue.js'
+import { readDiscoveries } from '../../src/toolchain/dispatch/discovery-registry.js'
 
 test('discoverCandidates emits disc-unpushed-commits only when unpushed commits exist', () => {
   const dir = mkdtempSync(join(tmpdir(), 'swarm-discover-unpushed-'))
@@ -223,5 +224,38 @@ test('discoverCandidates scans child git repos when repoDir is a non-git workspa
     assert.match(candidate.summary, /^\[alpha-repo\]/)
   } finally {
     rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
+test('discoverCandidates detects missing .node-version pretest defect and routes discoveries to discovery-registry', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-discover-pretest-'))
+  const queueDir = mkdtempSync(join(tmpdir(), 'swarm-discover-q-'))
+  const discoveryDir = mkdtempSync(join(tmpdir(), 'swarm-discover-d-'))
+  const runGit = (...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' })
+  try {
+    runGit('init', '-q')
+    runGit('config', 'user.email', 'test@example.com')
+    runGit('config', 'user.name', 'Test')
+    mkdirSync(join(dir, 'scripts'), { recursive: true })
+    writeFileSync(join(dir, 'scripts', 'require-node.mjs'), 'export {}\n', 'utf8')
+    runGit('add', 'scripts/require-node.mjs')
+    runGit('commit', '-q', '-m', 'add require-node')
+
+    const candidates = discoverCandidates({ repoDir: dir, splitBrain: false, githubIssues: false })
+    const finding = candidates.find((c) => c.taskId === 'disc-missing-node-version')
+    assert.ok(finding, 'expected missing .node-version discovery finding')
+    assert.equal(finding.kind, 'discovery')
+    assert.equal(finding.state, 'open_discovery')
+    assert.equal(finding.source, 'pretest_probe')
+
+    const sync = syncDiscoveredToQueue(queueDir, [finding], { apply: true, discoveryDir })
+    assert.equal(sync.discoveryCount, 1)
+    assert.equal(sync.createdCount, 0)
+    assert.equal(readDiscoveries(discoveryDir).length, 1)
+    assert.equal(readDiscoveries(discoveryDir)[0].id, 'disc-missing-node-version')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+    rmSync(queueDir, { recursive: true, force: true })
+    rmSync(discoveryDir, { recursive: true, force: true })
   }
 })
