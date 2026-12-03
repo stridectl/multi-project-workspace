@@ -4,6 +4,9 @@ import { evaluateSwarmReadiness, collectSwarmReadiness, READINESS_SCHEMA } from 
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { runDispatch } from '../../src/toolchain/dispatch/dispatch-executor.js'
+import { createLeaseStore } from '../../src/toolchain/dispatch/lease-store.js'
+import { assessAvailability } from '../../src/toolchain/dispatch/provider-availability.js'
 
 const ready = {
   nowMs: Date.parse('2026-12-01T00:00:00Z'),
@@ -193,11 +196,122 @@ test('readiness report exposes registry, exact provider/model and quota evidence
     assert.equal(report.evidenceFreshness.registry.updatedAt, registry.updatedAt)
     assert.equal(report.evidenceFreshness.registry.state, 'stale')
     assert.equal(report.evidenceFreshness.providerModel.candidateCount, 0)
-    assert.equal(report.evidenceFreshness.providerModel.state, 'missing')
+    assert.equal(report.evidenceFreshness.providerModel.state, 'target_mismatch')
     assert.equal(report.evidenceFreshness.quota.observedAt, '2026-11-20T16:27:25.000Z')
     assert.equal(report.evidenceFreshness.quota.state, 'stale')
     assert.match(report.checks.find(check => check.id === 'quota_freshness').detail, /observedAt=2026-11-20T16:27:25.000Z/)
     assert.deepEqual(JSON.parse(readFileSync(registryPath, 'utf8')), registry)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('dispatch executor emits model/provider scopes accepted by assessAvailability on success and upstream failure', async () => {
+  const nowMs = Date.parse('2026-12-02T12:00:00.000Z')
+  const gate = { evaluateResourceGate: () => ({ verdict: 'admitted', limits: { maxConcurrentProcesses: 1 } }) }
+  const telemetry = { freeMemoryMb: 2048, loadAvg1: 0.1, cpuCount: 2, platform: 'linux' }
+  const plan = {
+    schemaVersion: 'v1.1', idempotencyKey: 'readiness-observation-test', compositeKey: 'test:session-1',
+    sessionId: 'session-1', action: 'reuse_session', cli: 'agy', model: 'test-model', provider: 'test-provider',
+    prompt: 'isolated test prompt', cwd: tmpdir(), cliArtifactBoundary: { mergeNativeArtifacts: false }
+  }
+  const spawnFor = (stderrText, exitCode) => () => ({
+    pid: 123,
+    stdout: { on: () => {} },
+    stderr: { on: (event, callback) => { if (event === 'data' && stderrText) queueMicrotask(() => callback(Buffer.from(stderrText))) } },
+    on: (event, callback) => { if (event === 'close') queueMicrotask(() => callback(exitCode, null)) }
+  })
+
+  for (const scenario of [
+    { name: 'success', stderrText: '', exitCode: 0, expectedKind: 'ok', expectedState: 'available' },
+    { name: 'upstream 503', stderrText: 'HTTP 503 Service Unavailable', exitCode: 1, expectedKind: 'unavailable_503', expectedState: 'cooling_down' }
+  ]) {
+    const stateDir = mkdtempSync(join(tmpdir(), `swarm-dispatch-observation-${scenario.name.replace(/\W/g, '-')}-`))
+    try {
+      let clockMs = nowMs
+      const store = createLeaseStore({ stateDir, now: () => clockMs })
+      if (scenario.name === 'success') {
+        clockMs = nowMs - 1000
+        store.recordObservation({ scope: 'model', target: 'test-model', kind: 'rate_limited' })
+        store.recordObservation({ scope: 'provider', target: 'test-provider', kind: 'rate_limited' })
+        clockMs = nowMs
+      }
+      const result = await runDispatch({
+        plan: { ...plan, idempotencyKey: `readiness-observation-${scenario.name}`, compositeKey: `test:${scenario.name}` },
+        mode: 'execute', store, gate, telemetry, now: () => nowMs,
+        spawnFn: spawnFor(scenario.stderrText, scenario.exitCode)
+      })
+      assert.equal(result.outcome, scenario.exitCode === 0 ? 'succeeded' : 'failed')
+      const observations = store.readObservations()
+      const emitted = observations.filter(observation => observation.observedAt === new Date(nowMs).toISOString())
+      assert.deepEqual(emitted.map(({ scope, target, kind }) => ({ scope, target, kind })).sort((a, b) => a.scope.localeCompare(b.scope)), [
+        { scope: 'model', target: 'test-model', kind: scenario.expectedKind },
+        { scope: 'provider', target: 'test-provider', kind: scenario.expectedKind }
+      ])
+      const availability = assessAvailability(observations, nowMs)
+      assert.equal(availability.entries.get('model:test-model')?.state, scenario.expectedState)
+      assert.equal(availability.entries.get('provider:test-provider')?.state, scenario.expectedState)
+    } finally {
+      rmSync(stateDir, { recursive: true, force: true })
+    }
+  }
+})
+
+test('readiness consumes fresh exact-target lease-store model and provider observations', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-readiness-lease-store-'))
+  try {
+    const nowMs = Date.parse('2026-12-02T12:00:00.000Z')
+    const stateDir = join(dir, 'dispatch-state')
+    const store = createLeaseStore({ stateDir, now: () => nowMs })
+    store.recordObservation({ scope: 'model', target: 'test-model', kind: 'ok' })
+    store.recordObservation({ scope: 'provider', target: 'test-provider', kind: 'ok' })
+
+    const report = collectSwarmReadiness({
+      task: { taskId: 'LEASE-STORE-HEALTHY', pinned: { cli: 'test-cli', provider: 'test-provider', model: 'test-model', quotaPool: 'test-pool' } },
+      rootDir: process.cwd(),
+      env: { ...process.env, HOME: dir, SWARM_STATE_DIR: join(dir, 'swarm-state') },
+      stateDir,
+      nowMs,
+      maxAgeMs: 60_000
+    })
+    assert.equal(report.evidenceFreshness.providerModel.model.state, 'fresh_healthy')
+    assert.equal(report.evidenceFreshness.providerModel.provider.state, 'fresh_healthy')
+    assert.equal(report.evidenceFreshness.providerModel.state, 'fresh_healthy')
+    assert.equal(report.checks.find(check => check.id === 'provider_model_health').state, 'PASS')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('readiness fails closed for missing, stale, future, unhealthy, and mismatched lease-store evidence', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-readiness-fail-closed-'))
+  try {
+    const nowMs = Date.parse('2026-12-02T12:00:00.000Z')
+    const at = offset => new Date(nowMs + offset).toISOString()
+    const pair = ({ modelTarget = 'test-model', providerTarget = 'test-provider', kind = 'ok', observedAt = at(-1000) } = {}) => [
+      { scope: 'model', target: modelTarget, kind, observedAt },
+      { scope: 'provider', target: providerTarget, kind, observedAt }
+    ]
+    const scenarios = [
+      { name: 'missing', observations: [], expected: 'missing' },
+      { name: 'stale', observations: pair({ observedAt: at(-120_000) }), expected: 'stale' },
+      { name: 'future', observations: pair({ observedAt: at(1000) }), expected: 'future_timestamp' },
+      { name: 'cooldown/unhealthy', observations: pair({ kind: 'rate_limited' }), expected: 'unhealthy' },
+      { name: 'target mismatch', observations: pair({ modelTarget: 'other-model', providerTarget: 'other-provider' }), expected: 'target_mismatch' }
+    ]
+
+    for (const scenario of scenarios) {
+      const report = collectSwarmReadiness({
+        task: { taskId: `FAIL-CLOSED-${scenario.name}`, pinned: { cli: 'test-cli', provider: 'test-provider', model: 'test-model', quotaPool: 'test-pool' } },
+        rootDir: process.cwd(),
+        env: { ...process.env, HOME: dir, SWARM_STATE_DIR: join(dir, 'swarm-state') },
+        leaseStoreObservations: scenario.observations,
+        nowMs,
+        maxAgeMs: 60_000
+      })
+      assert.equal(report.evidenceFreshness.providerModel.state, scenario.expected, scenario.name)
+      assert.equal(report.checks.find(check => check.id === 'provider_model_health').state, 'BLOCKED', scenario.name)
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

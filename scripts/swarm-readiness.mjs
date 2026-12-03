@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { statePaths } from './swarm-state-paths.mjs'
+import { createLeaseStore, resolveDispatchStateDir } from '../apps/api/src/toolchain/dispatch/lease-store.js'
 import { isCliBinaryAvailable } from '../apps/api/src/toolchain/dispatch/cli-commands.js'
 import { loadAuthorityState, evaluateAuthorization } from '../apps/api/src/toolchain/dispatch/auth-authority.js'
 
@@ -78,7 +79,105 @@ function nativeAuth(cli, home, provider = null) {
   return { state: 'unknown', detail: 'No CLI-native auth adapter for ' + cli }
 }
 
-export function collectSwarmReadiness({ task, rootDir = process.cwd(), env = process.env, registryPath = null, nowMs = Date.now(), maxAgeMs = DEFAULT_MAX_OBSERVATION_AGE_MS } = {}) {
+function evaluateProviderObservation({ scope, target, leaseStoreObservations, sessionObservations, registrySessions, targetProvider, targetModel, cli, pool, sessionId, nowMs, maxAgeMs, maxFutureSkewMs }) {
+  if (target === undefined || target === null || String(target).trim() === '') {
+    return { scope, target: target ?? null, state: 'missing', source: null, observedAt: null, ageMs: null, kind: null, candidateCount: 0, detail: `Expected ${scope} target is not pinned` }
+  }
+
+  const expectedTarget = String(target)
+  const exactLeaseObservations = leaseStoreObservations
+    .filter(observation => observation?.scope === scope && String(observation?.target ?? '') === expectedTarget)
+    .map(observation => ({ ...observation, source: 'lease-store' }))
+  const matchingSessionObservations = sessionObservations.map(observation => ({
+    scope,
+    target: expectedTarget,
+    kind: observation.kind,
+    observedAt: observation.observedAt,
+    source: 'session-registry-session',
+    sessionId: observation.sessionId
+  }))
+  const candidates = [...exactLeaseObservations, ...matchingSessionObservations]
+  const mismatchedLeaseTarget = leaseStoreObservations.some(observation =>
+    observation?.scope === scope && String(observation?.target ?? '') !== expectedTarget
+  )
+  const mismatchedSessionTarget = registrySessions.some(candidate => {
+    const pinnedSession = sessionId && candidate?.sessionId === sessionId
+    const sameCliAndPool = (!cli || candidate?.cli === cli) && (!pool || candidate?.quotaPool === pool)
+    return (pinnedSession || sameCliAndPool) && (
+      (targetProvider && candidate?.provider && candidate.provider !== targetProvider) ||
+      (targetModel && candidate?.model && candidate.model !== targetModel)
+    )
+  })
+
+  if (!candidates.length) {
+    const mismatch = mismatchedLeaseTarget || mismatchedSessionTarget
+    return {
+      scope,
+      target: expectedTarget,
+      state: mismatch ? 'target_mismatch' : 'missing',
+      source: null,
+      observedAt: null,
+      ageMs: null,
+      kind: null,
+      candidateCount: 0,
+      detail: mismatch
+        ? `No observation matches ${scope}:${expectedTarget}; available evidence targets differ`
+        : `No observation exists for ${scope}:${expectedTarget}`
+    }
+  }
+
+  const parsed = candidates.map(candidate => ({ candidate, at: time(candidate.observedAt) }))
+  const invalidTimestamp = parsed.find(entry => entry.at === null)
+  if (invalidTimestamp) {
+    return {
+      scope,
+      target: expectedTarget,
+      state: 'invalid_timestamp',
+      source: invalidTimestamp.candidate.source,
+      observedAt: invalidTimestamp.candidate.observedAt ?? null,
+      ageMs: null,
+      kind: invalidTimestamp.candidate.kind ?? null,
+      candidateCount: candidates.length,
+      detail: `Matching ${scope}:${expectedTarget} evidence has no valid observedAt timestamp`
+    }
+  }
+
+  parsed.sort((a, b) => {
+    const newestFirst = b.at - a.at
+    if (newestFirst !== 0) return newestFirst
+    const aUnhealthy = a.candidate.kind !== 'ok'
+    const bUnhealthy = b.candidate.kind !== 'ok'
+    return Number(bUnhealthy) - Number(aUnhealthy)
+  })
+  const latest = parsed[0]
+  const ageMs = nowMs - latest.at
+  let state = 'fresh_healthy'
+  let detail = `Fresh healthy ${scope} observation for exact target ${expectedTarget}`
+  if (latest.at > nowMs + maxFutureSkewMs) {
+    state = 'future_timestamp'
+    detail = `${scope} observation timestamp is in the future: observedAt=${new Date(latest.at).toISOString()}; now=${new Date(nowMs).toISOString()}; allowedSkewMs=${maxFutureSkewMs}`
+  } else if (ageMs > maxAgeMs) {
+    state = 'stale'
+    detail = `${scope} observation stale: observedAt=${new Date(latest.at).toISOString()}; ageMs=${ageMs}; maxAgeMs=${maxAgeMs}`
+  } else if (latest.candidate.kind !== 'ok') {
+    state = 'unhealthy'
+    detail = `${scope} observation is not healthy: kind=${String(latest.candidate.kind ?? 'unknown')}`
+  }
+
+  return {
+    scope,
+    target: expectedTarget,
+    state,
+    source: latest.candidate.source,
+    observedAt: new Date(latest.at).toISOString(),
+    ageMs,
+    kind: latest.candidate.kind ?? null,
+    candidateCount: candidates.length,
+    detail
+  }
+}
+
+export function collectSwarmReadiness({ task, rootDir = process.cwd(), env = process.env, registryPath = null, stateDir = null, leaseStoreObservations = null, nowMs = Date.now(), maxAgeMs = DEFAULT_MAX_OBSERVATION_AGE_MS, maxFutureSkewMs = 0 } = {}) {
   const paths = statePaths(env)
   const registrySourcePath = registryPath || paths.sessionsRegistryPath
   const registry = parseJson(registrySourcePath)
@@ -117,15 +216,39 @@ export function collectSwarmReadiness({ task, rootDir = process.cwd(), env = pro
   const auth = cliAvailable ? nativeAuth(cli, env.HOME || process.env.HOME || '', task?.pinned?.provider || session?.provider || null) : { state: 'unknown', detail: 'CLI unavailable or unspecified' }
   const sessionMode = sessionId ? 'pinned' : 'select_or_create'
   const modelFallbackPolicy = cli === 'hermes' ? readHermesFallbackPolicy() : cli === 'opencode' ? readOpenCodeFallbackPolicy() : { state: 'unknown', detail: 'No local model-fallback policy adapter exists for ' + (cli || 'unspecified'), models: [] }
-  const providerAt = time(providerEvidenceSession?.health?.observedAt || providerEvidenceSession?.lastProbeAt || providerEvidenceSession?.providerObservedAt)
-  const providerAgeMs = providerAt === null ? null : nowMs - providerAt
-  const providerOk = Boolean(providerEvidenceSession && !providerEvidenceSession.lastProbeError && providerEvidenceSession.health?.state === 'healthy' && providerAgeMs !== null && providerAgeMs >= 0 && providerAgeMs <= maxAgeMs)
+  const observationStateDir = stateDir || env.DISPATCH_STATE_DIR || null
+  const canonicalLeaseObservations = Array.isArray(leaseStoreObservations)
+    ? leaseStoreObservations
+    : observationStateDir
+      ? createLeaseStore({ stateDir: observationStateDir, now: () => nowMs }).readObservations()
+      : []
+  const sessionHealthObservations = exactCandidateSessions.map(candidate => {
+    const health = candidate?.health || {}
+    return {
+      sessionId: candidate?.sessionId || null,
+      observedAt: health.observedAt || candidate?.lastProbeAt || candidate?.providerObservedAt || null,
+      kind: candidate?.lastProbeError ? 'unhealthy' : (health.kind || (health.state === 'healthy' ? 'ok' : health.state || 'unhealthy'))
+    }
+  })
+  const modelHealth = evaluateProviderObservation({
+    scope: 'model', target: targetModel, leaseStoreObservations: canonicalLeaseObservations,
+    sessionObservations: sessionHealthObservations, registrySessions, targetProvider, targetModel, cli, pool, sessionId,
+    nowMs, maxAgeMs, maxFutureSkewMs
+  })
+  const providerHealth = evaluateProviderObservation({
+    scope: 'provider', target: targetProvider, leaseStoreObservations: canonicalLeaseObservations,
+    sessionObservations: sessionHealthObservations, registrySessions, targetProvider, targetModel, cli, pool, sessionId,
+    nowMs, maxAgeMs, maxFutureSkewMs
+  })
+  const providerOk = modelHealth.state === 'fresh_healthy' && providerHealth.state === 'fresh_healthy'
   const providerDetail = providerOk
-    ? 'Fresh healthy provider/model observation for exact target'
-    : providerAt !== null && providerAgeMs !== null && providerAgeMs >= 0
-      ? 'Provider/model observation stale: observedAt=' + new Date(providerAt).toISOString() + '; ageMs=' + providerAgeMs + '; maxAgeMs=' + maxAgeMs
-      : 'No fresh explicit healthy provider/model observation (exact registry matches=' + exactCandidateSessions.length + ')'
+    ? 'Fresh healthy lease-store/session-registry observations for exact model and provider targets'
+    : `Model: ${modelHealth.detail}; provider: ${providerHealth.detail}`
   const provider = { state: providerOk ? 'healthy' : 'unknown', detail: providerDetail }
+  const latestProviderEvidence = [modelHealth, providerHealth]
+    .filter(evidence => evidence.observedAt)
+    .sort((a, b) => (time(b.observedAt) || 0) - (time(a.observedAt) || 0))[0] || null
+  const providerModelState = [modelHealth, providerHealth].find(evidence => evidence.state !== 'fresh_healthy')?.state || 'fresh_healthy'
   const observations = Array.isArray(registry?.quotaObservations) ? registry.quotaObservations : []
   const quotaObs = observations.filter(o => o?.quotaPool === pool).sort((a, b) => (time(b.observedAt) || 0) - (time(a.observedAt) || 0))[0]
   const quotaAt = time(quotaObs?.observedAt)
@@ -156,12 +279,18 @@ export function collectSwarmReadiness({ task, rootDir = process.cwd(), env = pro
       state: registryAt === null ? 'unknown' : registryAgeMs < 0 ? 'future_timestamp' : registryAgeMs <= maxAgeMs ? 'fresh' : 'stale'
     },
     providerModel: {
-      source: providerEvidenceSession ? 'session-registry-session' : null,
-      candidateCount: exactCandidateSessions.length,
+      source: [...new Set([modelHealth.source, providerHealth.source].filter(Boolean))].join('+') || null,
+      candidateCount: exactCandidateSessions.length + canonicalLeaseObservations.filter(observation =>
+        (observation?.scope === 'model' && String(observation?.target ?? '') === String(targetModel ?? '')) ||
+        (observation?.scope === 'provider' && String(observation?.target ?? '') === String(targetProvider ?? ''))
+      ).length,
       sessionId: providerEvidenceSession?.sessionId || null,
-      observedAt: providerAt === null ? null : new Date(providerAt).toISOString(),
-      ageMs: providerAgeMs,
-      state: providerOk ? 'fresh_healthy' : providerAt === null ? 'missing' : providerAgeMs < 0 ? 'future_timestamp' : providerAgeMs > maxAgeMs ? 'stale' : providerEvidenceSession?.lastProbeError ? 'last_probe_error' : 'not_explicitly_healthy'
+      observedAt: latestProviderEvidence?.observedAt || null,
+      ageMs: latestProviderEvidence?.ageMs ?? null,
+      state: providerModelState,
+      model: modelHealth,
+      provider: providerHealth,
+      maxFutureSkewMs
     },
     quota: {
       source: 'session-registry-quota-observations',
@@ -201,7 +330,7 @@ if (isMain) {
     const { readQueue } = await import('../apps/api/src/toolchain/dispatch/job-queue.js')
     task = readQueue(statePaths().queueActiveDir).find(t => t.taskId === taskId) || null
   }
-  const report = collectSwarmReadiness({ task, rootDir })
+  const report = collectSwarmReadiness({ task, rootDir, stateDir: resolveDispatchStateDir({ env: process.env }) })
   process.stdout.write(JSON.stringify(report, null, 2) + '\n')
   if (report.verdict !== 'PASS') process.exitCode = 2
 }

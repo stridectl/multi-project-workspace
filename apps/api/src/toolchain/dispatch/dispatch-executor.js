@@ -271,13 +271,17 @@ export async function runDispatch({
       stderrTail: result.stderrTail
     })
 
-    if (classified.upstream) {
-      store.recordObservation({
-        scope: plan.model,
-        target: plan.provider || 'default',
-        kind: classified.upstream.kind,
-        retryAfterMs: classified.upstream.retryAfterMs
-      })
+    const observationKind = classified.upstream?.kind ?? (classified.outcome === 'succeeded' ? 'ok' : null)
+    if (observationKind) {
+      for (const [scope, target] of [['model', plan.model], ['provider', plan.provider]]) {
+        if (target === undefined || target === null || String(target).trim() === '') continue
+        store.recordObservation({
+          scope,
+          target,
+          kind: observationKind,
+          ...(classified.upstream?.retryAfterMs !== undefined ? { retryAfterMs: classified.upstream.retryAfterMs } : {})
+        })
+      }
     }
 
     const finalOutcome = classified.outcome === 'timed_out' ? 'timed_out' : (classified.outcome === 'failed' ? 'failed' : 'succeeded')
