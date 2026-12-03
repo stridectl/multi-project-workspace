@@ -1,10 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { gracefulStop, reconcileResume } from '../../../../scripts/swarm-lifecycle.mjs'
 import {
   recordPoolCall,
   countPoolCallsInWindow,
@@ -142,4 +143,64 @@ test('evaluateChildExit treats exit-0 children with ok:false or deferred/failed 
   // unparseable stdout falls back to exit-code-only evaluation
   assert.deepStrictEqual(evaluateChildExit({ status: 0, stdout: 'not json' }), { ok: true, childJson: null })
   assert.strictEqual(evaluateChildExit({ status: 3, stdout: '' }).ok, false)
+})
+
+test('gracefulStop atomically writes durable STOP_SWARM metadata and reconcileResume clears it explicitly', async () => {
+  const stateRoot = mkdtempSync(join(tmpdir(), 'swarm-lifecycle-stop-'))
+  try {
+    const res = await gracefulStop({ stateRoot, drainSec: 0, reason: 'restart_safety_test' })
+    assert.strictEqual(res.ok, true)
+    assert.strictEqual(existsSync(res.stopFile), true)
+    const raw = readFileSync(res.stopFile, 'utf8')
+    assert.match(raw, /stopped_at=\d{4}-\d{2}-\d{2}T/)
+    assert.match(raw, /reason=restart_safety_test/)
+    assert.match(raw, /mode=durable_operator_pause/)
+
+    const resumed = reconcileResume({ stateRoot })
+    assert.strictEqual(resumed.ok, true)
+    assert.strictEqual(resumed.hadStopFile, true)
+    assert.strictEqual(existsSync(res.stopFile), false)
+  } finally {
+    rmSync(stateRoot, { recursive: true, force: true })
+  }
+})
+
+test('swarm-tick-notify short-circuits before lock, swarm execution, or Dropbox writes when STOP_SWARM exists', () => {
+  const wrapperPath = '/home/sunilkr/Code/entry/swarm-tick-notify'
+  if (!existsSync(wrapperPath)) return
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-tick-notify-iso-'))
+  try {
+    const stateDir = join(dir, 'overnight')
+    const lockFile = join(dir, 'overnight.lock')
+    const dropboxStatus = join(dir, 'status.json')
+    const stubSwarm = join(dir, 'stub-swarm.sh')
+    const markerFile = join(dir, 'swarm-was-invoked')
+
+    writeFileSync(dropboxStatus, JSON.stringify({ handoff_revision: 72 }, null, 2) + '\n', 'utf8')
+    writeFileSync(stubSwarm, `#!/usr/bin/env bash\ntouch "${markerFile}"\nexit 99\n`, 'utf8')
+    chmodSync(stubSwarm, 0o755)
+
+    // Create STOP_SWARM in isolated stateDir
+    const stopFile = join(stateDir, 'STOP_SWARM')
+    execFileSync('mkdir', ['-p', stateDir])
+    writeFileSync(stopFile, 'stopped_at=2026-12-03T18:00:00.000Z\nreason=test_pause\n', 'utf8')
+
+    const run = spawnSync('bash', [wrapperPath], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        SWARM_OVERNIGHT_STATE_DIR: stateDir,
+        SWARM_OVERNIGHT_LOCK_FILE: lockFile,
+        SWARM_OVERNIGHT_BIN: stubSwarm,
+        SWARM_DROPBOX_STATUS_FILE: dropboxStatus
+      }
+    })
+    assert.strictEqual(run.status, 0, run.stderr)
+    assert.strictEqual(existsSync(markerFile), false, 'swarm executable must not be invoked when STOP_SWARM exists')
+    assert.strictEqual(existsSync(lockFile), false, 'flock file must not be created when STOP_SWARM exists')
+    assert.strictEqual(JSON.parse(readFileSync(dropboxStatus, 'utf8')).handoff_revision, 72, 'Dropbox status must remain untouched')
+    assert.match(readFileSync(join(stateDir, 'cron.log'), 'utf8'), /paused_by_stop_swarm/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

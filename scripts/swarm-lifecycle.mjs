@@ -3,10 +3,17 @@
  * WFL-C-326: Graceful `swarm stop` (1–5m drain), resumable checkpoint,
  * and fresh-start / resume stale-lock reconciliation.
  */
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveStateRoot } from './swarm-state-paths.mjs'
+
+function writeFileAtomic(filePath, content) {
+  const tmp = `${filePath}.tmp-${process.pid}-${randomUUID()}`
+  fs.writeFileSync(tmp, content, { encoding: 'utf8', mode: 0o600 })
+  fs.renameSync(tmp, filePath)
+}
 
 export const DEFAULT_DRAIN_SEC = 60
 export const MAX_DRAIN_SEC = 300
@@ -70,10 +77,9 @@ export async function gracefulStop({
   fs.mkdirSync(paths.overnightDir, { recursive: true })
 
   const stoppedAt = new Date().toISOString()
-  fs.writeFileSync(
+  writeFileAtomic(
     paths.stopFile,
-    `stopped_at=${stoppedAt}\ndrain_sec=${clampedDrainSec}\nreason=${reason}\n`,
-    'utf8'
+    `stopped_at=${stoppedAt}\ndrain_sec=${clampedDrainSec}\nreason=${reason}\npid=${process.pid}\nmode=durable_operator_pause\n`
   )
 
   const startedMs = Date.now()
@@ -100,7 +106,7 @@ export async function gracefulStop({
     resumedMode: null,
   }
 
-  fs.writeFileSync(paths.checkpointFile, JSON.stringify(checkpoint, null, 2) + '\n', 'utf8')
+  writeFileAtomic(paths.checkpointFile, JSON.stringify(checkpoint, null, 2) + '\n')
   return {
     ok: true,
     stopFile: paths.stopFile,
