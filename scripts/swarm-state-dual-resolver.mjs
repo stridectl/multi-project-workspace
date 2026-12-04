@@ -660,6 +660,31 @@ function getVerifiedV1Evidence(verifiedManifest, authority = null) {
   return evidence
 }
 
+function resolveAuthorityForManifest({
+  stateRoot,
+  witnessRoot,
+  witnessRel = DEFAULT_WITNESS_REL,
+  witnessPath = null,
+  verifiedManifest = null
+}) {
+  if (verifiedManifest && VERIFIED_V1_MANIFESTS.has(verifiedManifest) && verifiedManifest.generation === 2) {
+    const parentAuthority = resolveAuthority({ stateRoot, witnessRoot })
+    if (parentAuthority.authority !== 'canonical') {
+      throw new ResolverError('v1_parent_authority_required', 'Generation-2 requires committed immutable V1 parent authority')
+    }
+    const authority = resolveAuthorityV2({ stateRoot, witnessRoot })
+    if (authority.parent_operation_id !== parentAuthority.operation_id
+      || authority.parent_manifest_digest !== parentAuthority.manifest_digest) {
+      throw new ResolverError('v2_parent_authority_mismatch', 'Generation-2 authority parent chain does not match V1')
+    }
+    if (verifiedManifest.reconciliation_receipt_digest !== authority.reconciliation_receipt_digest) {
+      throw new ResolverError('v2_receipt_digest_mismatch', 'V2 manifest reconciliation_receipt_digest does not match V2 authority')
+    }
+    return authority
+  }
+  return resolveAuthority({ stateRoot, witnessRoot, witnessRel, witnessPath })
+}
+
 function canonicalCounterpart(canonicalRel) {
   assertSafeRelativePath(canonicalRel)
   if (canonicalRel === 'active/sessions/agy-sessions.json') {
@@ -744,7 +769,7 @@ function verifyCanonicalLegacyState({ stateRoot, canonicalRel, evidence, allowBa
 
 /** Read the approved AGY alias without following arbitrary symlinks. */
 export function readApprovedSessionsAlias({ stateRoot, witnessRoot, verifiedManifest }) {
-  const authority = resolveAuthority({ stateRoot, witnessRoot })
+  const authority = resolveAuthorityForManifest({ stateRoot, witnessRoot, verifiedManifest })
   if (authority.authority !== 'canonical') {
     throw new ResolverError('canonical_authority_required', 'Sessions alias requires canonical authority')
   }
@@ -1314,11 +1339,12 @@ export function writeDualAtomic({
   if (typeof journalRoot !== 'string' || !journalRoot.trim()) {
     throw new ResolverError('missing_journal_root', 'journalRoot is mandatory for durable journaling')
   }
-  const { authority, manifest_digest, operation_id: cutoverOpId } = resolveAuthority({
+  const { authority, manifest_digest, operation_id: cutoverOpId } = resolveAuthorityForManifest({
     stateRoot,
     witnessRoot,
     witnessRel,
-    witnessPath
+    witnessPath,
+    verifiedManifest
   })
   const targetRel = authority === 'canonical' ? canonicalRel : legacyRel
   if (authority === 'canonical') {
@@ -1505,7 +1531,7 @@ export function updateBaselineAtomic({
 export function appendBaselineOnlyDurable({
   stateRoot, witnessRoot, verifiedManifest, canonicalRel, record, journalRoot = stateRoot
 }) {
-  const authority = resolveAuthority({ stateRoot, witnessRoot })
+  const authority = resolveAuthorityForManifest({ stateRoot, witnessRoot, verifiedManifest })
   if (authority.authority !== 'canonical') {
     throw new ResolverError('canonical_authority_required', 'Baseline append requires committed canonical authority')
   }
@@ -1596,7 +1622,7 @@ function appendCanonicalWriteJournal({ journalRoot, operationId, attemptId, stag
 }
 
 function canonicalWriteContext({ stateRoot, witnessRoot, verifiedManifest, canonicalRel, allowBaseline = false }) {
-  const authority = resolveAuthority({ stateRoot, witnessRoot })
+  const authority = resolveAuthorityForManifest({ stateRoot, witnessRoot, verifiedManifest })
   if (authority.authority !== 'canonical') {
     throw new ResolverError('canonical_authority_required', 'Canonical writes require committed canonical authority')
   }

@@ -308,6 +308,7 @@ exit 0
 
     const baseEnv = {
       ...process.env,
+      SWARM_STATE_DIR: dir,
       SWARM_OVERNIGHT_STATE_DIR: stateDir,
       SWARM_OVERNIGHT_LOCK_FILE: lockFile,
       SWARM_OVERNIGHT_BIN: stubSwarm,

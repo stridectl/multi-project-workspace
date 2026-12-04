@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import * as Resolver from '../../scripts/swarm-state-dual-resolver.mjs'
 import { executeC1Rebase } from '../../scripts/swarm-state-c1-rebase.mjs'
+import { acquireOrchestratorLock, orchestratorLockPath, releaseOrchestratorLock } from '../../scripts/swarm-orchestrator-lock.mjs'
 
 const V1_OP_ID = 'bd39ee85-b47c-47d5-9a1d-08ff5dba628c'
 const V2_OP_ID = '22222222-3333-4444-8555-666666666666'
@@ -386,5 +387,105 @@ test('swarm-tick-notify wrapper enforces canonical overrides, broken-symlink STO
     )
   } finally {
     rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('Generation-2 canonical ops (locks, create, append, baseline update, sessions alias) succeed and fail closed without V2 marker', async () => {
+  const fx = createV1DivergedFixture()
+  const saved = {
+    layout: process.env.SWARM_STATE_LAYOUT,
+    root: process.env.SWARM_STATE_DIR,
+    manifest: process.env.SWARM_MIGRATION_MANIFEST_ROOT,
+    witness: process.env.SWARM_MIGRATION_WITNESS_ROOT,
+    gen: process.env.SWARM_MIGRATION_GENERATION
+  }
+  try {
+    await executeC1Rebase({
+      stateRoot: fx.stateRoot,
+      manifestRoot: fx.manifestRoot,
+      operationId: V2_OP_ID,
+      sqliteDecision: 'retain_canonical',
+      sqliteRedactedRecordId: 'case-001'
+    })
+
+    process.env.SWARM_STATE_LAYOUT = 'canonical'
+    process.env.SWARM_STATE_DIR = fx.stateRoot
+    process.env.SWARM_MIGRATION_MANIFEST_ROOT = fx.manifestRoot
+    process.env.SWARM_MIGRATION_WITNESS_ROOT = fx.manifestRoot
+    process.env.SWARM_MIGRATION_GENERATION = '2'
+
+    const ctx = Resolver.resolveVerifiedCanonicalContext({ stateRoot: fx.stateRoot })
+    assert.equal(ctx.generation, 2)
+    const common = { stateRoot: fx.stateRoot, witnessRoot: fx.manifestRoot, verifiedManifest: ctx.verifiedManifest }
+
+    // 1. acquireOrchestratorLock / releaseOrchestratorLock under Generation-2
+    const lockPath = orchestratorLockPath(fx.stateRoot, { resource: 'orchestrator' })
+    assert.equal(lockPath, join(fx.stateRoot, 'ledger/orchestrator.lock.json'))
+    const acquired = acquireOrchestratorLock({
+      stateDir: fx.stateRoot,
+      runId: 'gen2-canary-test',
+      resource: 'orchestrator',
+      holder: 'test',
+      pid: process.pid
+    })
+    assert.equal(acquired.ok, true)
+    assert.equal(existsSync(lockPath), true)
+    const released = releaseOrchestratorLock({
+      stateDir: fx.stateRoot,
+      runId: 'gen2-canary-test',
+      resource: 'orchestrator',
+      generation: acquired.lock.generation,
+      pid: process.pid
+    })
+    assert.equal(released.released, true)
+    assert.equal(existsSync(lockPath), false)
+
+    // 2. createCanonicalOnlyAtomic under Generation-2
+    const createdContent = '{"taskId":"gen2-task","state":"queued"}\n'
+    Resolver.createCanonicalOnlyAtomic({ ...common, canonicalRel: 'active/queue/active/gen2-task.json', content: createdContent })
+    assert.equal(readFileSync(join(fx.stateRoot, 'active/queue/active/gen2-task.json'), 'utf8'), createdContent)
+
+    // 3. appendCanonicalOnlyDurable under Generation-2
+    Resolver.appendCanonicalOnlyDurable({
+      ...common,
+      canonicalRel: 'ledger/overnight/pool-calls-5h.jsonl',
+      record: { quotaPool: 'gen2-test', atMs: 123 }
+    })
+    assert.ok(readFileSync(join(fx.stateRoot, 'ledger/overnight/pool-calls-5h.jsonl'), 'utf8').includes('gen2-test'))
+
+    // 4. updateBaselineAtomic under Generation-2 (updates canonical ring-state, leaves legacy untouched)
+    const legacyRingBefore = readFileSync(join(fx.stateRoot, 'relay/ring-state.json'), 'utf8')
+    const nextRing = '{"schema":"ring-state/v1","generation":2}\n'
+    Resolver.updateBaselineAtomic({
+      ...common,
+      canonicalRel: 'active/relay/ring-state.json',
+      legacyRel: 'relay/ring-state.json',
+      content: nextRing
+    })
+    assert.equal(readFileSync(join(fx.stateRoot, 'active/relay/ring-state.json'), 'utf8'), nextRing)
+    assert.equal(readFileSync(join(fx.stateRoot, 'relay/ring-state.json'), 'utf8'), legacyRingBefore)
+
+    // 5. readApprovedSessionsAlias under Generation-2
+    const alias = Resolver.readApprovedSessionsAlias(common)
+    assert.equal(alias.resolvedRel, 'active/sessions/swarm-sessions.json')
+    assert.equal(alias.data.sessions[0].quotaPool, 'test')
+
+    // 6. State I/O journal is clean for V2 operation_id
+    const journal = Resolver.inspectCanonicalWriteJournal({ stateRoot: fx.stateRoot, operationId: V2_OP_ID })
+    assert.equal(journal.status, 'clean')
+
+    // 7. No fallback to V1: removing V2 marker causes Generation-2 capability to fail closed
+    rmSync(join(fx.stateRoot, Resolver.CUTOVER_MARKER_V2_REL))
+    assert.throws(
+      () => Resolver.createCanonicalOnlyAtomic({ ...common, canonicalRel: 'active/queue/active/gen2-fail.json', content: '{}\n' }),
+      (e) => e.code === 'v2_authority_missing'
+    )
+  } finally {
+    if (saved.layout === undefined) delete process.env.SWARM_STATE_LAYOUT; else process.env.SWARM_STATE_LAYOUT = saved.layout
+    if (saved.root === undefined) delete process.env.SWARM_STATE_DIR; else process.env.SWARM_STATE_DIR = saved.root
+    if (saved.manifest === undefined) delete process.env.SWARM_MIGRATION_MANIFEST_ROOT; else process.env.SWARM_MIGRATION_MANIFEST_ROOT = saved.manifest
+    if (saved.witness === undefined) delete process.env.SWARM_MIGRATION_WITNESS_ROOT; else process.env.SWARM_MIGRATION_WITNESS_ROOT = saved.witness
+    if (saved.gen === undefined) delete process.env.SWARM_MIGRATION_GENERATION; else process.env.SWARM_MIGRATION_GENERATION = saved.gen
+    fx.cleanup()
   }
 })
