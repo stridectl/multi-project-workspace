@@ -30,6 +30,7 @@ const {
   appendDurableJournalEntry,
   buildSqliteManifestEntry,
   computeManifestDigest,
+  inspectDurableJournal,
   readDualJson,
   readDurableJournal,
   reconcileDurableJournal,
@@ -769,6 +770,103 @@ test('18. v0.14 J4-R: direct fault injection replaces journalRoot immediately af
     const rRec = await runInjected('reconcile', fx.witnessRoot, movedJournal)
     assert.equal(rRec.code, 0, `reconcile child failed: ${rRec.errOut}`)
     assert.equal(rRec.out, 'commit_uncertain_parent_detached')
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('19. Option 1: inspectDurableJournal distinguishes CP-2 milestones, diagnostics & CP-3 write attempt without mutating journal', () => {
+  const fx = makeFixture()
+  try {
+    // Reproduce exact CP-2 + CP-3 journal shape (milestones + committed write + prior reconciliation_blocked rows)
+    for (const stage of ['planned', 'cp2_snapshot_completed', 'cp2_snapshot_verified']) {
+      appendDurableJournalEntry({ journalRoot: fx.witnessRoot, operationId: OP_ID, entry: { stage } })
+    }
+    appendDurableJournalEntry({
+      journalRoot: fx.witnessRoot,
+      operationId: OP_ID,
+      entry: { attempt_id: 'att-cutover-1', stage: 'attempted', target_rel: CUTOVER_MARKER_REL }
+    })
+    appendDurableJournalEntry({
+      journalRoot: fx.witnessRoot,
+      operationId: OP_ID,
+      entry: { attempt_id: 'att-cutover-1', stage: 'committed', target_rel: CUTOVER_MARKER_REL }
+    })
+    appendDurableJournalEntry({
+      journalRoot: fx.witnessRoot,
+      operationId: OP_ID,
+      entry: { attempt_id: 'legacy-seq-0', stage: 'reconciliation_blocked', unresolved_count: 3 }
+    })
+
+    const beforeHash = sha256FileAt(fx.witnessRoot, DEFAULT_JOURNAL_REL)
+    const report = inspectDurableJournal({
+      stateRoot: fx.stateRoot,
+      journalRoot: fx.witnessRoot,
+      operationId: OP_ID
+    })
+    const afterHash = sha256FileAt(fx.witnessRoot, DEFAULT_JOURNAL_REL)
+
+    assert.equal(afterHash, beforeHash, 'inspectDurableJournal must never modify the journal')
+    assert.equal(report.status, 'clean')
+    assert.equal(report.milestones.length, 3)
+    assert.equal(report.diagnostics_count, 1)
+    assert.equal(report.write_attempts_count, 1)
+    assert.deepEqual(report.unresolved, [])
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('20. Option 1: unknown stage fails closed & reconcileDurableJournal is idempotent on repeated calls', () => {
+  const fx = makeFixture()
+  try {
+    appendDurableJournalEntry({
+      journalRoot: fx.witnessRoot,
+      operationId: OP_ID,
+      entry: { stage: 'unknown_unexpected_stage' }
+    })
+    const r1 = reconcileDurableJournal({
+      stateRoot: fx.stateRoot,
+      journalRoot: fx.witnessRoot,
+      operationId: OP_ID
+    })
+    assert.equal(r1.status, 'blocked_detached_commit')
+    assert.equal(r1.unresolved.length, 1)
+    const countAfter1 = readDurableJournal({ journalRoot: fx.witnessRoot }).length
+
+    // Second call must be idempotent (no duplicate reconciliation_blocked row appended)
+    const r2 = reconcileDurableJournal({
+      stateRoot: fx.stateRoot,
+      journalRoot: fx.witnessRoot,
+      operationId: OP_ID
+    })
+    assert.equal(r2.status, 'blocked_detached_commit')
+    const countAfter2 = readDurableJournal({ journalRoot: fx.witnessRoot }).length
+    assert.equal(countAfter2, countAfter1)
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('21. Option 1: MILESTONE_STAGES is immutable and cannot reclassify unmatched attempted', () => {
+  const fx = makeFixture()
+  try {
+    assert.equal(Array.isArray(Resolver.MILESTONE_STAGES), true)
+    assert.equal(Object.isFrozen(Resolver.MILESTONE_STAGES), true)
+    assert.throws(() => Resolver.MILESTONE_STAGES.push('attempted'), TypeError)
+
+    appendDurableJournalEntry({
+      journalRoot: fx.witnessRoot,
+      operationId: OP_ID,
+      entry: { stage: 'attempted' }
+    })
+    const report = inspectDurableJournal({
+      stateRoot: fx.stateRoot,
+      journalRoot: fx.witnessRoot,
+      operationId: OP_ID
+    })
+    assert.equal(report.status, 'blocked_detached_commit')
+    assert.equal(report.unresolved.length, 1)
   } finally {
     fx.cleanup()
   }

@@ -36,6 +36,10 @@ export const BASELINE_ABSENT_SENTINEL = '__ABSENT__'
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const SHA256_RE = /^[a-f0-9]{64}$/
 const FORBIDDEN_MANIFEST_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+export const MILESTONE_STAGES = Object.freeze(['planned', 'cp2_snapshot_completed', 'cp2_snapshot_verified'])
+const MILESTONE_STAGE_SET = new Set(MILESTONE_STAGES)
+const DIAGNOSTIC_STAGES = new Set(['reconciliation_blocked'])
+const WRITE_ATTEMPT_STAGES = new Set(['attempted', 'committed', 'failed_pre_commit', 'commit_uncertain', 'reconciled'])
 
 export class ResolverError extends Error {
   constructor(code, message, details = {}) {
@@ -845,83 +849,95 @@ export function readDurableJournal({ journalRoot, journalRel = DEFAULT_JOURNAL_R
 }
 
 /**
- * E2 Durable Journal Reconciliation (J1/J2/J3/J4):
- * - Requires non-empty operationId and an existing durable journal (missing journal never reports 'clean').
- * - Evaluates ordered event history per attempt_id.
- * - Verifies parent (dev, ino) + file SHA-256 through the SAME pinned dirFd AND revalidates parent identity at end of read.
+ * Strictly read-only journal inspection (Option 1):
+ * - Distinguishes explicit migration milestones, diagnostic records, and write attempts (by attempt_id).
+ * - Never appends diagnostic rows or modifies journal state.
+ * - Fails closed on unmatched 'attempted', 'commit_uncertain', or unknown/unclassified stages.
  */
-export function reconcileDurableJournal({ stateRoot, journalRoot, journalRel = DEFAULT_JOURNAL_REL, operationId }) {
+export function inspectDurableJournal({ stateRoot, journalRoot, journalRel = DEFAULT_JOURNAL_REL, operationId }) {
   if (typeof operationId !== 'string' || !operationId.trim()) {
-    throw new ResolverError('missing_operation_id', 'operationId is mandatory for durable journal reconciliation')
+    throw new ResolverError('missing_operation_id', 'operationId is mandatory for durable journal inspection')
   }
   const entries = readDurableJournal({ journalRoot, journalRel, requireExists: true }).filter(
     (e) => e.operation_id === operationId
   )
 
-  // Group by attempt_id
+  const milestones = []
+  const diagnostics = []
   const attempts = new Map()
+
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i]
-    const aid = typeof e.attempt_id === 'string' && e.attempt_id ? e.attempt_id : `legacy-seq-${i}`
+    const stage = e && typeof e.stage === 'string' ? e.stage : null
+
+    if (stage && DIAGNOSTIC_STAGES.has(stage)) {
+      diagnostics.push(e)
+      continue
+    }
+    if (stage && MILESTONE_STAGE_SET.has(stage) && !e.attempt_id && !e.target_rel) {
+      milestones.push({ stage, timestamp: e.timestamp ?? null })
+      continue
+    }
+
+    // Filesystem-write attempt or unknown/unclassified record (fail closed)
+    const aid = typeof e.attempt_id === 'string' && e.attempt_id ? e.attempt_id : `unclassified-seq-${i}`
     if (!attempts.has(aid)) attempts.set(aid, [])
     attempts.get(aid).push(e)
   }
 
   const unresolved = []
   for (const [attemptId, evs] of attempts.entries()) {
-    // J1: Evaluate ORDERED event history (ignore reconciliation_blocked diagnostic records)
-    const meaningful = evs.filter((e) => e.stage !== 'reconciliation_blocked')
-    const lastStage = meaningful.length > 0 ? meaningful[meaningful.length - 1].stage : null
+    const lastEntry = evs[evs.length - 1]
+    const lastStage = lastEntry && typeof lastEntry.stage === 'string' ? lastEntry.stage : null
+    const allKnownWriteStages = evs.every((e) => typeof e.stage === 'string' && WRITE_ATTEMPT_STAGES.has(e.stage))
     const isResolved =
-      lastStage === 'committed' ||
-      lastStage === 'reconciled' ||
-      lastStage === 'failed_pre_commit'
+      allKnownWriteStages &&
+      (lastStage === 'committed' || lastStage === 'reconciled' || lastStage === 'failed_pre_commit')
     if (isResolved) continue
 
-    const latest = meaningful[meaningful.length - 1] || evs[evs.length - 1]
-    const targetRel = latest.target_rel
-    const recDev = latest.pinned_dir_dev ?? evs[0].pinned_dir_dev ?? null
-    const recIno = latest.pinned_dir_ino ?? evs[0].pinned_dir_ino ?? null
-    const expectedSha = latest.expected_sha256 ?? evs[0].expected_sha256 ?? null
+    const targetRel = lastEntry.target_rel ?? evs[0].target_rel ?? null
+    const recDev = lastEntry.pinned_dir_dev ?? evs[0].pinned_dir_dev ?? null
+    const recIno = lastEntry.pinned_dir_ino ?? evs[0].pinned_dir_ino ?? null
+    const expectedSha = lastEntry.expected_sha256 ?? evs[0].expected_sha256 ?? null
 
-    // J3: Verify parent (dev, ino) AND read/hash target file through the SAME pinned dirFd
     let parentIdentityMatches = false
     let contentDigestMatches = false
     let currentParentIno = null
-    try {
-      const { dirFd, leaf } = openPinnedParentDir(stateRoot, targetRel, { allowMissingParent: true })
-      if (dirFd !== null) {
-        try {
-          const st = fstatSync(dirFd)
-          currentParentIno = st.ino
-          parentIdentityMatches = recDev !== null && recIno !== null && st.dev === recDev && st.ino === recIno
-          if (expectedSha) {
-            let fileFd = null
-            try {
-              fileFd = openSync(fdPath(dirFd, leaf), constants.O_RDONLY | (constants.O_NOFOLLOW || 0))
-              const fst = fstatSync(fileFd)
-              if (fst.isFile()) {
-                contentDigestMatches = sha256Buffer(readFileSync(fileFd)) === expectedSha
+    if (typeof targetRel === 'string' && targetRel.length > 0) {
+      try {
+        const { dirFd, leaf } = openPinnedParentDir(stateRoot, targetRel, { allowMissingParent: true })
+        if (dirFd !== null) {
+          try {
+            const st = fstatSync(dirFd)
+            currentParentIno = st.ino
+            parentIdentityMatches = recDev !== null && recIno !== null && st.dev === recDev && st.ino === recIno
+            if (expectedSha) {
+              let fileFd = null
+              try {
+                fileFd = openSync(fdPath(dirFd, leaf), constants.O_RDONLY | (constants.O_NOFOLLOW || 0))
+                const fst = fstatSync(fileFd)
+                if (fst.isFile()) {
+                  contentDigestMatches = sha256Buffer(readFileSync(fileFd)) === expectedSha
+                }
+              } finally {
+                if (fileFd !== null) closeSync(fileFd)
               }
-            } finally {
-              if (fileFd !== null) closeSync(fileFd)
             }
+            verifyPinnedDirIdentity({ rootDir: stateRoot, relPath: targetRel, pinnedDirFd: dirFd, phase: 'post_commit' })
+          } finally {
+            closeSync(dirFd)
           }
-          // J3: Revalidate configured parent path still points to this exact pinned dirFd at end of read
-          verifyPinnedDirIdentity({ rootDir: stateRoot, relPath: targetRel, pinnedDirFd: dirFd, phase: 'post_commit' })
-        } finally {
-          closeSync(dirFd)
         }
+      } catch {
+        parentIdentityMatches = false
+        contentDigestMatches = false
       }
-    } catch {
-      parentIdentityMatches = false
-      contentDigestMatches = false
     }
 
     unresolved.push({
       attempt_id: attemptId,
       target_rel: targetRel,
-      last_stage: latest.stage,
+      last_stage: lastStage,
       pinned_dir_dev: recDev,
       pinned_dir_ino: recIno,
       current_parent_ino: currentParentIno,
@@ -932,26 +948,54 @@ export function reconcileDurableJournal({ stateRoot, journalRoot, journalRel = D
     })
   }
 
-  if (unresolved.length === 0) {
-    return { status: 'clean', operation_id: operationId, unresolved: [] }
+  return {
+    status: unresolved.length === 0 ? 'clean' : 'blocked_detached_commit',
+    operation_id: operationId,
+    milestones,
+    diagnostics_count: diagnostics.length,
+    write_attempts_count: attempts.size,
+    unresolved,
+    _lastDiagnostic: diagnostics.length > 0 ? diagnostics[diagnostics.length - 1] : null
+  }
+}
+
+/**
+ * E2 Durable Journal Reconciliation (Option 1 — idempotent diagnostic recording):
+ * Delegates to inspectDurableJournal(); appends reconciliation_blocked only when
+ * unresolved attempts exist and the latest diagnostic does not already match the same set.
+ */
+export function reconcileDurableJournal({ stateRoot, journalRoot, journalRel = DEFAULT_JOURNAL_REL, operationId }) {
+  const report = inspectDurableJournal({ stateRoot, journalRoot, journalRel, operationId })
+  const { _lastDiagnostic, ...publicReport } = report
+
+  if (publicReport.status === 'clean') {
+    return publicReport
   }
 
-  appendDurableJournalEntry({
-    journalRoot,
-    journalRel,
-    operationId,
-    entry: {
-      attempt_id: unresolved[0].attempt_id,
-      stage: 'reconciliation_blocked',
-      target_rel: unresolved[0].target_rel,
-      commit_state: 'commit_uncertain',
-      retry_safe: false,
-      unresolved_count: unresolved.length,
-      recovery_action: 'operator_reconcile_detached_commit'
-    }
-  })
+  const unresolvedSig = publicReport.unresolved.map((u) => u.attempt_id).sort().join(',')
+  const prevSig = _lastDiagnostic && typeof _lastDiagnostic.unresolved_signature === 'string'
+    ? _lastDiagnostic.unresolved_signature
+    : null
 
-  return { status: 'blocked_detached_commit', operation_id: operationId, unresolved }
+  if (prevSig !== unresolvedSig) {
+    appendDurableJournalEntry({
+      journalRoot,
+      journalRel,
+      operationId,
+      entry: {
+        attempt_id: publicReport.unresolved[0].attempt_id,
+        stage: 'reconciliation_blocked',
+        target_rel: publicReport.unresolved[0].target_rel,
+        commit_state: 'commit_uncertain',
+        retry_safe: false,
+        unresolved_count: publicReport.unresolved.length,
+        unresolved_signature: unresolvedSig,
+        recovery_action: 'operator_reconcile_detached_commit'
+      }
+    })
+  }
+
+  return publicReport
 }
 
 /**
