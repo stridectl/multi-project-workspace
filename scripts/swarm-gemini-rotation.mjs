@@ -12,9 +12,11 @@
  * alternate (the next roster entry); callers then fail over to another sibling.
  */
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { GEMINI_API_FREE_TIER_MODELS } from '../apps/api/src/modelRegistry.js'
 import { protectedWriteFile } from '../apps/api/src/toolchain/dispatch/mutation-guard.js'
+import { statePaths } from './swarm-state-paths.mjs'
+import { resolveVerifiedCanonicalContext, updateBaselineAtomic } from './swarm-state-dual-resolver.mjs'
 
 export const GEMINI_API_ROTATION_SCHEMA = 'gemini-model-rotation/v1'
 export const GEMINI_API_ROTATION_MODELS = Object.freeze([...GEMINI_API_FREE_TIER_MODELS])
@@ -83,8 +85,22 @@ export function advanceGeminiApiRotation(stateDir, { nowMs = Date.now(), models 
     updatedAt: new Date(nowMs).toISOString(),
     updatedAtMs: nowMs
   }
-  mkdirSync(stateDir, { recursive: true, mode: 0o700 })
-  protectedWriteFile(rotationStatePath(stateDir), `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 })
+  const payload = JSON.stringify(next, null, 2) + '\n'
+  const paths = statePaths()
+  if (paths.layout === 'canonical' && resolve(stateDir) === resolve(paths.overnightDir)) {
+    const verified = resolveVerifiedCanonicalContext({ stateRoot: paths.root })
+    updateBaselineAtomic({
+      stateRoot: paths.root,
+      witnessRoot: verified.witnessRoot,
+      verifiedManifest: verified.verifiedManifest,
+      canonicalRel: 'active/overnight/gemini-model-rotation.json',
+      legacyRel: 'overnight/gemini-model-rotation.json',
+      content: payload
+    })
+  } else {
+    mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+    protectedWriteFile(rotationStatePath(stateDir), payload, { mode: 0o600 })
+  }
   return {
     primaryModel,
     alternateModel: alternateModelForPrimary(primaryModel, models),

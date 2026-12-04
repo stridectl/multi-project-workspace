@@ -1191,7 +1191,7 @@ export async function runRelay(argv) {
     return { ok: true, help: true }
   }
 
-  const stateDir = statePaths().overnightDir
+  const stateDir = statePaths().quotaLedgerDir
   // #206: the orchestrator lease lives beside the ring ledger (relay/), per spec —
   // not in the overnight quota dir, so a relay run never blocks an unrelated
   // supervisor's pool ledger (and vice versa).
@@ -1526,7 +1526,7 @@ export async function runRelay(argv) {
     // --model-map gemini-api=<model> still wins.
     let rotation = null
     if (choice.admitted && choice.sibling === 'gemini-api' && !plan.modelMap['gemini-api']) {
-      rotation = advanceGeminiApiRotation(stateDir)
+      rotation = advanceGeminiApiRotation(statePaths().overnightDir)
       choice.model = rotation.primaryModel
     }
     if (choice.conserve) conserveWindowsUsed = choice.conserveWindowsUsed

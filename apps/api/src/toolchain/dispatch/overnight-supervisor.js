@@ -10,49 +10,71 @@
  * - Atomic overnight summary report writer.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { evaluateFiveHourCap } from './burn-rate-pacer.js'
 import { projectTranslationForRole } from './cir-registry.js'
+import { statePaths, resolveStateRootForPath } from '../../../../../scripts/swarm-state-paths.mjs'
+import {
+  appendCanonicalOnlyDurable,
+  resolveVerifiedCanonicalContext,
+  updateBaselineAtomic
+} from '../../../../../scripts/swarm-state-dual-resolver.mjs'
+import { appendLifecycleTransition } from './lifecycle-audit.js'
 
 export const FIVE_HOURS_MS = 5 * 60 * 60 * 1000
 
+function statePathContext(stateDir) {
+  const configured = statePaths(process.env)
+  const root = resolveStateRootForPath(stateDir, process.env)
+  const provided = resolve(String(stateDir || configured.root))
+  const paths = statePaths({ ...process.env, SWARM_STATE_DIR: root })
+  const configuredPaths = [
+    configured.root, configured.overnightDir, configured.quotaLedgerDir,
+    configured.relayDir, configured.orchestratorLockDir,
+    paths.overnightDir, paths.quotaLedgerDir
+  ]
+  return { root, provided, paths, configured: configuredPaths.includes(provided) }
+}
+
 export function ledgerPath(stateDir) {
-  return join(stateDir, 'pool-calls-5h.jsonl')
+  const context = statePathContext(stateDir)
+  if (context.configured && context.provided === context.paths.root) return context.paths.poolCallsPath
+  return join(String(stateDir), 'pool-calls-5h.jsonl')
 }
 
 export function killSwitchPath(stateDir) {
-  return join(stateDir, 'STOP_SWARM')
+  const context = statePathContext(stateDir)
+  if (context.configured) return context.paths.stopSwitchPath
+  return join(String(stateDir), 'STOP_SWARM')
 }
 
 export function ledgerLockPath(stateDir) {
-  return join(stateDir, 'quota-ledger.lock.json')
+  const context = statePathContext(stateDir)
+  const dir = context.configured && context.provided === context.paths.root
+    ? context.paths.quotaLedgerDir
+    : String(stateDir)
+  return join(dir, 'quota-ledger.lock.json')
 }
 
 /** Audit a rejected pool-call write so the health rollup can count it (no invented zeros). */
 function auditRejectedPoolCall(stateDir, reason, lock, lease) {
-  try {
-    const line = `${JSON.stringify({
-      event: 'pool_call_rejected',
-      reason,
-      holder: lock?.runId ?? null,
-      generation: lock?.generation ?? null,
-      expectedGeneration: lease?.generation ?? null,
-      at: new Date().toISOString()
-    })}\n`
-    appendFileSync(join(stateDir, 'lifecycle-transitions.jsonl'), line, { encoding: 'utf8', mode: 0o600 })
-  } catch { /* audit is observational */ }
+  const context = statePathContext(stateDir)
+  appendLifecycleTransition(context.root, {
+    event: 'pool_call_rejected',
+    reason,
+    holder: lock?.runId ?? null,
+    generation: lock?.generation ?? null,
+    expectedGeneration: lease?.generation ?? null
+  })
 }
 
 /**
  * Append one pool call to the rolling 5h ledger.
  *
  * Generation fence (#216): when a quota-ledger lease exists on disk, the caller must hold
- * the CURRENT generation. A stale writer is refused with `stale_lease_generation` (or
- * `orchestrator_lock_held` for a different run) and the refusal is audited. A caller that
- * presents a lease while no lock exists has lost it (`lease_lost`). Single-shot operator
- * CLIs that never take the lease opt in explicitly with `unleasedOperator: true`.
+ * the CURRENT generation. A stale writer is refused with stale_lease_generation.
  */
 export function recordPoolCall(stateDir, {
   quotaPool,
@@ -63,8 +85,11 @@ export function recordPoolCall(stateDir, {
   unleasedOperator = false,
   ...telemetry
 }) {
-  mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+  const context = statePathContext(stateDir)
+  const logPath = ledgerPath(stateDir)
   const lockPath = ledgerLockPath(stateDir)
+  mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 })
+  mkdirSync(dirname(lockPath), { recursive: true, mode: 0o700 })
   let lock = null
   if (existsSync(lockPath)) {
     try {
@@ -109,7 +134,18 @@ export function recordPoolCall(stateDir, {
     unleasedOperator: Boolean(unleasedOperator),
     ...telemetry
   }
-  appendFileSync(ledgerPath(stateDir), `${JSON.stringify(entry)}\n`, { encoding: 'utf8', mode: 0o600 })
+  if (context.paths.layout === 'canonical' && context.configured) {
+    const verified = resolveVerifiedCanonicalContext({ stateRoot: context.root })
+    appendCanonicalOnlyDurable({
+      stateRoot: context.root,
+      witnessRoot: verified.witnessRoot,
+      verifiedManifest: verified.verifiedManifest,
+      canonicalRel: 'ledger/overnight/pool-calls-5h.jsonl',
+      record: entry
+    })
+  } else {
+    appendFileSync(logPath, JSON.stringify(entry) + '\n', { encoding: 'utf8', mode: 0o600 })
+  }
   return entry
 }
 
@@ -615,10 +651,24 @@ export function persistPlanArtifact({ queueDir, taskId, rawStdout }) {
 }
 
 export function writeOvernightReport(stateDir, report) {
+  const context = statePathContext(stateDir)
+  const payload = JSON.stringify({ ...report, writtenAt: new Date().toISOString() }, null, 2) + '\n'
+  if (context.configured && context.paths.layout === 'canonical' && context.provided === resolve(context.paths.overnightDir)) {
+    const verified = resolveVerifiedCanonicalContext({ stateRoot: context.root })
+    updateBaselineAtomic({
+      stateRoot: context.root,
+      witnessRoot: verified.witnessRoot,
+      verifiedManifest: verified.verifiedManifest,
+      canonicalRel: 'active/overnight/overnight-report.json',
+      legacyRel: 'overnight/overnight-report.json',
+      content: payload
+    })
+    return join(context.paths.overnightDir, 'overnight-report.json')
+  }
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   const target = join(stateDir, 'overnight-report.json')
-  const tmp = `${target}.tmp-${randomUUID()}`
-  writeFileSync(tmp, `${JSON.stringify({ ...report, writtenAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 })
+  const tmp = target + '.tmp-' + randomUUID()
+  writeFileSync(tmp, payload, { mode: 0o600 })
   renameSync(tmp, target)
   return target
 }

@@ -25,8 +25,13 @@ case " ${NODE_OPTIONS:-} " in
   *" --no-warnings=ExperimentalWarning "*) ;;
   *) export NODE_OPTIONS="${NODE_OPTIONS:+${NODE_OPTIONS} }--no-warnings=ExperimentalWarning" ;;
 esac
-OVERNIGHT_DIR="$STATE_ROOT/overnight"
-STOP_FILE="$OVERNIGHT_DIR/STOP_SWARM"
+if [ "${SWARM_STATE_LAYOUT:-legacy}" = "canonical" ]; then
+  OVERNIGHT_DIR="$STATE_ROOT/active/overnight"
+  STOP_FILE="$STATE_ROOT/ledger/STOP_SWARM"
+else
+  OVERNIGHT_DIR="$STATE_ROOT/overnight"
+  STOP_FILE="$OVERNIGHT_DIR/STOP_SWARM"
+fi
 
 usage() {
   cat <<'EOF'
@@ -149,15 +154,17 @@ case "$cmd" in
       import { existsSync, readdirSync } from "node:fs";
       import { join, resolve } from "node:path";
       import { pruneBackupsAfterGitCheckpoint } from "'"$MPW_DIR"'/apps/api/src/toolchain/dispatch/mutation-guard.js";
+      import { statePaths } from "'"$MPW_DIR"'/scripts/swarm-state-paths.mjs";
       const mpw = "'"$MPW_DIR"'";
       const stateRoot = "'"$STATE_ROOT"'";
+      const layoutPaths = statePaths({ ...process.env, SWARM_STATE_DIR: stateRoot });
       let committed = [];
       try {
         const out = execFileSync("git", ["-C", mpw, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"], { encoding: "utf8" }).trim();
         committed = out.split(/\r?\n/).filter(Boolean).map(p => resolve(mpw, p));
       } catch {}
-      const stateDirs = ["sessions", "lessons", "handoffs", "reports", "relay", "queue/cases", "queue/active"]
-        .map(sub => join(stateRoot, sub, ".backups"))
+      const stateDirs = [layoutPaths.sessionsDir, layoutPaths.lessonsDir, layoutPaths.handoffsDir, layoutPaths.reportsDir, layoutPaths.relayDir, layoutPaths.casesDir, layoutPaths.queueActiveDir]
+        .map(dir => join(dir, ".backups"))
         .filter(d => existsSync(d));
       const res = pruneBackupsAfterGitCheckpoint({ committedPaths: committed, stateBackupDirs: stateDirs, keepRepoBackups: 1, keepStateBackups: 1 });
       console.log(JSON.stringify(res, null, 2));
@@ -169,6 +176,7 @@ case "$cmd" in
       import { join } from "node:path";
       import { checkpointPassingDiff } from "'"$MPW_DIR"'/apps/api/src/toolchain/dispatch/mutation-guard.js";
       import { checkpointAllowed } from "'"$MPW_DIR"'/scripts/swarm-window-policy.mjs";
+      import { statePaths } from "'"$MPW_DIR"'/scripts/swarm-state-paths.mjs";
       const __policy = checkpointAllowed(process.env);
       if (!__policy.ok) {
         const __job = process.env.SWARM_WINDOW_JOB || "(unset)";
@@ -191,8 +199,9 @@ case "$cmd" in
         files.push(argv[i]);
       }
       const stateRoot = "'"$STATE_ROOT"'";
-      const stateDirs = ["sessions", "lessons", "handoffs", "reports", "relay", "queue/cases", "queue/active"]
-        .map(sub => join(stateRoot, sub, ".backups"))
+      const layoutPaths = statePaths({ ...process.env, SWARM_STATE_DIR: stateRoot });
+      const stateDirs = [layoutPaths.sessionsDir, layoutPaths.lessonsDir, layoutPaths.handoffsDir, layoutPaths.reportsDir, layoutPaths.relayDir, layoutPaths.casesDir, layoutPaths.queueActiveDir]
+        .map(dir => join(dir, ".backups"))
         .filter(d => existsSync(d));
       const __gatePath = process.env.SWARM_GATE_VERDICT_PATH || null;
       const res = checkpointPassingDiff({
@@ -203,7 +212,7 @@ case "$cmd" in
         category,
         sibling,
         quotaPool,
-        backupRoot: join(stateRoot, "repo-checkpoints"),
+        backupRoot: layoutPaths.repoCheckpointsDir,
         stateBackupDirs: stateDirs,
         push,
         gate: __gatePath
@@ -235,13 +244,14 @@ case "$cmd" in
     node --input-type=module -e '
       import fs from "node:fs";
       import path from "node:path";
-      import { resolveStateRoot } from "'"$SWARM_CLI_DIR"'/swarm-state-paths.mjs";
-      const root = resolveStateRoot();
-      const reg = JSON.parse(fs.readFileSync(path.join(root, "sessions/swarm-sessions.json"), "utf8"));
+      import { statePaths } from "'"$SWARM_CLI_DIR"'/swarm-state-paths.mjs";
+      const paths = statePaths();
+      const root = paths.root;
+      const reg = JSON.parse(fs.readFileSync(paths.sessionsRegistryPath, "utf8"));
       const pools = new Set(reg.sessions.map(s => s.quotaPool)).size;
       const idle = reg.sessions.filter(s => s.status === "idle" || s.status === "active").length;
-      const qDir = path.join(root, "queue/active");
-      const cDir = path.join(root, "queue/cases");
+      const qDir = paths.queueActiveDir;
+      const cDir = paths.casesDir;
       const qCount = fs.existsSync(qDir) ? fs.readdirSync(qDir).filter(f => f.endsWith(".json")).length : 0;
       // Cases live in the sqlite registry; fall back to the legacy loose-file count.
       let cCount = fs.existsSync(cDir) ? fs.readdirSync(cDir).filter(f => f.endsWith(".json")).length : 0;
@@ -265,7 +275,7 @@ case "$cmd" in
           bdb.close();
         } catch { /* board cases optional */ }
       }
-      const stop = fs.existsSync(path.join(root, "overnight/STOP_SWARM"));
+      const stop = fs.existsSync(paths.stopSwitchPath);
       console.log(`swarm: sessions=${reg.sessions.length} pools=${pools} live=${idle} queue=${qCount} cases=${cCount + boardCases} (state=${cCount}, board=${boardCases}) killSwitch=${stop ? "ARMED" : "clear"}`);
     '
     ;;
@@ -318,11 +328,12 @@ case "$cmd" in
     node --input-type=module -e '
       import fs from "node:fs";
       import path from "node:path";
-      import { resolveStateRoot } from "'"$SWARM_CLI_DIR"'/swarm-state-paths.mjs";
-      const root = resolveStateRoot();
-      const ov = path.join(root, "overnight");
-      const stop = fs.existsSync(path.join(ov, "STOP_SWARM"));
-      const lp = path.join(ov, "pool-calls-5h.jsonl");
+      import { statePaths } from "'"$SWARM_CLI_DIR"'/swarm-state-paths.mjs";
+      const paths = statePaths();
+      const root = paths.root;
+      const ov = paths.overnightDir;
+      const stop = fs.existsSync(paths.stopSwitchPath);
+      const lp = paths.poolCallsPath;
       const cutoff = Date.now() - 5 * 3600 * 1000;
       const counts = {};
       if (fs.existsSync(lp)) {
@@ -333,7 +344,7 @@ case "$cmd" in
       const rp = path.join(ov, "overnight-report.json");
       const rep = fs.existsSync(rp) ? JSON.parse(fs.readFileSync(rp, "utf8")) : null;
       console.log(`guardrails: killSwitch=${stop ? "ARMED" : "clear"} calls5h=${JSON.stringify(counts)} lastOvernight=${rep ? `${rep.stopReason}(ticks=${rep.ticksExecuted},fail=${rep.consecutiveFailures})` : "none"}`);
-      const cpLedger = path.join(root, "repo-checkpoints/checkpoint-ledger.jsonl");
+      const cpLedger = paths.checkpointLedgerPath;
       if (fs.existsSync(cpLedger)) {
         const lines = fs.readFileSync(cpLedger, "utf8").trim().split(/\r?\n/).filter(Boolean);
         let files = 0, saved = 0, pushed = 0;
@@ -360,17 +371,19 @@ case "$cmd" in
     node --input-type=module -e '
       import fs from "node:fs";
       import path from "node:path";
-      import { resolveStateRoot } from "'"$SWARM_CLI_DIR"'/swarm-state-paths.mjs";
-      const root = resolveStateRoot();
-      const list = (sub) => {
-        const d = path.join(root, sub);
+      import { statePaths } from "'"$SWARM_CLI_DIR"'/swarm-state-paths.mjs";
+      import { resolveVerifiedCanonicalContext, updateBaselineAtomic } from "'"$SWARM_CLI_DIR"'/swarm-state-dual-resolver.mjs";
+      const paths = statePaths();
+      const root = paths.root;
+      const list = (dir) => {
+        const d = dir;
         if (!fs.existsSync(d)) return [];
         return fs.readdirSync(d).filter(f => f.endsWith(".json")).map(f => JSON.parse(fs.readFileSync(path.join(d, f), "utf8")));
       };
-      const q = list("queue/active").filter(t => t.state !== "done").slice(0, 5);
-      let c = list("queue/cases").filter(x => x.state === "open_case").slice(0, 5);
+      const q = list(paths.queueActiveDir).filter(t => t.state !== "done").slice(0, 5);
+      let c = list(paths.casesDir).filter(x => x.state === "open_case").slice(0, 5);
       // SOLVE-005: cases live in the sqlite registry — read open cases + measure summary from it.
-      const casesDb = path.join(root, "queue/cases/cases.sqlite");
+      const casesDb = path.join(paths.casesDir, "cases.sqlite");
       if (fs.existsSync(casesDb)) {
         try {
           const { DatabaseSync } = await import("node:sqlite");
@@ -406,7 +419,7 @@ case "$cmd" in
         const avg = withEvidence.length ? Math.round(withEvidence.reduce((s, r) => s + r.evidenceScore, 0) / withEvidence.length) : null;
         console.log("measure: decisions=" + rows.length, "reopens=" + reopens, avg !== null ? "avg_evidence=" + avg : "");
       }
-      const lp = path.join(root, "lessons/lesson-register.json");
+      const lp = path.join(paths.lessonsDir, "lesson-register.json");
       if (fs.existsSync(lp)) {
         const l = JSON.parse(fs.readFileSync(lp, "utf8")).lessons || {};
         const keys = Array.isArray(l) ? l.map(x => x.id) : Object.keys(l);
@@ -423,7 +436,7 @@ case "$cmd" in
         ai_catalog: path.join(home, "Code/ENTRY/AI/opencode-consol"),
         reports: path.join(root, "reports")
       };
-      const metaPath = path.join(root, "notifications/wakeup-meta.json");
+      const metaPath = path.join(paths.notificationsDir, "wakeup-meta.json");
       const prev = fs.existsSync(metaPath) ? JSON.parse(fs.readFileSync(metaPath, "utf8")) : {};
       const curr = {}, changed = [];
       for (const [k, d] of Object.entries(dirs)) {
@@ -432,11 +445,24 @@ case "$cmd" in
         curr[k] = mtimeMs;
         if (prev[k] !== mtimeMs) changed.push(`${k}(${new Date(mtimeMs).toISOString().slice(11,19)}Z)`);
       }
-      fs.mkdirSync(path.dirname(metaPath), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(metaPath, JSON.stringify(curr, null, 2) + "\n", { mode: 0o600 });
+      const metaPayload = JSON.stringify(curr, null, 2) + "\n";
+      if (paths.layout === "canonical") {
+        const verified = resolveVerifiedCanonicalContext({ stateRoot: root });
+        updateBaselineAtomic({
+          stateRoot: root,
+          witnessRoot: verified.witnessRoot,
+          verifiedManifest: verified.verifiedManifest,
+          canonicalRel: "active/notifications/wakeup-meta.json",
+          legacyRel: "notifications/wakeup-meta.json",
+          content: metaPayload
+        });
+      } else {
+        fs.mkdirSync(path.dirname(metaPath), { recursive: true, mode: 0o700 });
+        fs.writeFileSync(metaPath, metaPayload, { mode: 0o600 });
+      }
       console.log("cli_meta_changed:", changed.length ? changed.join(", ") : "none");
       // Latest Session Handoff Card (zero-LLM cross-session continuity)
-      const hDir = path.join(root, "handoffs");
+      const hDir = paths.handoffsDir;
       if (fs.existsSync(hDir)) {
         let latestH = null;
         for (const f of fs.readdirSync(hDir).filter(x => x.endsWith(".md"))) {

@@ -9,6 +9,7 @@
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { statePaths } from './swarm-state-paths.mjs'
+import { appendBaselineOnlyDurable, resolveVerifiedCanonicalContext } from './swarm-state-dual-resolver.mjs'
 import { translationUsageStats } from '../apps/api/src/toolchain/dispatch/translation-registry.js'
 import { aggregateRelayTelemetry } from './swarm-measure.mjs'
 import { evaluateProgressiveLoop, PROGRESSIVE_LOOP_SCHEMA } from '../apps/api/src/toolchain/dispatch/progressive-loop.js'
@@ -60,7 +61,7 @@ if (isMain) {
   if (apply) {
     try {
       const { backupRegistries } = await import('./swarm-backup.mjs')
-      improveLeaseBackup = backupRegistries({ stateDir: paths.root })
+      improveLeaseBackup = await backupRegistries({ stateDir: paths.root })
     } catch { /* best-effort pre-mutation snapshot */ }
   }
   const usage = translationUsageStats(null, { env })
@@ -82,9 +83,25 @@ if (isMain) {
   result.mode = apply ? 'apply' : 'dry-run'
 
   if (apply && result.lessons.length > 0) {
-    appendFileSync(join(paths.lessonsDir, 'decision-lessons.jsonl'),
-      result.lessons.map((l) => JSON.stringify({ lessonId: l.id, category: 'loop-improve', text: l.text, recordedAt: result.evaluatedAt })).join('\n') + '\n',
-      { mode: 0o600 })
+    const lessonRecords = result.lessons.map((l) => ({
+      lessonId: l.id, category: 'loop-improve', text: l.text, recordedAt: result.evaluatedAt
+    }))
+    if (paths.layout === 'canonical') {
+      const verified = resolveVerifiedCanonicalContext({ stateRoot: paths.root })
+      for (const record of lessonRecords) {
+        appendBaselineOnlyDurable({
+          stateRoot: paths.root,
+          witnessRoot: verified.witnessRoot,
+          verifiedManifest: verified.verifiedManifest,
+          canonicalRel: 'active/lessons/decision-lessons.jsonl',
+          record
+        })
+      }
+    } else {
+      appendFileSync(join(paths.lessonsDir, 'decision-lessons.jsonl'),
+        lessonRecords.map((record) => JSON.stringify(record)).join('\\n') + '\\n',
+        { mode: 0o600 })
+    }
   }
 
   process.stdout.write(`${JSON.stringify({ ok: true, schema: PROGRESSIVE_LOOP_SCHEMA, ...result })}\n`)

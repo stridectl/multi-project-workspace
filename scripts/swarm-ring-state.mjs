@@ -13,9 +13,10 @@
  * can resolve it.
  */
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { protectedWriteFile } from '../apps/api/src/toolchain/dispatch/mutation-guard.js'
 import { statePaths } from './swarm-state-paths.mjs'
+import { resolveVerifiedCanonicalContext, updateBaselineAtomic } from './swarm-state-dual-resolver.mjs'
 
 export const RING_STATE_SCHEMA = 'ring-state/v1'
 /** #227: the relay ring ledger dir resolves through the single state-root contract
@@ -178,7 +179,20 @@ export function writeRingState(dir, state, { expectedGeneration = null } = {}) {
       throw new Error(`ring_state_generation_conflict:runId=${state.runId},diskRunId=${existing.runId},diskGen=${diskGen},nextGen=${nextGen}`)
     }
   }
-  return protectedWriteFile(ringStatePath(dir), `${JSON.stringify(state, null, 2)}\n`)
+  const paths = statePaths()
+  const payload = JSON.stringify(state, null, 2) + '\n'
+  if (paths.layout === 'canonical' && resolve(dir) === resolve(paths.relayDir)) {
+    const verified = resolveVerifiedCanonicalContext({ stateRoot: paths.root })
+    return updateBaselineAtomic({
+      stateRoot: paths.root,
+      witnessRoot: verified.witnessRoot,
+      verifiedManifest: verified.verifiedManifest,
+      canonicalRel: 'active/relay/ring-state.json',
+      legacyRel: 'relay/ring-state.json',
+      content: payload
+    })
+  }
+  return protectedWriteFile(ringStatePath(dir), payload)
 }
 
 /** Roster slot key for a zero-based window index. */

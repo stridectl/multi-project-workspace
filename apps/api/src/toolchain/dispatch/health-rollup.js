@@ -49,9 +49,9 @@ function counterFromEvents(events, needles) {
   return events.filter((e) => needles.some((n) => String(e?.event || '').includes(n))).length
 }
 
-function countQuarantineSnapshots(root, existsFn = existsSync, readdirFn = readdirSync) {
+function countQuarantineSnapshots(paths, existsFn = existsSync, readdirFn = readdirSync) {
   let count = 0
-  for (const dir of [join(root, 'repo-checkpoints', 'quarantine'), join(root, 'quarantine')]) {
+  for (const dir of [join(paths.repoCheckpointsDir, 'quarantine'), paths.quarantineDir]) {
     if (!existsFn(dir)) continue
     try {
       for (const stamp of readdirFn(dir)) {
@@ -110,7 +110,7 @@ export function computeHealthRollup({
     if (model) modelTally[String(model)] = (modelTally[String(model)] || 0) + 1
   }
 
-  const quarantined = countQuarantineSnapshots(paths.root, existsFn, readdirFn)
+  const quarantined = countQuarantineSnapshots(paths, existsFn, readdirFn)
 
   return {
     schema: 'swarm-health-rollup/v1',

@@ -7,7 +7,17 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { resolveStateRoot } from './swarm-state-paths.mjs'
+import { resolveStateRoot, statePaths } from './swarm-state-paths.mjs'
+import {
+  createCanonicalOnlyAtomic,
+  deleteCanonicalOnlyAtomic,
+  resolveVerifiedCanonicalContext,
+  sha256Buffer,
+  updateCanonicalOnlyAtomic,
+  updateBaselineAtomic
+} from './swarm-state-dual-resolver.mjs'
+import { readFileSync } from 'node:fs'
+import { reclaimExpiredOrchestratorLock } from './swarm-orchestrator-lock.mjs'
 
 function writeFileAtomic(filePath, content) {
   const tmp = `${filePath}.tmp-${process.pid}-${randomUUID()}`
@@ -37,17 +47,76 @@ function readJsonSafe(filePath) {
 }
 
 export function getLifecyclePaths(stateRoot = resolveStateRoot()) {
-  const overnightDir = path.join(stateRoot, 'overnight')
+  const paths = statePaths({ ...process.env, SWARM_STATE_DIR: stateRoot })
+  const canonical = paths.layout === 'canonical'
   return {
-    stateRoot,
-    overnightDir,
-    stopFile: path.join(overnightDir, 'STOP_SWARM'),
-    checkpointFile: path.join(overnightDir, 'stop-checkpoint.json'),
-    lockFiles: [
-      path.join(overnightDir, 'relay-lock.json'),
-      path.join(overnightDir, 'overnight-lock.json'),
-    ],
+    stateRoot: paths.root,
+    layout: paths.layout,
+    overnightDir: paths.overnightDir,
+    stopFile: paths.stopSwitchPath,
+    checkpointFile: path.join(paths.overnightDir, 'stop-checkpoint.json'),
+    lockFiles: canonical
+      ? [
+          path.join(paths.orchestratorLockDir, 'orchestrator.lock.json'),
+          path.join(paths.orchestratorLockDir, 'relay-ring.lock.json'),
+          path.join(paths.quotaLedgerDir, 'quota-ledger.lock.json')
+        ]
+      : [
+          path.join(paths.overnightDir, 'relay-lock.json'),
+          path.join(paths.overnightDir, 'overnight-lock.json')
+        ]
   }
+}
+
+function writeCanonicalStopFile(paths, content) {
+  const verified = resolveVerifiedCanonicalContext({ stateRoot: paths.stateRoot })
+  const canonicalRel = 'ledger/STOP_SWARM'
+  if (fs.existsSync(paths.stopFile)) {
+    return updateCanonicalOnlyAtomic({
+      stateRoot: paths.stateRoot,
+      witnessRoot: verified.witnessRoot,
+      verifiedManifest: verified.verifiedManifest,
+      canonicalRel,
+      content,
+      expectedSha256: sha256Buffer(readFileSync(paths.stopFile))
+    })
+  }
+  return createCanonicalOnlyAtomic({
+    stateRoot: paths.stateRoot,
+    witnessRoot: verified.witnessRoot,
+    verifiedManifest: verified.verifiedManifest,
+    canonicalRel,
+    content
+  })
+}
+
+function deleteCanonicalStopFile(paths) {
+  if (!fs.existsSync(paths.stopFile)) return false
+  const verified = resolveVerifiedCanonicalContext({ stateRoot: paths.stateRoot })
+  deleteCanonicalOnlyAtomic({
+    stateRoot: paths.stateRoot,
+    witnessRoot: verified.witnessRoot,
+    verifiedManifest: verified.verifiedManifest,
+    canonicalRel: 'ledger/STOP_SWARM',
+    expectedSha256: sha256Buffer(readFileSync(paths.stopFile))
+  })
+  return true
+}
+
+function writeCheckpoint(paths, checkpoint) {
+  const payload = JSON.stringify(checkpoint, null, 2) + '\n'
+  if (paths.layout === 'canonical') {
+    const verified = resolveVerifiedCanonicalContext({ stateRoot: paths.stateRoot })
+    return updateBaselineAtomic({
+      stateRoot: paths.stateRoot,
+      witnessRoot: verified.witnessRoot,
+      verifiedManifest: verified.verifiedManifest,
+      canonicalRel: 'active/overnight/stop-checkpoint.json',
+      legacyRel: 'overnight/stop-checkpoint.json',
+      content: payload
+    })
+  }
+  return writeFileAtomic(paths.checkpointFile, payload)
 }
 
 export function inspectLocks(lockFiles) {
@@ -77,10 +146,9 @@ export async function gracefulStop({
   fs.mkdirSync(paths.overnightDir, { recursive: true })
 
   const stoppedAt = new Date().toISOString()
-  writeFileAtomic(
-    paths.stopFile,
-    `stopped_at=${stoppedAt}\ndrain_sec=${clampedDrainSec}\nreason=${reason}\npid=${process.pid}\nmode=durable_operator_pause\n`
-  )
+  const stopPayload = 'stopped_at=' + stoppedAt + '\ndrain_sec=' + clampedDrainSec + '\nreason=' + reason + '\npid=' + process.pid + '\nmode=durable_operator_pause\n'
+  if (paths.layout === 'canonical') writeCanonicalStopFile(paths, stopPayload)
+  else writeFileAtomic(paths.stopFile, stopPayload)
 
   const startedMs = Date.now()
   const deadlineMs = startedMs + clampedDrainSec * 1000
@@ -105,8 +173,7 @@ export async function gracefulStop({
     resumedAt: null,
     resumedMode: null,
   }
-
-  writeFileAtomic(paths.checkpointFile, JSON.stringify(checkpoint, null, 2) + '\n')
+  writeCheckpoint(paths, checkpoint)
   return {
     ok: true,
     stopFile: paths.stopFile,
@@ -121,16 +188,26 @@ export function reconcileResume({
 } = {}) {
   const paths = getLifecyclePaths(stateRoot)
   const hadStopFile = fs.existsSync(paths.stopFile)
-  if (hadStopFile) fs.rmSync(paths.stopFile, { force: true })
+  if (hadStopFile) {
+    if (paths.layout === 'canonical') deleteCanonicalStopFile(paths)
+    else fs.rmSync(paths.stopFile, { force: true })
+  }
 
   const lockState = inspectLocks(paths.lockFiles)
   const cleanedLocks = []
-  for (const s of lockState.stale) {
+  for (const stale of lockState.stale) {
     try {
-      fs.rmSync(s.file, { force: true })
-      cleanedLocks.push(path.basename(s.file))
+      if (paths.layout === 'canonical') {
+        const resource = path.basename(stale.file).replace('.lock.json', '')
+        const stateDir = resource === 'quota-ledger' ? path.join(paths.stateRoot, 'ledger', 'overnight') : paths.stateRoot
+        const reclaimed = reclaimExpiredOrchestratorLock({ stateDir, resource })
+        if (reclaimed.ok && reclaimed.reclaimed) cleanedLocks.push(path.basename(stale.file))
+      } else {
+        fs.rmSync(stale.file, { force: true })
+        cleanedLocks.push(path.basename(stale.file))
+      }
     } catch {
-      // best effort
+      // best effort; canonical lock reclamation remains expiry- and PID-fenced
     }
   }
 
@@ -146,7 +223,7 @@ export function reconcileResume({
       cleanedLocksOnResume: cleanedLocks,
     }
     fs.mkdirSync(paths.overnightDir, { recursive: true })
-    fs.writeFileSync(paths.checkpointFile, JSON.stringify(updated, null, 2) + '\n', 'utf8')
+    writeCheckpoint(paths, updated)
   }
 
   return {

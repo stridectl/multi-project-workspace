@@ -10,7 +10,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { resolveStateRoot } from './swarm-state-paths.mjs'
+import { resolveStateRoot, statePaths } from './swarm-state-paths.mjs'
 import {
   buildReadOnlyAskCommand,
   grepAllSessionTranscripts,
@@ -218,7 +218,7 @@ if (mode === 'grep') {
 
 if (mode === 'llm') {
   const stateRoot = resolveStateRoot()
-  const stateDir = flag('--state-dir', join(stateRoot, 'overnight'))
+  const stateDir = flag('--state-dir', statePaths().quotaLedgerDir)
   const pool = flag('--pool', cli === 'agy' ? 'agy-gemini' : cli)
   const cap = checkPoolFiveHourAdmission(stateDir, pool)
   if (!cap.admitted) {

@@ -50,7 +50,7 @@ export function buildRelayQuotaSummary({
   nowMs = Date.now(),
   maxPools = 4
 } = {}) {
-  const dir = stateDir || statePaths().overnightDir
+  const dir = stateDir || statePaths().quotaLedgerDir
 
   const entries = Object.values(budgets).map((b) => {
     const callsInWindow = typeof countCalls === 'function'
@@ -138,7 +138,8 @@ async function main() {
   const argv = process.argv.slice(2)
   const allowConserve = argv.includes('--allow-conserve')
   const json = argv.includes('--json')
-  const stateRoot = statePaths().root
+  const paths = statePaths()
+  const stateRoot = paths.root
 
   let summary
   try {
@@ -152,11 +153,11 @@ async function main() {
     }
     const statusInfo = readLiveSqliteQuota()
     const budgets = loadPoolBudgets({
-      countCalls: (pool) => countPoolCallsInWindow(join(stateRoot, 'overnight'), pool),
+      countCalls: (pool) => countPoolCallsInWindow(paths.quotaLedgerDir, pool),
       quota: statusInfo.quota,
       conservePools: statusInfo.conservePools
     })
-    summary = buildRelayQuotaSummary({ stateDir: join(stateRoot, 'overnight'), allowConserve, statusInfo, budgets })
+    summary = buildRelayQuotaSummary({ stateDir: paths.quotaLedgerDir, allowConserve, statusInfo, budgets })
   } catch (err) {
     summary = { ok: false, error: err.message, headline: 'relay_quota: unavailable (quota store unreadable)', top: [] }
   }

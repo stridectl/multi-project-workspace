@@ -8,7 +8,7 @@
  *
  * `reclaim` applies the same rule as automatic reclamation (expired AND dead holder
  * PID). A live holder is never preempted: the command exits 2 with the reason instead.
- * Default state dir: ~/.local/state/curl-ai-bridge/overnight
+ * Default state dir: statePaths().quotaLedgerDir
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -23,7 +23,7 @@ const KNOWN_RESOURCES = ['orchestrator', 'relay-ring', 'quota-ledger']
 
 function parseArgs(argv) {
   const [command, ...rest] = argv
-  const options = { command, stateDir: statePaths().overnightDir, resource: null }
+  const options = { command, stateDir: statePaths().quotaLedgerDir, resource: null }
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i]
     if (a === '--state-dir') options.stateDir = rest[++i]

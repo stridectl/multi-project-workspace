@@ -18,8 +18,16 @@
  *   - Release is idempotent and owner-checked (runId + generation + pid).
  */
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync, appendFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { appendLifecycleTransition } from '../apps/api/src/toolchain/dispatch/lifecycle-audit.js'
+import { statePaths, resolveStateRootForPath } from './swarm-state-paths.mjs'
+import {
+  createCanonicalOnlyAtomic,
+  deleteCanonicalOnlyAtomic,
+  resolveVerifiedCanonicalContext,
+  sha256Buffer,
+  updateCanonicalOnlyAtomic
+} from './swarm-state-dual-resolver.mjs'
 
 export const ORCHESTRATOR_LOCK_SCHEMA = 'orchestrator-lock/v1'
 export const DEFAULT_ORCHESTRATOR_LOCK_TTL_MS = 30 * 60 * 1000
@@ -39,11 +47,52 @@ function auditRefusal(auditDir, event) {
  * callers are unaffected; shared resources (quota ledger, queue) get their own
  * name so unrelated modes never block each other.
  */
-export function orchestratorLockPath(stateDir, { resource = DEFAULT_ORCHESTRATOR_RESOURCE } = {}) {
+function lockStorageContext(stateDir, resource) {
+  const requested = resolve(String(stateDir))
+  const root = resolveStateRootForPath(requested, process.env)
+  const paths = statePaths({ ...process.env, SWARM_STATE_DIR: root })
+  const canonical = paths.layout === 'canonical'
   const name = String(resource || '').trim()
   if (!name) throw new Error('resource_required')
-  if (!/^[A-Za-z0-9._-]+$/.test(name)) throw new Error(`resource_name_invalid:${name}`)
-  return join(String(stateDir), `${name}.lock.json`)
+  if (!/^[A-Za-z0-9._-]+$/.test(name)) throw new Error('resource_name_invalid:' + name)
+  if (!canonical) {
+    return { canonical: false, root, paths, path: join(String(stateDir), name + '.lock.json'), canonicalRel: null }
+  }
+  const dir = name === 'quota-ledger' ? paths.quotaLedgerDir : paths.orchestratorLockDir
+  const path = join(dir, name + '.lock.json')
+  return { canonical: true, root, paths, path, canonicalRel: relative(root, path).split(String.fromCharCode(92)).join('/') }
+}
+
+export function orchestratorLockPath(stateDir, { resource = DEFAULT_ORCHESTRATOR_RESOURCE } = {}) {
+  return lockStorageContext(stateDir, resource).path
+}
+
+function writeCanonicalLock(stateDir, resource, payload, expectedSha256 = null) {
+  const storage = lockStorageContext(stateDir, resource)
+  const context = resolveVerifiedCanonicalContext({ stateRoot: storage.root })
+  if (expectedSha256) {
+    return updateCanonicalOnlyAtomic({
+      stateRoot: storage.root, witnessRoot: context.witnessRoot,
+      verifiedManifest: context.verifiedManifest, canonicalRel: storage.canonicalRel,
+      content: payload, expectedSha256
+    })
+  }
+  return createCanonicalOnlyAtomic({
+    stateRoot: storage.root, witnessRoot: context.witnessRoot,
+    verifiedManifest: context.verifiedManifest, canonicalRel: storage.canonicalRel,
+    content: payload
+  })
+}
+
+function deleteCanonicalLock(stateDir, resource, targetPath) {
+  const storage = lockStorageContext(stateDir, resource)
+  const context = resolveVerifiedCanonicalContext({ stateRoot: storage.root })
+  const current = readFileSync(targetPath)
+  return deleteCanonicalOnlyAtomic({
+    stateRoot: storage.root, witnessRoot: context.witnessRoot,
+    verifiedManifest: context.verifiedManifest, canonicalRel: storage.canonicalRel,
+    expectedSha256: sha256Buffer(current)
+  })
 }
 
 function parseLock(text) {
@@ -143,7 +192,9 @@ export function acquireOrchestratorLock({
 
   try {
     // Atomic claim: exclusive create fails with EEXIST when a lock already exists.
-    writeFn(path, serialize(fresh()), { encoding: 'utf8', flag: 'wx', mode: 0o600 })
+    const payload = serialize(fresh())
+    if (lockStorageContext(stateDir, resource).canonical) writeCanonicalLock(stateDir, resource, payload)
+    else writeFn(path, payload, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
     return { ok: true, lock: readOrchestratorLock(path, { readFileSync: readFn }), path }
   } catch (err) {
     if (err?.code !== 'EEXIST') throw err
@@ -153,7 +204,9 @@ export function acquireOrchestratorLock({
   if (!existing) {
     // Vanished between EEXIST and read: one retry, then fail closed.
     try {
-      writeFn(path, serialize(fresh()), { encoding: 'utf8', flag: 'wx', mode: 0o600 })
+      const payload = serialize(fresh())
+      if (lockStorageContext(stateDir, resource).canonical) writeCanonicalLock(stateDir, resource, payload)
+      else writeFn(path, payload, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
       return { ok: true, lock: readOrchestratorLock(path, { readFileSync: readFn }), path }
     } catch (err2) {
       if (err2?.code !== 'EEXIST') throw err2
@@ -165,13 +218,14 @@ export function acquireOrchestratorLock({
   if (!expired || pidAlive(existing.pid, killFn)) return refuse(existing)
 
   // Expired AND the holder is gone: reclaim, bumping the generation.
-  try {
-    unlinkFn(path)
-  } catch (err) {
-    if (err?.code !== 'ENOENT') throw err
+  if (lockStorageContext(stateDir, resource).canonical) deleteCanonicalLock(stateDir, resource, path)
+  else {
+    try { unlinkFn(path) } catch (err) { if (err?.code !== 'ENOENT') throw err }
   }
   const next = { ...fresh(), generation: Number(existing.generation || 0) + 1 }
-  writeFn(path, serialize(next), { encoding: 'utf8', flag: 'wx', mode: 0o600 })
+  const payload = serialize(next)
+  if (lockStorageContext(stateDir, resource).canonical) writeCanonicalLock(stateDir, resource, payload)
+  else writeFn(path, payload, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
   return { ok: true, lock: readOrchestratorLock(path, { readFileSync: readFn }), path, reclaimedFrom: existing }
 }
 
@@ -198,10 +252,9 @@ export function releaseOrchestratorLock({
   ) {
     return { ok: false, released: false, reason: 'lock_owner_mismatch', lockPath: path, holder: existing.runId }
   }
-  try {
-    unlinkFn(path)
-  } catch (err) {
-    if (err?.code !== 'ENOENT') throw err
+  if (lockStorageContext(stateDir, resource).canonical) deleteCanonicalLock(stateDir, resource, path)
+  else {
+    try { unlinkFn(path) } catch (err) { if (err?.code !== 'ENOENT') throw err }
   }
   return { ok: true, released: true, lockPath: path }
 }
@@ -237,31 +290,26 @@ export function renewOrchestratorLock({
     expiresAtMs: nowMs + Number(ttlMs),
     renewedAt: new Date(nowMs).toISOString()
   }
-  writeFn(path, serialize(renewed), { encoding: 'utf8', mode: 0o600 })
+  const payload = serialize(renewed)
+  if (lockStorageContext(stateDir, resource).canonical) {
+    writeCanonicalLock(stateDir, resource, payload, sha256Buffer(readFileSync(path)))
+  } else {
+    writeFn(path, payload, { encoding: 'utf8', mode: 0o600 })
+  }
   return { ok: true, lock: readOrchestratorLock(path, { readFileSync: readFn }), lockPath: path }
 }
 
 /** Audit line for an operator/automatic reclaim; best-effort, never blocks the reclaim. */
 function appendReclaimAudit(stateDir, reclaimedFrom) {
-  try {
-    const path = join(String(stateDir), 'lifecycle-transitions.jsonl')
-    const line = `${JSON.stringify({
-      event: 'lease_reclaimed_split_brain_guard',
-      holder: reclaimedFrom?.holder ?? null,
-      runId: reclaimedFrom?.runId ?? null,
-      generation: reclaimedFrom?.generation ?? null,
-      pid: reclaimedFrom?.pid ?? null,
-      at: new Date().toISOString()
-    })}\n`
-    appendFileSync(path, line, { encoding: 'utf8', mode: 0o600 })
-  } catch { /* audit is observational; a failed append must not strand the lease */ }
+  appendLifecycleTransition(stateDir, {
+    event: 'lease_reclaimed_split_brain_guard',
+    holder: reclaimedFrom?.holder ?? null,
+    runId: reclaimedFrom?.runId ?? null,
+    generation: reclaimedFrom?.generation ?? null,
+    pid: reclaimedFrom?.pid ?? null
+  })
 }
 
-/**
- * Operator-facing reclaim (#209, case-swarm-lease-lifecycle). Applies exactly the same
- * rule as automatic reclamation — expired AND dead holder PID — so a live process is
- * never preempted by an operator action. Use this instead of unlinking a lock by hand.
- */
 export function reclaimExpiredOrchestratorLock({
   stateDir,
   resource = DEFAULT_ORCHESTRATOR_RESOURCE,
@@ -281,10 +329,9 @@ export function reclaimExpiredOrchestratorLock({
   if (!expired) return { ok: false, reclaimed: false, reason: 'lease_not_expired', lockPath: path, holder: existing.runId, expiresAt: existing.expiresAt }
   if (pidAlive(existing.pid, killFn)) return { ok: false, reclaimed: false, reason: 'holder_pid_alive', lockPath: path, holder: existing.runId, pid: existing.pid }
 
-  try {
-    unlinkFn(path)
-  } catch (err) {
-    if (err?.code !== 'ENOENT') throw err
+  if (lockStorageContext(stateDir, resource).canonical) deleteCanonicalLock(stateDir, resource, path)
+  else {
+    try { unlinkFn(path) } catch (err) { if (err?.code !== 'ENOENT') throw err }
   }
   appendReclaimAudit(stateDir, existing)
   return { ok: true, reclaimed: true, lockPath: path, reclaimedFrom: existing }

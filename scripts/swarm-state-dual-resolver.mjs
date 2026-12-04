@@ -19,8 +19,10 @@ import {
   fstatSync,
   fsyncSync,
   linkSync,
+  lstatSync,
   openSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   unlinkSync,
   writeFileSync
@@ -107,8 +109,298 @@ export function normalizeBaselineManifest(manifest) {
   return { snapshot: Object.freeze(snapshot), digest }
 }
 
+
 export function computeManifestDigest(manifest) {
   return normalizeBaselineManifest(manifest).digest
+}
+
+// Capability objects returned by adaptMigrationManifestV1 are the only
+// admissible evidence for post-cutover canonical-only operations.
+const VERIFIED_V1_MANIFESTS = new WeakMap()
+const V1_COVERED_LEGACY_ROOTS = new Set(['queue', 'sessions', 'plans', 'overnight', 'relay', 'lifecycle-transitions.jsonl'])
+
+function compareCodePoints(a, b) {
+  const aa = Array.from(a, (c) => c.codePointAt(0))
+  const bb = Array.from(b, (c) => c.codePointAt(0))
+  for (let i = 0; i < Math.min(aa.length, bb.length); i++) {
+    if (aa[i] !== bb[i]) return aa[i] - bb[i]
+  }
+  return aa.length - bb.length
+}
+
+// Reproduce Python json.dumps string escaping (ensure_ascii=True).
+function pythonJsonString(value) {
+  const slash = String.fromCharCode(92)
+  const high = String.fromCharCode(65535)
+  const pattern = new RegExp('[' + String.fromCharCode(128) + '-' + high + ']', 'g')
+  return JSON.stringify(value).replace(pattern, (character) =>
+    slash + 'u' + character.charCodeAt(0).toString(16).padStart(4, '0'))
+}
+
+/** Exact CP-2 Python json.dumps(tuples) digest, including default comma-space separators. */
+export function computeMigrationManifestV1Digest(regularFiles) {
+  if (!Array.isArray(regularFiles)) {
+    throw new ResolverError('invalid_v1_manifest_entries', 'V1 regular files must be an array')
+  }
+  const tuples = regularFiles.map((entry) => {
+    if (!Array.isArray(entry) || entry.length !== 2
+      || typeof entry[0] !== 'string' || typeof entry[1] !== 'string'
+      || !SHA256_RE.test(entry[1])) {
+      throw new ResolverError('invalid_v1_manifest_entries', 'Each V1 digest tuple must be [rel_path, sha256]')
+    }
+    assertSafeRelativePath(entry[0])
+    return [entry[0], entry[1]]
+  }).sort((a, b) => compareCodePoints(a[0], b[0]))
+  const serialized = '[' + tuples.map(([path, hash]) =>
+    '[' + pythonJsonString(path) + ', ' + pythonJsonString(hash) + ']').join(', ') + ']'
+  return createHash('sha256').update(serialized, 'utf8').digest('hex')
+}
+
+/**
+ * Verify a CP-2 V1 manifest and return an immutable capability. Its baseline
+ * map and typed symlink evidence are kept private in a WeakMap.
+ */
+export function adaptMigrationManifestV1(manifest) {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    throw new ResolverError('invalid_v1_manifest', 'V1 manifest must be an object')
+  }
+  if (manifest.schema_version !== '1.0.0'
+    || manifest.snapshot_scope !== 'partial_mutable_state_only'
+    || typeof manifest.operation_id !== 'string' || !UUID_RE.test(manifest.operation_id)
+    || !Array.isArray(manifest.entries) || !Array.isArray(manifest.excluded_paths)
+    || !Number.isInteger(manifest.file_count)
+    || typeof manifest.manifest_digest !== 'string' || !SHA256_RE.test(manifest.manifest_digest)) {
+    throw new ResolverError('invalid_v1_manifest', 'V1 manifest header failed schema validation')
+  }
+
+  const snapshot = Object.create(null)
+  const symlinks = Object.create(null)
+  const regularTuples = []
+  for (const entry of manifest.entries) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) || typeof entry.rel_path !== 'string') {
+      throw new ResolverError('invalid_v1_manifest_entry', 'Malformed V1 entry')
+    }
+    assertSafeRelativePath(entry.rel_path)
+    if (Object.hasOwn(snapshot, entry.rel_path) || Object.hasOwn(symlinks, entry.rel_path)) {
+      throw new ResolverError('duplicate_v1_manifest_path', 'Duplicate V1 path: ' + entry.rel_path)
+    }
+    if (entry.file_type === 'file') {
+      if (typeof entry.sha256 !== 'string' || !SHA256_RE.test(entry.sha256)) {
+        throw new ResolverError('invalid_v1_manifest_hash', 'Invalid regular-file hash: ' + entry.rel_path)
+      }
+      snapshot[entry.rel_path] = entry.sha256
+      regularTuples.push([entry.rel_path, entry.sha256])
+    } else if (entry.file_type === 'symlink') {
+      if (typeof entry.symlink_target !== 'string' || !entry.symlink_target
+        || entry.symlink_target.startsWith('/') || entry.symlink_target.startsWith(String.fromCharCode(92))) {
+        throw new ResolverError('invalid_v1_manifest_symlink', 'Invalid symlink target: ' + entry.rel_path)
+      }
+      if (assertSafeRelativePath(entry.symlink_target).length !== 1) {
+        throw new ResolverError('invalid_v1_manifest_symlink', 'Nested symlink target rejected: ' + entry.rel_path)
+      }
+      if (entry.rel_path !== 'sessions/agy-sessions.json' || entry.symlink_target !== 'swarm-sessions.json') {
+        throw new ResolverError('unapproved_v1_manifest_symlink', 'Only the approved AGY sessions alias is accepted')
+      }
+      symlinks[entry.rel_path] = entry.symlink_target
+    } else {
+      throw new ResolverError('invalid_v1_manifest_entry', 'Unsupported V1 file type at ' + entry.rel_path)
+    }
+  }
+
+  if (regularTuples.length !== manifest.file_count) {
+    throw new ResolverError('v1_manifest_file_count_mismatch', 'V1 regular-file count does not match file_count')
+  }
+  const digest = computeMigrationManifestV1Digest(regularTuples)
+  if (digest !== manifest.manifest_digest) {
+    throw new ResolverError('v1_manifest_digest_mismatch', 'Historical V1 manifest digest does not match')
+  }
+
+  const excludedRoots = new Set()
+  for (const excluded of manifest.excluded_paths) {
+    if (typeof excluded !== 'string' || !excluded.trim()) {
+      throw new ResolverError('invalid_v1_manifest_exclusion', 'V1 excluded_paths contains an invalid entry')
+    }
+    assertSafeRelativePath(excluded)
+    excludedRoots.add(excluded.split('/')[0])
+  }
+  const coveredRoots = new Set(regularTuples.map(([path]) => path.split('/')[0]))
+  for (const root of V1_COVERED_LEGACY_ROOTS) {
+    if (!coveredRoots.has(root)) {
+      throw new ResolverError('v1_manifest_coverage_unproven', 'V1 snapshot does not establish coverage for ' + root)
+    }
+  }
+  for (const root of excludedRoots) {
+    if (coveredRoots.has(root)) {
+      throw new ResolverError('v1_manifest_scope_conflict', 'Excluded root also contains entries: ' + root)
+    }
+  }
+
+  const normalized = normalizeBaselineManifest(snapshot)
+  const capability = Object.freeze({
+    schema: 'f4.migration-manifest-adapter/v1',
+    operation_id: manifest.operation_id,
+    manifest_digest: digest,
+    baseline_digest: normalized.digest,
+    regular_file_count: regularTuples.length,
+    symlink_count: Object.keys(symlinks).length,
+    entry_count: manifest.entries.length
+  })
+  VERIFIED_V1_MANIFESTS.set(capability, Object.freeze({
+    snapshot: normalized.snapshot,
+    symlinks: Object.freeze({ ...symlinks }),
+    excludedRoots: Object.freeze([...excludedRoots]),
+    coveredRoots: Object.freeze([...coveredRoots]),
+    rootFilesCovered: regularTuples.some(([path]) => !path.includes('/'))
+  }))
+  return capability
+}
+
+export function readAndAdaptMigrationManifestV1({ manifestRoot, manifestRel = 'pre-migration-manifest.json' } = {}) {
+  const loaded = readJsonAt(manifestRoot, manifestRel, 'invalid_v1_manifest')
+  if (!loaded.exists) throw new ResolverError('v1_manifest_missing', 'V1 manifest missing at ' + manifestRel)
+  return adaptMigrationManifestV1(loaded.data)
+}
+
+/** Load the immutable migration evidence required by explicit canonical opt-in. */
+export function resolveVerifiedCanonicalContext({ stateRoot, env = process.env } = {}) {
+  const manifestRoot = String(env.SWARM_MIGRATION_MANIFEST_ROOT || '').trim()
+  const witnessRoot = String(env.SWARM_MIGRATION_WITNESS_ROOT || manifestRoot).trim()
+  if (!manifestRoot || !witnessRoot) {
+    throw new ResolverError('canonical_migration_context_missing', 'SWARM_MIGRATION_MANIFEST_ROOT and SWARM_MIGRATION_WITNESS_ROOT are required')
+  }
+  const verifiedManifest = readAndAdaptMigrationManifestV1({ manifestRoot })
+  const authority = resolveAuthority({ stateRoot, witnessRoot })
+  if (authority.authority !== 'canonical') {
+    throw new ResolverError('canonical_authority_required', 'Marker and witness do not establish canonical authority')
+  }
+  getVerifiedV1Evidence(verifiedManifest, authority)
+  return Object.freeze({ stateRoot, witnessRoot, authority, verifiedManifest })
+}
+
+function getVerifiedV1Evidence(verifiedManifest, authority = null) {
+  const evidence = verifiedManifest && VERIFIED_V1_MANIFESTS.get(verifiedManifest)
+  if (!evidence) throw new ResolverError('unverified_v1_manifest', 'A verified V1 adapter capability is required')
+  if (authority && (authority.operation_id !== verifiedManifest.operation_id
+    || authority.manifest_digest !== verifiedManifest.manifest_digest)) {
+    throw new ResolverError('manifest_authority_mismatch', 'Verified V1 manifest does not match marker/witness authority')
+  }
+  return evidence
+}
+
+function canonicalCounterpart(canonicalRel) {
+  assertSafeRelativePath(canonicalRel)
+  if (canonicalRel === 'active/sessions/agy-sessions.json') {
+    throw new ResolverError('symlink_write_forbidden', 'Writes through the AGY compatibility alias are forbidden')
+  }
+  const prefixes = [
+    ['active/queue/active/', 'queue/active/'],
+    ['active/sessions/', 'sessions/'],
+    ['intake/plans/', 'plans/'],
+    ['intake/seeds/', 'queue/'],
+    ['ledger/overnight/', 'overnight/']
+  ]
+  for (const [canonicalPrefix, legacyPrefix] of prefixes) {
+    if (canonicalRel.startsWith(canonicalPrefix)) {
+      const tail = canonicalRel.slice(canonicalPrefix.length)
+      if (!tail) throw new ResolverError('canonical_path_invalid', 'Canonical target must name a file')
+      return legacyPrefix + tail
+    }
+  }
+  if (canonicalRel.startsWith('ledger/')) {
+    const tail = canonicalRel.slice('ledger/'.length)
+    if (!tail || tail.includes('/')) throw new ResolverError('canonical_path_invalid', 'Ledger root paths must be one level deep')
+    const exactLedgerCounterparts = {
+      'STOP_SWARM': 'overnight/STOP_SWARM',
+      'lifecycle-transitions.jsonl': 'lifecycle-transitions.jsonl',
+      'translation-usage.jsonl': 'translation-usage.jsonl',
+      'state-io-journal.jsonl': 'state-io-journal.jsonl',
+      'orchestrator.lock.json': 'orchestrator.lock.json',
+      'relay-ring.lock.json': 'relay/relay-ring.lock.json'
+    }
+    if (Object.hasOwn(exactLedgerCounterparts, tail)) return exactLedgerCounterparts[tail]
+    throw new ResolverError('canonical_namespace_not_allowlisted', 'Ledger root namespace rejected: ' + canonicalRel)
+  }
+  throw new ResolverError('canonical_namespace_not_allowlisted', 'Canonical-only namespace rejected: ' + canonicalRel)
+}
+
+export function classifyCanonicalPath({ verifiedManifest, canonicalRel }) {
+  const evidence = getVerifiedV1Evidence(verifiedManifest)
+  const legacyRel = canonicalCounterpart(canonicalRel)
+  const root = legacyRel.split('/')[0]
+  const rootFile = !legacyRel.includes('/')
+  if ((!rootFile && !evidence.coveredRoots.includes(root))
+    || (rootFile && !evidence.rootFilesCovered)
+    || evidence.excludedRoots.includes(root)) {
+    throw new ResolverError('legacy_absence_unproven', 'Snapshot coverage does not prove legacy counterpart: ' + legacyRel)
+  }
+  if (Object.hasOwn(evidence.symlinks, legacyRel)) {
+    throw new ResolverError('legacy_counterpart_is_symlink', 'Legacy counterpart is a symlink: ' + legacyRel)
+  }
+  return {
+    canonicalRel,
+    legacyRel,
+    classification: Object.hasOwn(evidence.snapshot, legacyRel) ? 'baseline_backed' : 'canonical_only'
+  }
+}
+
+function verifyCanonicalLegacyState({ stateRoot, canonicalRel, evidence, allowBaseline = false }) {
+  const legacyRel = canonicalCounterpart(canonicalRel)
+  const legacyRoot = legacyRel.split('/')[0]
+  const rootFile = !legacyRel.includes('/')
+  if ((!rootFile && !evidence.coveredRoots.includes(legacyRoot))
+    || (rootFile && !evidence.rootFilesCovered)
+    || evidence.excludedRoots.includes(legacyRoot)) {
+    throw new ResolverError('legacy_absence_unproven', 'Snapshot coverage does not prove legacy absence for ' + legacyRel)
+  }
+  const baseline = evidence.snapshot[legacyRel]
+  if (baseline !== undefined) {
+    if (!allowBaseline) throw new ResolverError('legacy_counterpart_in_baseline', 'Legacy counterpart is retained in V1 baseline: ' + legacyRel)
+    const current = readRegularFileAt(stateRoot, legacyRel)
+    if (!current.exists || sha256Buffer(current.buffer) !== baseline) {
+      throw new ResolverError('legacy_baseline_changed', 'Retained legacy baseline changed: ' + legacyRel)
+    }
+    return { legacyRel, baselineBacked: true }
+  }
+  if (Object.hasOwn(evidence.symlinks, legacyRel)) {
+    throw new ResolverError('legacy_counterpart_is_symlink', 'Legacy counterpart is a symlink: ' + legacyRel)
+  }
+  const current = readRegularFileAt(stateRoot, legacyRel)
+  if (current.exists) throw new ResolverError('legacy_counterpart_present', 'Legacy counterpart exists outside V1 baseline: ' + legacyRel)
+  return { legacyRel, baselineBacked: false }
+}
+
+/** Read the approved AGY alias without following arbitrary symlinks. */
+export function readApprovedSessionsAlias({ stateRoot, witnessRoot, verifiedManifest }) {
+  const authority = resolveAuthority({ stateRoot, witnessRoot })
+  if (authority.authority !== 'canonical') {
+    throw new ResolverError('canonical_authority_required', 'Sessions alias requires canonical authority')
+  }
+  const evidence = getVerifiedV1Evidence(verifiedManifest, authority)
+  const aliasRel = 'sessions/agy-sessions.json'
+  if (evidence.symlinks[aliasRel] !== 'swarm-sessions.json') {
+    throw new ResolverError('sessions_alias_not_in_baseline', 'Exact AGY alias is not recorded by verified V1 manifest')
+  }
+  const opened = openPinnedParentDir(stateRoot, aliasRel, { allowMissingParent: false })
+  try {
+    verifyPinnedDirIdentity({ rootDir: stateRoot, relPath: aliasRel, pinnedDirFd: opened.dirFd, phase: 'pre_commit' })
+    const linkPath = fdPath(opened.dirFd, opened.leaf)
+    const linkStat = lstatSync(linkPath)
+    if (!linkStat.isSymbolicLink() || readlinkSync(linkPath) !== 'swarm-sessions.json') {
+      throw new ResolverError('sessions_alias_target_mismatch', 'AGY alias does not match its approved relative target')
+    }
+    verifyPinnedDirIdentity({ rootDir: stateRoot, relPath: aliasRel, pinnedDirFd: opened.dirFd, phase: 'post_commit' })
+  } finally {
+    closeSync(opened.dirFd)
+  }
+  verifyCanonicalLegacyState({
+    stateRoot,
+    canonicalRel: 'active/sessions/swarm-sessions.json',
+    evidence,
+    allowBaseline: true
+  })
+  const target = readRegularFileAt(stateRoot, 'active/sessions/swarm-sessions.json')
+  if (!target.exists) throw new ResolverError('missing_canonical_after_cutover', 'Canonical sessions registry is missing')
+  return { authority: 'canonical', resolvedRel: 'active/sessions/swarm-sessions.json', data: JSON.parse(target.buffer.toString('utf8')) }
 }
 
 function openPinnedParentDir(rootDir, relPath, { allowMissingParent = false } = {}) {
@@ -502,19 +794,29 @@ export function writeCutoverMarkerAtomic(stateRoot, record, { journalRoot, journ
   }
 }
 
-function verifyPostCutoverBaseline({ stateRoot, legacyRel, baselineManifest, committedDigest }) {
-  if (!baselineManifest) {
-    throw new ResolverError(
-      'missing_baseline_manifest',
-      'Post-cutover operation requires verified baselineManifest bound to committed manifest_digest'
-    )
-  }
-  const { snapshot, digest } = normalizeBaselineManifest(baselineManifest)
-  if (digest !== committedDigest) {
-    throw new ResolverError(
-      'manifest_digest_mismatch',
-      'Supplied baselineManifest digest does not match committed marker/witness manifest_digest'
-    )
+function verifyPostCutoverBaseline({ stateRoot, legacyRel, baselineManifest, verifiedManifest = null, committedDigest, operationId = null }) {
+  let snapshot
+  if (verifiedManifest) {
+    const evidence = getVerifiedV1Evidence(verifiedManifest, {
+      operation_id: operationId,
+      manifest_digest: committedDigest
+    })
+    snapshot = evidence.snapshot
+  } else {
+    if (!baselineManifest) {
+      throw new ResolverError(
+        'missing_baseline_manifest',
+        'Post-cutover operation requires an adapted V1 manifest or legacy baselineManifest'
+      )
+    }
+    const normalized = normalizeBaselineManifest(baselineManifest)
+    if (normalized.digest !== committedDigest) {
+      throw new ResolverError(
+        'manifest_digest_mismatch',
+        'Supplied baselineManifest digest does not match committed marker/witness manifest_digest'
+      )
+    }
+    snapshot = normalized.snapshot
   }
   if (!Object.hasOwn(snapshot, legacyRel)) {
     throw new ResolverError(
@@ -549,6 +851,7 @@ function resolveAndReadInternal({
   witnessRel = DEFAULT_WITNESS_REL,
   witnessPath = null,
   baselineManifest = null,
+  verifiedManifest = null,
   onLog = null
 }) {
   assertSafeRelativePath(legacyRel)
@@ -565,8 +868,10 @@ function resolveAndReadInternal({
     }
     const legacyHash = sha256Buffer(legacyRes.buffer)
 
-    if (baselineManifest !== null) {
-      const { snapshot } = normalizeBaselineManifest(baselineManifest)
+    if (baselineManifest !== null || verifiedManifest !== null) {
+      const snapshot = verifiedManifest
+        ? getVerifiedV1Evidence(verifiedManifest).snapshot
+        : normalizeBaselineManifest(baselineManifest).snapshot
       if (!Object.hasOwn(snapshot, legacyRel)) {
         throw new ResolverError('baseline_entry_missing', `Baseline missing own entry for ${legacyRel}`)
       }
@@ -584,7 +889,11 @@ function resolveAndReadInternal({
     return { authority: 'legacy', resolvedRel: legacyRel, buffer: legacyRes.buffer }
   }
 
-  verifyPostCutoverBaseline({ stateRoot, legacyRel, baselineManifest, committedDigest: manifest_digest })
+  verifyPostCutoverBaseline({
+    stateRoot, legacyRel, baselineManifest, verifiedManifest,
+    committedDigest: manifest_digest,
+    operationId: resolveAuthority({ stateRoot, witnessRoot, witnessRel, witnessPath }).operation_id
+  })
 
   const canonicalRes = readRegularFileAt(stateRoot, canonicalRel)
   if (!canonicalRes.exists) {
@@ -621,6 +930,7 @@ export function writeDualAtomic({
   witnessRel = DEFAULT_WITNESS_REL,
   witnessPath = null,
   baselineManifest = null,
+  verifiedManifest = null,
   content,
   journalRoot,
   journalRel = DEFAULT_JOURNAL_REL,
@@ -639,7 +949,10 @@ export function writeDualAtomic({
   })
   const targetRel = authority === 'canonical' ? canonicalRel : legacyRel
   if (authority === 'canonical') {
-    verifyPostCutoverBaseline({ stateRoot, legacyRel, baselineManifest, committedDigest: manifest_digest })
+    verifyPostCutoverBaseline({
+      stateRoot, legacyRel, baselineManifest, verifiedManifest,
+      committedDigest: manifest_digest, operationId: cutoverOpId
+    })
   }
   const jOpts = { journalRoot, journalRel, operationId: operationId || cutoverOpId || 'unscoped' }
   const attemptId = randomBytes(16).toString('hex')
@@ -763,6 +1076,394 @@ export function writeDualAtomic({
   } finally {
     closeSync(dirFd)
   }
+}
+
+
+function baselineLegacyCounterpart(canonicalRel) {
+  assertSafeRelativePath(canonicalRel)
+  const mappings = [
+    ['active/queue/active/', 'queue/active/'],
+    ['active/sessions/', 'sessions/'],
+    ['active/overnight/', 'overnight/'],
+    ['active/relay/', 'relay/'],
+    ['active/lessons/', 'lessons/'],
+    ['active/handoffs/', 'handoffs/'],
+    ['active/notifications/', 'notifications/'],
+    ['active/repo-checkpoints/', 'repo-checkpoints/'],
+    ['active/workflows/', 'workflows/'],
+    ['active/identity/', 'identity/']
+  ]
+  for (const [canonicalPrefix, legacyPrefix] of mappings) {
+    if (canonicalRel.startsWith(canonicalPrefix)) {
+      const tail = canonicalRel.slice(canonicalPrefix.length)
+      if (!tail) throw new ResolverError('baseline_path_invalid', 'Baseline target must name a file')
+      return legacyPrefix + tail
+    }
+  }
+  if (canonicalRel === 'active/workspace-index.json') return 'workspace-index.json'
+  throw new ResolverError('baseline_namespace_not_allowlisted', 'Baseline-backed namespace rejected: ' + canonicalRel)
+}
+
+/** Update an existing migrated file outside the canonical-only creation allowlist. */
+export function updateBaselineAtomic({
+  stateRoot, witnessRoot, verifiedManifest, canonicalRel, legacyRel = null, content,
+  journalRoot = stateRoot, journalRel = 'ledger/state-io-journal.jsonl'
+}) {
+  const evidence = getVerifiedV1Evidence(verifiedManifest)
+  const mappedLegacyRel = baselineLegacyCounterpart(canonicalRel)
+  if (legacyRel !== null && legacyRel !== mappedLegacyRel) {
+    throw new ResolverError('baseline_mapping_mismatch', 'Requested legacy/canonical mapping does not match the layout registry')
+  }
+  const baseline = evidence.snapshot[mappedLegacyRel]
+  if (typeof baseline !== 'string' || !SHA256_RE.test(baseline)) {
+    throw new ResolverError('baseline_entry_missing', 'V1 manifest does not contain the baseline entry: ' + mappedLegacyRel)
+  }
+  const canonical = readRegularFileAt(stateRoot, canonicalRel)
+  if (!canonical.exists) {
+    throw new ResolverError('missing_canonical_after_cutover', 'Baseline-backed canonical file is missing: ' + canonicalRel)
+  }
+  return writeDualAtomic({
+    stateRoot, witnessRoot, verifiedManifest, canonicalRel,
+    legacyRel: mappedLegacyRel, content, journalRoot, journalRel
+  })
+}
+
+/** Append a baseline-backed JSONL record only to its canonical copy. */
+export function appendBaselineOnlyDurable({
+  stateRoot, witnessRoot, verifiedManifest, canonicalRel, record, journalRoot = stateRoot
+}) {
+  const authority = resolveAuthority({ stateRoot, witnessRoot })
+  if (authority.authority !== 'canonical') {
+    throw new ResolverError('canonical_authority_required', 'Baseline append requires committed canonical authority')
+  }
+  const evidence = getVerifiedV1Evidence(verifiedManifest, authority)
+  const legacyRel = baselineLegacyCounterpart(canonicalRel)
+  const expectedLegacyHash = evidence.snapshot[legacyRel]
+  if (typeof expectedLegacyHash !== 'string' || !SHA256_RE.test(expectedLegacyHash)) {
+    throw new ResolverError('baseline_entry_missing', 'V1 manifest does not contain the append baseline: ' + legacyRel)
+  }
+  const legacy = readRegularFileAt(stateRoot, legacyRel)
+  if (!legacy.exists || sha256Buffer(legacy.buffer) !== expectedLegacyHash) {
+    throw new ResolverError('legacy_baseline_changed', 'Retained legacy append baseline changed: ' + legacyRel)
+  }
+  const canonical = readRegularFileAt(stateRoot, canonicalRel)
+  if (!canonical.exists) {
+    throw new ResolverError('missing_canonical_after_cutover', 'Baseline-backed canonical append target is missing: ' + canonicalRel)
+  }
+  const opened = openPinnedParentDir(stateRoot, canonicalRel, { allowMissingParent: false })
+  const dirFd = opened.dirFd
+  const target = fdPath(dirFd, opened.leaf)
+  const payload = Buffer.from(JSON.stringify(record) + '\n', 'utf8')
+  if (payload.length > 64 * 1024) {
+    closeSync(dirFd)
+    throw new ResolverError('append_record_too_large', 'Canonical JSONL records are limited to 64 KiB')
+  }
+  const attemptId = randomBytes(16).toString('hex')
+  let fd = null
+  let writeStarted = false
+  try {
+    appendCanonicalWriteJournal({
+      journalRoot, operationId: authority.operation_id, attemptId, stage: 'attempted',
+      targetRel: canonicalRel, expectedSha256: sha256Buffer(payload), commitState: 'attempting'
+    })
+    verifyPinnedDirIdentity({ rootDir: stateRoot, relPath: canonicalRel, pinnedDirFd: dirFd, phase: 'pre_commit' })
+    const latestLegacy = readRegularFileAt(stateRoot, legacyRel)
+    if (!latestLegacy.exists || sha256Buffer(latestLegacy.buffer) !== expectedLegacyHash) {
+      throw new ResolverError('legacy_baseline_changed', 'Retained legacy append baseline changed: ' + legacyRel)
+    }
+    fd = openSync(target, constants.O_WRONLY | constants.O_APPEND | (constants.O_NOFOLLOW || 0))
+    if (!fstatSync(fd).isFile()) throw new ResolverError('not_a_file', 'Expected regular file: ' + canonicalRel)
+    writeStarted = true
+    writeFileSync(fd, payload)
+    fsyncSync(fd)
+    closeSync(fd); fd = null
+    fsyncSync(dirFd)
+    verifyPinnedDirIdentity({ rootDir: stateRoot, relPath: canonicalRel, pinnedDirFd: dirFd, phase: 'post_commit' })
+    appendCanonicalWriteJournal({
+      journalRoot, operationId: authority.operation_id, attemptId, stage: 'committed',
+      targetRel: canonicalRel, expectedSha256: sha256Buffer(payload), commitState: 'committed'
+    })
+    return { authority: 'canonical', targetRel: canonicalRel, attemptId, legacyRel, baselineBacked: true }
+  } catch (err) {
+    if (fd !== null) try { closeSync(fd) } catch {}
+    const code = err instanceof ResolverError ? err.code : err?.code || 'io_error'
+    try {
+      appendCanonicalWriteJournal({
+        journalRoot, operationId: authority.operation_id, attemptId,
+        stage: writeStarted ? 'commit_uncertain' : 'failed_pre_commit',
+        targetRel: canonicalRel, expectedSha256: sha256Buffer(payload),
+        commitState: writeStarted ? 'commit_uncertain' : 'not_committed', errorCode: code
+      })
+    } catch {}
+    if (writeStarted) throw new ResolverError('commit_uncertain_io_error', err.message, {
+      attempt_id: attemptId, target_rel: canonicalRel, retry_safe: false
+    })
+    if (err instanceof ResolverError) throw err
+    throw new ResolverError('io_error', err.message, { attempt_id: attemptId, retry_safe: true })
+  } finally {
+    closeSync(dirFd)
+  }
+}
+
+function appendCanonicalWriteJournal({ journalRoot, operationId, attemptId, stage, targetRel, expectedSha256, commitState, errorCode = null }) {
+  appendDurableJournalEntry({
+    journalRoot,
+    journalRel: 'ledger/state-io-journal.jsonl',
+    operationId,
+    entry: {
+      attempt_id: attemptId,
+      stage,
+      target_rel: targetRel,
+      ...(expectedSha256 ? { expected_sha256: expectedSha256 } : {}),
+      commit_state: commitState,
+      retry_safe: stage === 'failed_pre_commit',
+      ...(errorCode ? { error_code: errorCode } : {})
+    }
+  })
+}
+
+function canonicalWriteContext({ stateRoot, witnessRoot, verifiedManifest, canonicalRel, allowBaseline = false }) {
+  const authority = resolveAuthority({ stateRoot, witnessRoot })
+  if (authority.authority !== 'canonical') {
+    throw new ResolverError('canonical_authority_required', 'Canonical writes require committed canonical authority')
+  }
+  const evidence = getVerifiedV1Evidence(verifiedManifest, authority)
+  const legacy = verifyCanonicalLegacyState({ stateRoot, canonicalRel, evidence, allowBaseline })
+  return { authority, evidence, legacy }
+}
+
+/** Create a new canonical-only file with an atomic no-replace hard-link commit. */
+export function createCanonicalOnlyAtomic({
+  stateRoot, witnessRoot, verifiedManifest, canonicalRel, content, journalRoot = stateRoot
+}) {
+  const { authority } = canonicalWriteContext({ stateRoot, witnessRoot, verifiedManifest, canonicalRel })
+  const opened = openPinnedParentDir(stateRoot, canonicalRel, { allowMissingParent: false })
+  const dirFd = opened.dirFd
+  const leaf = opened.leaf
+  const pinned = fstatSync(dirFd)
+  const attemptId = randomBytes(16).toString('hex')
+  const tmpPath = fdPath(dirFd, leaf + '.tmp.' + process.pid + '.' + randomBytes(10).toString('hex'))
+  const targetPath = fdPath(dirFd, leaf)
+  const payload = Buffer.isBuffer(content) ? content : Buffer.from(String(content), 'utf8')
+  const digest = sha256Buffer(payload)
+  let fd = null
+  let commitStarted = false
+  try {
+    appendCanonicalWriteJournal({ journalRoot, operationId: authority.operation_id, attemptId, stage: 'attempted', targetRel: canonicalRel, expectedSha256: digest, commitState: 'attempting' })
+    fd = openSync(tmpPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW || 0), 0o600)
+    writeFileSync(fd, payload)
+    fsyncSync(fd)
+    closeSync(fd); fd = null
+    verifyPinnedDirIdentity({ rootDir: stateRoot, relPath: canonicalRel, pinnedDirFd: dirFd, phase: 'pre_commit' })
+    verifyCanonicalLegacyState({ stateRoot, canonicalRel, evidence: getVerifiedV1Evidence(verifiedManifest) })
+    try {
+      linkSync(tmpPath, targetPath)
+    } catch (error) {
+      if (error?.code === 'EEXIST') {
+        throw new ResolverError('canonical_target_exists', 'Canonical target already exists: ' + canonicalRel)
+      }
+      throw error
+    }
+    commitStarted = true
+    unlinkSync(tmpPath)
+    fsyncSync(dirFd)
+    verifyPinnedDirIdentity({ rootDir: stateRoot, relPath: canonicalRel, pinnedDirFd: dirFd, phase: 'post_commit' })
+    appendCanonicalWriteJournal({ journalRoot, operationId: authority.operation_id, attemptId, stage: 'committed', targetRel: canonicalRel, expectedSha256: digest, commitState: 'committed' })
+    return { authority: 'canonical', targetRel: canonicalRel, attemptId }
+  } catch (err) {
+    if (fd !== null) try { closeSync(fd) } catch {}
+    try { unlinkSync(tmpPath) } catch {}
+    const code = err instanceof ResolverError ? err.code : err?.code || 'io_error'
+    try {
+      appendCanonicalWriteJournal({ journalRoot, operationId: authority.operation_id, attemptId, stage: commitStarted ? 'commit_uncertain' : 'failed_pre_commit', targetRel: canonicalRel, expectedSha256: digest, commitState: commitStarted ? 'commit_uncertain' : 'not_committed', errorCode: code })
+    } catch {}
+    if (commitStarted) throw new ResolverError('commit_uncertain_io_error', err.message, { attempt_id: attemptId, target_rel: canonicalRel, retry_safe: false })
+    if (err instanceof ResolverError) throw err
+    throw new ResolverError('io_error', err.message, { attempt_id: attemptId, retry_safe: true })
+  } finally {
+    closeSync(dirFd)
+  }
+}
+
+/** Update a canonical-only file with hash-based compare-and-set. */
+export function updateCanonicalOnlyAtomic({
+  stateRoot, witnessRoot, verifiedManifest, canonicalRel, content, expectedSha256, journalRoot = stateRoot
+}) {
+  if (typeof expectedSha256 !== 'string' || !SHA256_RE.test(expectedSha256)) {
+    throw new ResolverError('expected_hash_required', 'Canonical update requires expectedSha256')
+  }
+  const { authority } = canonicalWriteContext({ stateRoot, witnessRoot, verifiedManifest, canonicalRel })
+  const opened = openPinnedParentDir(stateRoot, canonicalRel, { allowMissingParent: false })
+  const dirFd = opened.dirFd
+  const leaf = opened.leaf
+  const targetPath = fdPath(dirFd, leaf)
+  const pinned = fstatSync(dirFd)
+  const currentFd = openSync(targetPath, constants.O_RDONLY | (constants.O_NOFOLLOW || 0))
+  try {
+    if (!fstatSync(currentFd).isFile()) throw new ResolverError('not_a_file', 'Expected regular file: ' + canonicalRel)
+    if (sha256Buffer(readFileSync(currentFd)) !== expectedSha256) {
+      throw new ResolverError('canonical_revision_conflict', 'Canonical content changed: ' + canonicalRel)
+    }
+  } finally { closeSync(currentFd) }
+  const attemptId = randomBytes(16).toString('hex')
+  const tmpPath = fdPath(dirFd, leaf + '.tmp.' + process.pid + '.' + randomBytes(10).toString('hex'))
+  const payload = Buffer.isBuffer(content) ? content : Buffer.from(String(content), 'utf8')
+  const digest = sha256Buffer(payload)
+  let fd = null
+  let commitStarted = false
+  try {
+    appendCanonicalWriteJournal({ journalRoot, operationId: authority.operation_id, attemptId, stage: 'attempted', targetRel: canonicalRel, expectedSha256: digest, commitState: 'attempting' })
+    fd = openSync(tmpPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW || 0), 0o600)
+    writeFileSync(fd, payload)
+    fsyncSync(fd)
+    closeSync(fd); fd = null
+    verifyPinnedDirIdentity({ rootDir: stateRoot, relPath: canonicalRel, pinnedDirFd: dirFd, phase: 'pre_commit' })
+    verifyCanonicalLegacyState({ stateRoot, canonicalRel, evidence: getVerifiedV1Evidence(verifiedManifest) })
+    const confirmFd = openSync(targetPath, constants.O_RDONLY | (constants.O_NOFOLLOW || 0))
+    try {
+      if (sha256Buffer(readFileSync(confirmFd)) !== expectedSha256) {
+        throw new ResolverError('canonical_revision_conflict', 'Canonical content changed before update: ' + canonicalRel)
+      }
+    } finally { closeSync(confirmFd) }
+    commitStarted = true
+    renameSync(tmpPath, targetPath)
+    fsyncSync(dirFd)
+    verifyPinnedDirIdentity({ rootDir: stateRoot, relPath: canonicalRel, pinnedDirFd: dirFd, phase: 'post_commit' })
+    appendCanonicalWriteJournal({ journalRoot, operationId: authority.operation_id, attemptId, stage: 'committed', targetRel: canonicalRel, expectedSha256: digest, commitState: 'committed' })
+    return { authority: 'canonical', targetRel: canonicalRel, attemptId }
+  } catch (err) {
+    if (fd !== null) try { closeSync(fd) } catch {}
+    try { unlinkSync(tmpPath) } catch {}
+    const code = err instanceof ResolverError ? err.code : err?.code || 'io_error'
+    try {
+      appendCanonicalWriteJournal({ journalRoot, operationId: authority.operation_id, attemptId, stage: commitStarted ? 'commit_uncertain' : 'failed_pre_commit', targetRel: canonicalRel, expectedSha256: digest, commitState: commitStarted ? 'commit_uncertain' : 'not_committed', errorCode: code })
+    } catch {}
+    if (commitStarted) throw new ResolverError('commit_uncertain_io_error', err.message, { attempt_id: attemptId, target_rel: canonicalRel, retry_safe: false })
+    if (err instanceof ResolverError) throw err
+    throw new ResolverError('io_error', err.message, { attempt_id: attemptId, retry_safe: true })
+  } finally { closeSync(dirFd) }
+}
+
+/** Delete an ephemeral canonical-only file with owner-side hash CAS and durable journaling. */
+export function deleteCanonicalOnlyAtomic({
+  stateRoot, witnessRoot, verifiedManifest, canonicalRel, expectedSha256, journalRoot = stateRoot
+}) {
+  if (typeof expectedSha256 !== 'string' || !SHA256_RE.test(expectedSha256)) {
+    throw new ResolverError('expected_hash_required', 'Canonical delete requires expectedSha256')
+  }
+  const { authority } = canonicalWriteContext({ stateRoot, witnessRoot, verifiedManifest, canonicalRel })
+  const opened = openPinnedParentDir(stateRoot, canonicalRel, { allowMissingParent: false })
+  const dirFd = opened.dirFd
+  const targetPath = fdPath(dirFd, opened.leaf)
+  const pinned = fstatSync(dirFd)
+  const attemptId = randomBytes(16).toString('hex')
+  let commitStarted = false
+  try {
+    const currentFd = openSync(targetPath, constants.O_RDONLY | (constants.O_NOFOLLOW || 0))
+    try {
+      if (!fstatSync(currentFd).isFile()) throw new ResolverError('not_a_file', 'Expected regular file: ' + canonicalRel)
+      if (sha256Buffer(readFileSync(currentFd)) !== expectedSha256) {
+        throw new ResolverError('canonical_revision_conflict', 'Canonical content changed: ' + canonicalRel)
+      }
+    } finally { closeSync(currentFd) }
+    appendCanonicalWriteJournal({ journalRoot, operationId: authority.operation_id, attemptId, stage: 'attempted', targetRel: canonicalRel, expectedSha256, commitState: 'attempting' })
+    verifyPinnedDirIdentity({ rootDir: stateRoot, relPath: canonicalRel, pinnedDirFd: dirFd, phase: 'pre_commit' })
+    verifyCanonicalLegacyState({ stateRoot, canonicalRel, evidence: getVerifiedV1Evidence(verifiedManifest) })
+    const confirmFd = openSync(targetPath, constants.O_RDONLY | (constants.O_NOFOLLOW || 0))
+    try {
+      if (sha256Buffer(readFileSync(confirmFd)) !== expectedSha256) {
+        throw new ResolverError('canonical_revision_conflict', 'Canonical content changed before delete: ' + canonicalRel)
+      }
+    } finally { closeSync(confirmFd) }
+    commitStarted = true
+    unlinkSync(targetPath)
+    fsyncSync(dirFd)
+    verifyPinnedDirIdentity({ rootDir: stateRoot, relPath: canonicalRel, pinnedDirFd: dirFd, phase: 'post_commit' })
+    appendCanonicalWriteJournal({ journalRoot, operationId: authority.operation_id, attemptId, stage: 'committed', targetRel: canonicalRel, expectedSha256, commitState: 'committed' })
+    return { authority: 'canonical', targetRel: canonicalRel, attemptId }
+  } catch (err) {
+    const code = err instanceof ResolverError ? err.code : err?.code || 'io_error'
+    try {
+      appendCanonicalWriteJournal({ journalRoot, operationId: authority.operation_id, attemptId, stage: commitStarted ? 'commit_uncertain' : 'failed_pre_commit', targetRel: canonicalRel, expectedSha256, commitState: commitStarted ? 'commit_uncertain' : 'not_committed', errorCode: code })
+    } catch {}
+    if (commitStarted) throw new ResolverError('commit_uncertain_io_error', err.message, { attempt_id: attemptId, target_rel: canonicalRel, retry_safe: false })
+    if (err instanceof ResolverError) throw err
+    throw new ResolverError('io_error', err.message, { attempt_id: attemptId, retry_safe: true })
+  } finally { closeSync(dirFd) }
+}
+
+/** Append one durable JSONL record; baseline-backed logs append only to canonical copies. */
+export function appendCanonicalOnlyDurable({
+  stateRoot, witnessRoot, verifiedManifest, canonicalRel, record, journalRoot = stateRoot
+}) {
+  const { authority, legacy } = canonicalWriteContext({
+    stateRoot, witnessRoot, verifiedManifest, canonicalRel, allowBaseline: true
+  })
+  const opened = openPinnedParentDir(stateRoot, canonicalRel, { allowMissingParent: false })
+  const dirFd = opened.dirFd
+  const targetPath = fdPath(dirFd, opened.leaf)
+  if (legacy.baselineBacked) {
+    const existing = readRegularFileAt(stateRoot, canonicalRel)
+    if (!existing.exists) {
+      closeSync(dirFd)
+      throw new ResolverError('missing_canonical_after_cutover', 'Baseline-backed append target is missing: ' + canonicalRel)
+    }
+  }
+  const payload = Buffer.from(JSON.stringify(record) + '\n', 'utf8')
+  if (payload.length > 64 * 1024) {
+    closeSync(dirFd)
+    throw new ResolverError('append_record_too_large', 'Canonical JSONL records are limited to 64 KiB')
+  }
+  const attemptId = randomBytes(16).toString('hex')
+  let fd = null
+  let writeStarted = false
+  try {
+    appendCanonicalWriteJournal({ journalRoot, operationId: authority.operation_id, attemptId, stage: 'attempted', targetRel: canonicalRel, expectedSha256: sha256Buffer(payload), commitState: 'attempting' })
+    verifyPinnedDirIdentity({ rootDir: stateRoot, relPath: canonicalRel, pinnedDirFd: dirFd, phase: 'pre_commit' })
+    verifyCanonicalLegacyState({
+      stateRoot, canonicalRel, evidence: getVerifiedV1Evidence(verifiedManifest), allowBaseline: true
+    })
+    fd = openSync(targetPath, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | (constants.O_NOFOLLOW || 0), 0o600)
+    if (!fstatSync(fd).isFile()) throw new ResolverError('not_a_file', 'Expected regular file: ' + canonicalRel)
+    writeStarted = true
+    writeFileSync(fd, payload)
+    fsyncSync(fd)
+    closeSync(fd); fd = null
+    fsyncSync(dirFd)
+    verifyPinnedDirIdentity({ rootDir: stateRoot, relPath: canonicalRel, pinnedDirFd: dirFd, phase: 'post_commit' })
+    appendCanonicalWriteJournal({ journalRoot, operationId: authority.operation_id, attemptId, stage: 'committed', targetRel: canonicalRel, expectedSha256: sha256Buffer(payload), commitState: 'committed' })
+    return { authority: 'canonical', targetRel: canonicalRel, attemptId, legacyRel: legacy.legacyRel, baselineBacked: legacy.baselineBacked }
+  } catch (err) {
+    if (fd !== null) try { closeSync(fd) } catch {}
+    const code = err instanceof ResolverError ? err.code : err?.code || 'io_error'
+    try {
+      appendCanonicalWriteJournal({ journalRoot, operationId: authority.operation_id, attemptId, stage: writeStarted ? 'commit_uncertain' : 'failed_pre_commit', targetRel: canonicalRel, expectedSha256: sha256Buffer(payload), commitState: writeStarted ? 'commit_uncertain' : 'not_committed', errorCode: code })
+    } catch {}
+    if (writeStarted) throw new ResolverError('commit_uncertain_io_error', err.message, { attempt_id: attemptId, target_rel: canonicalRel, retry_safe: false })
+    if (err instanceof ResolverError) throw err
+    throw new ResolverError('io_error', err.message, { attempt_id: attemptId, retry_safe: true })
+  } finally { closeSync(dirFd) }
+}
+
+export function inspectCanonicalWriteJournal({ stateRoot, operationId }) {
+  const entries = readDurableJournal({ journalRoot: stateRoot, journalRel: 'ledger/state-io-journal.jsonl', requireExists: false })
+    .filter((entry) => entry.operation_id === operationId)
+  const attempts = new Map()
+  for (const entry of entries) {
+    const id = entry.attempt_id
+    if (typeof id !== 'string' || !id) throw new ResolverError('unclassified_state_io_journal_entry', 'State I/O journal entry lacks attempt_id')
+    if (!attempts.has(id)) attempts.set(id, [])
+    attempts.get(id).push(entry)
+  }
+  const unresolved = []
+  for (const [attemptId, events] of attempts) {
+    const last = events[events.length - 1]
+    const known = events.every((entry) => WRITE_ATTEMPT_STAGES.has(entry.stage))
+    if (!known || !['committed', 'failed_pre_commit'].includes(last.stage)) {
+      unresolved.push({ attempt_id: attemptId, target_rel: last.target_rel || null, last_stage: last.stage || null, retry_safe: false })
+    }
+  }
+  return { status: unresolved.length ? 'blocked' : 'clean', operation_id: operationId, attempts: attempts.size, unresolved }
 }
 
 /**

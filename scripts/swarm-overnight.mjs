@@ -28,7 +28,7 @@ import {
   writeOvernightReport
 } from '../apps/api/src/toolchain/dispatch/overnight-supervisor.js'
 import { scanAndCompactLocalSessions } from '../apps/api/src/toolchain/dispatch/session-compactor.js'
-import { createLeaseStore } from '../apps/api/src/toolchain/dispatch/lease-store.js'
+import { createLeaseStore, resolveDispatchStateDir } from '../apps/api/src/toolchain/dispatch/lease-store.js'
 import { protectedWriteFile } from '../apps/api/src/toolchain/dispatch/mutation-guard.js'
 import { entrypointAuthorizationGate } from '../apps/api/src/toolchain/dispatch/auth-authority.js'
 import {
@@ -69,6 +69,8 @@ const effectiveStatePaths = () => statePaths({ ...process.env, ...(stateRootOver
 const opts = {
   get stateDir() { return pathOverrides.stateDir ?? effectiveStatePaths().overnightDir },
   set stateDir(value) { pathOverrides.stateDir = value },
+  get quotaLedgerDir() { return pathOverrides.quotaLedgerDir ?? (pathOverrides.stateDir && !stateRootOverride ? pathOverrides.stateDir : effectiveStatePaths().quotaLedgerDir) },
+  set quotaLedgerDir(value) { pathOverrides.quotaLedgerDir = value },
   get queueDir() { return pathOverrides.queueDir ?? effectiveStatePaths().queueActiveDir },
   set queueDir(value) { pathOverrides.queueDir = value },
   get caseDir() { return pathOverrides.caseDir ?? effectiveStatePaths().casesDir },
@@ -107,6 +109,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--self-improve') opts.selfImprove = true
   else if (a === '--no-self-improve') opts.selfImprove = false
   else if (a === '--state-dir') opts.stateDir = resolve(argv[++i])
+  else if (a === '--quota-ledger-dir') opts.quotaLedgerDir = resolve(argv[++i])
   else if (a === '--queue-dir') opts.queueDir = resolve(argv[++i])
   else if (a === '--case-dir') opts.caseDir = resolve(argv[++i])
   else if (a === '--registry') opts.registry = resolve(argv[++i])
@@ -128,7 +131,7 @@ const repoDir = resolve(new URL('..', import.meta.url).pathname)
 const reapedEntries = []
 
 try {
-  createLeaseStore({ stateDir: stateRoot }).reap()
+  createLeaseStore({ stateDir: resolveDispatchStateDir({ env: process.env }) }).reap()
 } catch {}
 
 // MC-206-LOCK-SCOPE: --execute holds the shared orchestrator lease for the whole
@@ -279,7 +282,7 @@ while (true) {
     selectedPool: poolResolution.selectedPool,
     routingDecision: poolResolution.decision
   }
-  const capCheck = checkPoolFiveHourAdmission(opts.stateDir, pool)
+  const capCheck = checkPoolFiveHourAdmission(opts.quotaLedgerDir, pool)
   if (!capCheck.admitted) {
     ticks.push({ tick: ticks.length + 1, taskId: nextTask.taskId, pool, ...routingEvidence, status: 'deferred_5h_cap', reason: capCheck.reason })
     stopReason = 'five_hour_cap_reached'
@@ -296,7 +299,7 @@ while (true) {
   // (the admission check above) stay lease-free; only the write boundary takes it.
   const ledgerRunId = `overnight-${startedAtMs}`
   const ledgerLease = acquireOrchestratorLock({
-    stateDir: opts.stateDir,
+    stateDir: opts.quotaLedgerDir,
     runId: ledgerRunId,
     resource: 'quota-ledger',
     holder: 'swarm-overnight',
@@ -312,7 +315,7 @@ while (true) {
   }
   const renewHeartbeat = setInterval(() => {
     renewOrchestratorLock({
-      stateDir: opts.stateDir, runId: ledgerRunId, generation: ledgerLease.lock.generation,
+      stateDir: opts.quotaLedgerDir, runId: ledgerRunId, generation: ledgerLease.lock.generation,
       pid: ledgerLease.lock.pid, resource: 'quota-ledger'
     })
   }, Math.max(60_000, Math.floor(DEFAULT_ORCHESTRATOR_LOCK_TTL_MS / 3)))
@@ -324,7 +327,7 @@ while (true) {
     [
       queueRunner,
       '--state-dir', stateRoot,
-      '--quota-ledger-dir', opts.stateDir,
+      '--quota-ledger-dir', opts.quotaLedgerDir,
       '--queue-dir', opts.queueDir,
       '--registry', opts.registry,
       ...(opts.repository ? ['--repository', opts.repository] : []),
@@ -341,13 +344,13 @@ while (true) {
   const { ok, childJson } = evaluateChildExit(res)
   // Heartbeat at the write boundary, then record and release.
   renewOrchestratorLock({
-    stateDir: opts.stateDir, runId: ledgerRunId, generation: ledgerLease.lock.generation,
+    stateDir: opts.quotaLedgerDir, runId: ledgerRunId, generation: ledgerLease.lock.generation,
     pid: ledgerLease.lock.pid, resource: 'quota-ledger'
   })
   clearInterval(renewHeartbeat)
-  recordPoolCall(opts.stateDir, { quotaPool: pool, taskId: nextTask.taskId, status: ok ? 'ok' : `exit_${res.status}`, lease: { runId: ledgerRunId, generation: Number(ledgerLease.lock.generation), pid: Number(ledgerLease.lock.pid) } })
+  recordPoolCall(opts.quotaLedgerDir, { quotaPool: pool, taskId: nextTask.taskId, status: ok ? 'ok' : `exit_${res.status}`, lease: { runId: ledgerRunId, generation: Number(ledgerLease.lock.generation), pid: Number(ledgerLease.lock.pid) } })
   releaseOrchestratorLock({
-    stateDir: opts.stateDir, runId: ledgerRunId, generation: ledgerLease.lock.generation,
+    stateDir: opts.quotaLedgerDir, runId: ledgerRunId, generation: ledgerLease.lock.generation,
     pid: ledgerLease.lock.pid, resource: 'quota-ledger'
   })
   const childStatus = ok
@@ -430,7 +433,7 @@ const report = {
   autoCompact: { enabled: opts.autoCompact, results: autoCompactResults },
   selfImprove: { enabled: opts.selfImprove, staleArchived: reapedEntries, lessonsRecorded: selfImproveLessons },
   elapsedMs: Date.now() - startedAtMs,
-  paths: { stateRoot, overnightDir: opts.stateDir, queueDir: opts.queueDir },
+  paths: { stateRoot, overnightDir: opts.stateDir, quotaLedgerDir: opts.quotaLedgerDir, queueDir: opts.queueDir },
   queueStats: queueStats(opts.queueDir),
   ticks
 }

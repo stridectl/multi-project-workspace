@@ -23,7 +23,8 @@ const CLASS_RANK = Object.freeze({ read: 0, register: 1, mutate: 2, publish: 3, 
 
 /** Resolve the canonical authority state path under the state root. */
 export function authorityStatePath(env = process.env) {
-  return `${statePaths(env).root}/identity/authority-state.json`
+  const explicit = String(env.SWARM_AUTHORITY_FILE || '').trim()
+  return explicit ? explicit : statePaths(env).authorityStatePath
 }
 
 /**
@@ -149,7 +150,7 @@ export function evaluateAuthorization({
  * separate sessions document (protected write) with an append-only audit trail.
  */
 export function supervisorSessionsPath(env = process.env) {
-  return `${statePaths(env).root}/identity/supervisor-sessions.json`
+  return statePaths(env).supervisorSessionsPath
 }
 
 function loadSessions({ sessionsPath = null, env = process.env, readFileImpl = fsReadFileSync } = {}) {

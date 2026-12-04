@@ -25,41 +25,147 @@ export function statePath(env = process.env, ...segments) {
 }
 
 /** Every well-known state location, derived once from the same root. */
+export const STATE_LAYOUTS = Object.freeze(['legacy', 'canonical'])
+
+export function resolveStateLayout(env = process.env) {
+  const layout = String(env.SWARM_STATE_LAYOUT || 'legacy').trim().toLowerCase()
+  if (!STATE_LAYOUTS.includes(layout)) {
+    throw new Error(`state_layout_invalid:${layout}`)
+  }
+  return layout
+}
+
+/**
+ * State layout registry.
+ *
+ * 'legacy' is intentionally the default and preserves the pre-F4 paths on master.
+ * 'canonical' is an explicit opt-in for controlled integration tests and, later,
+ * a separately authorized live activation.
+ */
 export function statePaths(env = process.env) {
   const root = resolveStateRoot(env)
+  const layout = resolveStateLayout(env)
+  const canonical = layout === 'canonical'
+  const activeRoot = join(root, 'active')
+  const ledgerRoot = join(root, 'ledger')
+  const intakeRoot = join(root, 'intake')
+
+  const pathFor = (legacyRel, canonicalRel) => join(root, canonical ? canonicalRel : legacyRel)
+  const queueDir = pathFor('queue', 'active/queue')
+  const casesDir = pathFor('queue/cases', 'active/queue/cases')
+  const queueActiveDir = pathFor('queue/active', 'active/queue/active')
+  const overnightDir = pathFor('overnight', 'active/overnight')
+  const sessionsDir = pathFor('sessions', 'active/sessions')
+  const quotaLedgerDir = pathFor('overnight', 'ledger/overnight')
+  const orchestratorLockDir = canonical ? ledgerRoot : root
+  const lifecycleTransitionsPath = pathFor('lifecycle-transitions.jsonl', 'ledger/lifecycle-transitions.jsonl')
+  const poolCallsPath = pathFor('overnight/pool-calls-5h.jsonl', 'ledger/overnight/pool-calls-5h.jsonl')
+
   return {
     root,
-    relayDir: join(root, 'relay'),
+    layout,
+    activeRoot,
+    ledgerRoot,
+    intakeRoot,
+    relayDir: pathFor('relay', 'active/relay'),
+    // Registries were not part of the CP-2 mutable-state snapshot; retain their
+    // existing root-level paths until a separately verified migration covers them.
     registriesDir: join(root, 'registries'),
     jobsDir: join(root, 'registries', 'jobs'),
     workItemsDir: join(root, 'registries', 'work-items'),
-    queueDir: join(root, 'queue'),
-    casesDir: join(root, 'queue', 'cases'),
-    queueActiveDir: join(root, 'queue', 'active'),
-    overnightDir: join(root, 'overnight'),
-    handoffsDir: join(root, 'handoffs'),
+    queueDir,
+    casesDir,
+    queueActiveDir,
+    overnightDir,
+    quotaLedgerDir,
+    handoffsDir: pathFor('handoffs', 'active/handoffs'),
+    notificationsDir: pathFor('notifications', 'active/notifications'),
+    identityDir: pathFor('identity', 'active/identity'),
+    authorityStatePath: pathFor('identity/authority-state.json', 'active/identity/authority-state.json'),
+    supervisorSessionsPath: join(root, 'identity', 'supervisor-sessions.json'),
     reportsDir: join(root, 'reports'),
-    lessonsDir: join(root, 'lessons'),
-    sessionsDir: join(root, 'sessions'),
-    sessionsRegistryPath: join(root, 'sessions', 'swarm-sessions.json'),
-    repoCheckpointsDir: join(root, 'repo-checkpoints'),
-    backupsDir: join(root, 'repo-checkpoints', '.backups'),
+    lessonsDir: pathFor('lessons', 'active/lessons'),
+    sessionsDir,
+    sessionsRegistryPath: join(sessionsDir, 'swarm-sessions.json'),
+    repoCheckpointsDir: pathFor('repo-checkpoints', 'active/repo-checkpoints'),
+    backupsDir: pathFor('repo-checkpoints/.backups', 'active/repo-checkpoints/.backups'),
+    sqliteBackupsDir: join(root, 'backups', 'sqlite'),
     quarantineDir: join(root, 'quarantine'),
-    ringStatePath: join(root, 'relay', 'ring-state.json'),
-    orchestratorLockPath: join(root, 'relay', 'orchestrator.lock.json'),
-    checkpointLedgerPath: join(root, 'repo-checkpoints', 'checkpoint-ledger.jsonl'),
-    lifecycleTransitionsPath: join(root, 'lifecycle-transitions.jsonl'),
-    poolCallsPath: join(root, 'overnight', 'pool-calls-5h.jsonl'),
-    rotationPath: join(root, 'overnight', 'gemini-model-rotation.json'),
-    stopSwitchPath: join(root, 'overnight', 'STOP_SWARM'),
+    ringStatePath: pathFor('relay/ring-state.json', 'active/relay/ring-state.json'),
+    orchestratorLockDir,
+    orchestratorLockPath: join(orchestratorLockDir, 'orchestrator.lock.json'),
+    checkpointLedgerPath: pathFor('repo-checkpoints/checkpoint-ledger.jsonl', 'active/repo-checkpoints/checkpoint-ledger.jsonl'),
+    lifecycleTransitionsPath,
+    poolCallsPath,
+    rotationPath: pathFor('overnight/gemini-model-rotation.json', 'active/overnight/gemini-model-rotation.json'),
+    stopSwitchPath: pathFor('overnight/STOP_SWARM', 'ledger/STOP_SWARM'),
     translationRegistryPath: join(root, 'translation-registry.json'),
-    translationUsagePath: join(root, 'translation-usage.jsonl'),
-    workflowsDir: join(root, 'workflows'),
-    workspaceIndexPath: join(root, 'workspace-index.json')
+    translationUsagePath: pathFor('translation-usage.jsonl', 'ledger/translation-usage.jsonl'),
+    workflowsDir: pathFor('workflows', 'active/workflows'),
+    workspaceIndexPath: pathFor('workspace-index.json', 'active/workspace-index.json')
   }
 }
 
-/** Directories bootstrap --portable creates idempotently. */
+/** Normalize a known semantic state directory back to its owning state root. */
+export function resolveStateRootForPath(pathValue, env = process.env) {
+  const configured = statePaths(env)
+  const candidate = resolve(String(pathValue || configured.root))
+  const known = [
+    configured.root,
+    configured.overnightDir,
+    configured.quotaLedgerDir,
+    configured.relayDir,
+    configured.orchestratorLockDir
+  ].map((entry) => resolve(entry))
+  if (known.includes(candidate)) return configured.root
+  const sep = candidate.includes('\\\\') ? '\\\\' : '/'
+  const suffixes = [
+    sep + 'ledger' + sep + 'overnight',
+    sep + 'active' + sep + 'overnight',
+    sep + 'overnight',
+    sep + 'active' + sep + 'relay',
+    sep + 'relay',
+    sep + 'ledger'
+  ]
+  for (const suffix of suffixes) {
+    if (candidate.endsWith(suffix)) return candidate.slice(0, -suffix.length) || sep
+  }
+  return candidate
+}
+
+/** Resolve the exact legacy counterpart for a canonical-only relative path. */
+export function legacyCounterpartForCanonical(canonicalRel) {
+  if (typeof canonicalRel !== 'string' || !canonicalRel.trim()) throw new Error('canonical_path_required')
+  const mappings = [
+    ['active/queue/active/', 'queue/active/'],
+    ['active/sessions/', 'sessions/'],
+    ['intake/plans/', 'plans/'],
+    ['intake/seeds/', 'queue/'],
+    ['ledger/overnight/', 'overnight/']
+  ]
+  for (const [canonicalPrefix, legacyPrefix] of mappings) {
+    if (canonicalRel.startsWith(canonicalPrefix)) {
+      const tail = canonicalRel.slice(canonicalPrefix.length)
+      if (!tail || tail.split('/').some((part) => !part || part === '.' || part === '..')) throw new Error('canonical_path_invalid')
+      return `${legacyPrefix}${tail}`
+    }
+  }
+  if (canonicalRel.startsWith('ledger/')) {
+    const tail = canonicalRel.slice('ledger/'.length)
+    if (!tail || tail.includes('/') || tail === '.' || tail === '..') throw new Error('canonical_path_invalid')
+    const exactLedgerCounterparts = {
+      'STOP_SWARM': 'overnight/STOP_SWARM',
+      'lifecycle-transitions.jsonl': 'lifecycle-transitions.jsonl',
+      'translation-usage.jsonl': 'translation-usage.jsonl',
+      'state-io-journal.jsonl': 'state-io-journal.jsonl',
+      'orchestrator.lock.json': 'orchestrator.lock.json',
+      'relay-ring.lock.json': 'relay/relay-ring.lock.json'
+    }
+    if (Object.hasOwn(exactLedgerCounterparts, tail)) return exactLedgerCounterparts[tail]
+    throw new Error('canonical_namespace_not_allowlisted:' + canonicalRel)
+  }
+  throw new Error(`canonical_namespace_not_allowlisted:${canonicalRel}`)
+}
 export const BOOTSTRAP_DIRS = Object.freeze([
   'relay',
   'registries/jobs',
@@ -73,6 +179,31 @@ export const BOOTSTRAP_DIRS = Object.freeze([
   'sessions',
   'repo-checkpoints/.backups'
 ])
+
+export function bootstrapDirsForLayout(env = process.env) {
+  if (resolveStateLayout(env) === 'legacy') return BOOTSTRAP_DIRS
+  return Object.freeze([
+    'active/relay',
+    'registries/jobs',
+    'registries/work-items',
+    'active/queue/cases',
+    'active/queue/active',
+    'active/overnight',
+    'active/handoffs',
+    'active/lessons',
+    'active/sessions',
+    'active/notifications',
+    'active/identity',
+    'active/workflows',
+    'active/repo-checkpoints/.backups',
+    'ledger/overnight',
+    'intake/plans',
+    'intake/seeds',
+    'reports',
+    'quarantine',
+    'backups/sqlite'
+  ])
+}
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 if (isMain) {

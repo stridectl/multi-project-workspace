@@ -74,6 +74,7 @@ test('swarm-overnight.mjs --dry-run runs bounded ticks and writes atomic overnig
     assert.deepStrictEqual(parsed.paths, {
       stateRoot,
       overnightDir: stateDir,
+      quotaLedgerDir: join(stateRoot, 'overnight'),
       queueDir
     })
     assert.strictEqual(parsed.ticksExecuted, 2)
@@ -100,6 +101,7 @@ test('swarm-overnight derives overnight and active-queue defaults from --state-r
     assert.deepEqual(parsed.paths, {
       stateRoot,
       overnightDir: join(stateRoot, 'overnight'),
+      quotaLedgerDir: join(stateRoot, 'overnight'),
       queueDir
     })
     assert.ok(parsed.reportPath.startsWith(join(stateRoot, 'overnight')))

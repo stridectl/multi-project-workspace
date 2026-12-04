@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, append
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { statePaths } from './swarm-state-paths.mjs'
+import { appendBaselineOnlyDurable, resolveVerifiedCanonicalContext } from './swarm-state-dual-resolver.mjs'
 import { RPM_THROTTLE_PATTERN, AUTH_FAILURE_PATTERN, TRANSIENT_PATTERN } from './swarm-relay.mjs'
 import { readCases, readCase, writeCase } from '../apps/api/src/toolchain/dispatch/case-registry.js'
 import { protectedWriteFile } from '../apps/api/src/toolchain/dispatch/mutation-guard.js'
@@ -50,8 +51,20 @@ export function recordReopenLesson(lessonsDir, row, caseObj, { now = () => new D
       .filter((t) => !['route', 'via', 'with', 'instead', 'retry', 'option', 'then', 'when', 'fallback'].includes(t)),
     recordedAt: now()
   }
-  mkdirSync(lessonsDir, { recursive: true, mode: 0o700 })
-  appendFileSync(join(lessonsDir, 'decision-lessons.jsonl'), `${JSON.stringify(lesson)}\n`, { mode: 0o600 })
+  const paths = statePaths()
+  if (paths.layout === 'canonical' && resolve(lessonsDir) === resolve(paths.lessonsDir)) {
+    const verified = resolveVerifiedCanonicalContext({ stateRoot: paths.root })
+    appendBaselineOnlyDurable({
+      stateRoot: paths.root,
+      witnessRoot: verified.witnessRoot,
+      verifiedManifest: verified.verifiedManifest,
+      canonicalRel: 'active/lessons/decision-lessons.jsonl',
+      record: lesson
+    })
+  } else {
+    mkdirSync(lessonsDir, { recursive: true, mode: 0o700 })
+    appendFileSync(join(lessonsDir, 'decision-lessons.jsonl'), JSON.stringify(lesson) + '\n', { mode: 0o600 })
+  }
   return lesson
 }
 

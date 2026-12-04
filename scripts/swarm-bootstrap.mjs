@@ -11,7 +11,7 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { statePaths, BOOTSTRAP_DIRS } from './swarm-state-paths.mjs'
+import { statePaths, bootstrapDirsForLayout } from './swarm-state-paths.mjs'
 import { checkEntrySwarmSync, formatDriftLine } from './swarm-entry-drift.mjs'
 
 export function bootstrapPortable({
@@ -21,15 +21,16 @@ export function bootstrapPortable({
   log = () => {}
 } = {}) {
   const paths = statePaths(env)
+  const dirs = bootstrapDirsForLayout(env)
   const created = []
   if (apply) {
-    for (const rel of BOOTSTRAP_DIRS) {
+    for (const rel of dirs) {
       const abs = join(paths.root, rel)
       if (!existsSync(abs)) created.push(rel)
       mkdirSync(abs, { recursive: true, mode: 0o700 })
     }
   }
-  const dirsReady = BOOTSTRAP_DIRS.every((rel) => existsSync(join(paths.root, rel)))
+  const dirsReady = dirs.every((rel) => existsSync(join(paths.root, rel)))
   const drift = checkEntrySwarmSync({ repoDir })
   const nodeRun = spawnSync(process.execPath, ['--version'], { encoding: 'utf8' })
   const gitRun = spawnSync('git', ['--version'], { encoding: 'utf8' })

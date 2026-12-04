@@ -8,7 +8,10 @@ import {
   resolveStateRoot,
   statePath,
   statePaths,
-  BOOTSTRAP_DIRS
+  BOOTSTRAP_DIRS,
+  bootstrapDirsForLayout,
+  resolveStateLayout,
+  legacyCounterpartForCanonical
 } from '../../../../scripts/swarm-state-paths.mjs'
 
 test('SWARM_STATE_DIR wins, then legacy SWARM_STATE_ROOT, then the default', () => {
@@ -31,7 +34,7 @@ test('every state path stays inside the override: no write can leak into the rea
     const paths = statePaths(env)
     assert.equal(paths.root, join(dir, 'swarm-state'))
     for (const [key, value] of Object.entries(paths)) {
-      if (key === 'root') continue
+      if (key === 'root' || key === 'layout') continue
       assert.ok(value.startsWith(paths.root), `${key} escaped the state root: ${value}`)
       assert.ok(!value.startsWith(realHome), `${key} pointed at the real HOME: ${value}`)
     }
@@ -64,4 +67,55 @@ test('statePaths() emits well-known paths under the override root by default', (
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+
+test('F4 layout defaults to legacy, canonical is explicit, and unknown layouts fail closed', () => {
+  const root = join(tmpdir(), 'f4-layout-fixture')
+  assert.equal(resolveStateLayout({}), 'legacy')
+  const legacy = statePaths({ SWARM_STATE_DIR: root })
+  assert.equal(legacy.layout, 'legacy')
+  assert.equal(legacy.queueActiveDir, join(root, 'queue', 'active'))
+  assert.equal(legacy.casesDir, join(root, 'queue', 'cases'))
+  assert.equal(legacy.sessionsDir, join(root, 'sessions'))
+  assert.equal(legacy.poolCallsPath, join(root, 'overnight', 'pool-calls-5h.jsonl'))
+  assert.equal(legacy.lifecycleTransitionsPath, join(root, 'lifecycle-transitions.jsonl'))
+  assert.equal(legacy.backupsDir, join(root, 'repo-checkpoints', '.backups'))
+  assert.equal(legacy.sqliteBackupsDir, join(root, 'backups', 'sqlite'))
+
+  const canonical = statePaths({ SWARM_STATE_DIR: root, SWARM_STATE_LAYOUT: 'canonical' })
+  assert.equal(canonical.layout, 'canonical')
+  assert.equal(canonical.queueActiveDir, join(root, 'active', 'queue', 'active'))
+  assert.equal(canonical.casesDir, join(root, 'active', 'queue', 'cases'))
+  assert.equal(canonical.sessionsDir, join(root, 'active', 'sessions'))
+  assert.equal(canonical.overnightDir, join(root, 'active', 'overnight'))
+  assert.equal(canonical.quotaLedgerDir, join(root, 'ledger', 'overnight'))
+  assert.equal(canonical.poolCallsPath, join(root, 'ledger', 'overnight', 'pool-calls-5h.jsonl'))
+  assert.equal(canonical.lifecycleTransitionsPath, join(root, 'ledger', 'lifecycle-transitions.jsonl'))
+  assert.equal(canonical.stopSwitchPath, join(root, 'ledger', 'STOP_SWARM'))
+  assert.equal(canonical.sqliteBackupsDir, join(root, 'backups', 'sqlite'))
+  assert.throws(() => resolveStateLayout({ SWARM_STATE_LAYOUT: 'unknown' }), /state_layout_invalid/)
+  assert.throws(() => statePaths({ SWARM_STATE_LAYOUT: 'unknown' }), /state_layout_invalid/)
+})
+
+test('F4 canonical namespace mapping is exact and rejects unapproved paths', () => {
+  assert.equal(legacyCounterpartForCanonical('active/queue/active/TASK-1.json'), 'queue/active/TASK-1.json')
+  assert.equal(legacyCounterpartForCanonical('active/sessions/swarm-sessions.json'), 'sessions/swarm-sessions.json')
+  assert.equal(legacyCounterpartForCanonical('intake/plans/PLAN.md'), 'plans/PLAN.md')
+  assert.equal(legacyCounterpartForCanonical('intake/seeds/seed-1.json'), 'queue/seed-1.json')
+  assert.equal(legacyCounterpartForCanonical('ledger/overnight/pool-calls-5h.jsonl'), 'overnight/pool-calls-5h.jsonl')
+  assert.equal(legacyCounterpartForCanonical('ledger/STOP_SWARM'), 'overnight/STOP_SWARM')
+  assert.equal(legacyCounterpartForCanonical('ledger/lifecycle-transitions.jsonl'), 'lifecycle-transitions.jsonl')
+  assert.throws(() => legacyCounterpartForCanonical('active/relay/ring-state.json'), /canonical_namespace_not_allowlisted/)
+  assert.throws(() => legacyCounterpartForCanonical('active/queue/active/../escape.json'), /canonical_path_invalid/)
+})
+
+test('F4 bootstrap directory list follows the selected layout without changing the legacy list', () => {
+  assert.equal(bootstrapDirsForLayout({ SWARM_STATE_LAYOUT: 'legacy' }), BOOTSTRAP_DIRS)
+  const canonical = bootstrapDirsForLayout({ SWARM_STATE_LAYOUT: 'canonical' })
+  assert.ok(canonical.includes('active/queue/active'))
+  assert.ok(canonical.includes('ledger/overnight'))
+  assert.ok(canonical.includes('intake/plans'))
+  assert.ok(canonical.includes('backups/sqlite'))
+  assert.ok(canonical.every((dir) => !dir.startsWith('/')))
 })

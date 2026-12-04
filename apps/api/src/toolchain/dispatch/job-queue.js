@@ -1,7 +1,15 @@
 import { readFileSync, writeFileSync, renameSync, mkdirSync, readdirSync, existsSync, rmSync, statSync } from 'node:fs'
-import { join, dirname } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { join, dirname, resolve } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
 import { rankTasks } from './task-prioritizer.js'
+import { statePaths } from '../../../../../scripts/swarm-state-paths.mjs'
+import {
+  classifyCanonicalPath,
+  createCanonicalOnlyAtomic,
+  resolveVerifiedCanonicalContext,
+  updateBaselineAtomic,
+  updateCanonicalOnlyAtomic
+} from '../../../../../scripts/swarm-state-dual-resolver.mjs'
 
 /**
  * SP-007 / SP-009 bounded-job queue store with priority ranking and bounded replan.
@@ -68,19 +76,83 @@ export function readTask(dir, taskId) {
  * revision differs, the write is rejected instead of clobbering a newer tick.
  */
 export function writeTask(dir, task, { expectedRevision = null } = {}) {
+  const taskId = String(task?.taskId ?? '')
+  if (!/^[A-Za-z0-9._-]+$/.test(taskId) || taskId === '.' || taskId === '..') {
+    throw new Error('queue_task_id_invalid')
+  }
+  const paths = statePaths(process.env)
+  const canonicalMode = paths.layout === 'canonical'
+  if (canonicalMode) {
+    if (resolve(dir) !== resolve(paths.queueActiveDir)) {
+      throw new Error('canonical_queue_dir_mismatch')
+    }
+    const context = resolveVerifiedCanonicalContext({ stateRoot: paths.root })
+    const target = taskPath(dir, taskId)
+    const canonicalRel = 'active/queue/active/' + taskId + '.json'
+    const classification = classifyCanonicalPath({ verifiedManifest: context.verifiedManifest, canonicalRel })
+    const next = {
+      ...task,
+      queue: { path: target, updatedAt: nowIso(), revision: (task.queue?.revision ?? 0) + 1 }
+    }
+    const payload = JSON.stringify(next, null, 2)
+    if (existsSync(target)) {
+      const currentRaw = readFileSync(target)
+      const current = JSON.parse(currentRaw.toString('utf8'))
+      const revision = expectedRevision ?? task.queue?.revision ?? null
+      if (revision !== null && current.queue?.revision !== revision) {
+        throw new Error('queue_revision_conflict:' + taskId + ':' + current.queue?.revision)
+      }
+      const expectedSha256 = createHash('sha256').update(currentRaw).digest('hex')
+      if (classification.classification === 'baseline_backed') {
+        updateBaselineAtomic({
+          stateRoot: paths.root,
+          witnessRoot: context.witnessRoot,
+          verifiedManifest: context.verifiedManifest,
+          canonicalRel,
+          legacyRel: classification.legacyRel,
+          content: payload
+        })
+      } else {
+        updateCanonicalOnlyAtomic({
+          stateRoot: paths.root,
+          witnessRoot: context.witnessRoot,
+          verifiedManifest: context.verifiedManifest,
+          canonicalRel,
+          content: payload,
+          expectedSha256
+        })
+      }
+    } else {
+      if (classification.classification === 'baseline_backed') {
+        throw new Error('missing_canonical_after_cutover:' + canonicalRel)
+      }
+      if (expectedRevision !== null && expectedRevision !== 0) {
+        throw new Error('queue_revision_conflict:' + taskId + ':missing')
+      }
+      createCanonicalOnlyAtomic({
+        stateRoot: paths.root,
+        witnessRoot: context.witnessRoot,
+        verifiedManifest: context.verifiedManifest,
+        canonicalRel,
+        content: payload
+      })
+    }
+    return next
+  }
+
   mkdirSync(dir, { recursive: true })
-  const target = taskPath(dir, task.taskId)
+  const target = taskPath(dir, taskId)
   if (expectedRevision !== null && existsSync(target)) {
     const current = JSON.parse(readFileSync(target, 'utf8'))
     if (current.queue?.revision !== expectedRevision) {
-      throw new Error(`queue_revision_conflict:${task.taskId}:${current.queue?.revision}`)
+      throw new Error('queue_revision_conflict:' + taskId + ':' + current.queue?.revision)
     }
   }
   const next = {
     ...task,
     queue: { path: target, updatedAt: nowIso(), revision: (task.queue?.revision ?? 0) + 1 }
   }
-  const tmp = `${target}.tmp-${randomUUID()}`
+  const tmp = target + '.tmp-' + randomUUID()
   writeFileSync(tmp, JSON.stringify(next, null, 2))
   renameSync(tmp, target)
   return next
