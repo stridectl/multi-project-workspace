@@ -1,0 +1,31 @@
+# DRAFT ONLY — DO NOT INSTALL OR ACTIVATE WITHOUT SEPARATE C2/C4 AUTHORIZATION
+# Target path when authorized: ~/.config/systemd/user/swarm-overnight.service
+#
+# Pre-activation checklist (C2/C4):
+# 1. Verify /home/sunilkr/.local/state/curl-ai-bridge/active/overnight is a real directory (not a symlink)
+#    and active/overnight/cron.log is a real regular file (not a symlink).
+# 2. Verify /home/sunilkr/.local/state/mpw-dispatch-state exists with owner=sunilkr and mode=0700.
+# 3. Replace <VERIFIED_BACKUP_ROOT> with the immutable CP-2/C1 backup root containing:
+#    - pre-migration-manifest.json & cutover-commit-witness.json (V1 immutable)
+#    - pre-migration-manifest-v2.json, cutover-commit-witness-v2.json, c1-reconciliation-receipt.json (V2)
+
+[Unit]
+Description=Swarm Overnight Bounded Tick Runner (StrideCtl)
+Wants=dropbox.service
+After=network-online.target dropbox.service
+ConditionPathExists=!/home/sunilkr/.local/state/curl-ai-bridge/overnight/STOP_SWARM
+ConditionPathExists=!/home/sunilkr/.local/state/curl-ai-bridge/ledger/STOP_SWARM
+
+[Service]
+Type=oneshot
+Environment=HOME=/home/sunilkr
+Environment=PATH=/home/sunilkr/.nvm/versions/node/v24.22.2/bin:/home/sunilkr/.opencode/bin:/home/sunilkr/Code/entry:/usr/local/bin:/usr/bin:/bin
+Environment=SWARM_STATE_DIR=/home/sunilkr/.local/state/curl-ai-bridge
+Environment=SWARM_STATE_LAYOUT=canonical
+Environment=SWARM_MIGRATION_GENERATION=2
+Environment=SWARM_MIGRATION_MANIFEST_ROOT=<VERIFIED_BACKUP_ROOT>
+Environment=SWARM_MIGRATION_WITNESS_ROOT=<VERIFIED_BACKUP_ROOT>
+Environment=DISPATCH_STATE_DIR=/home/sunilkr/.local/state/mpw-dispatch-state
+ExecStart=/home/sunilkr/Code/entry/swarm-tick-notify
+StandardOutput=append:/home/sunilkr/.local/state/curl-ai-bridge/active/overnight/cron.log
+StandardError=append:/home/sunilkr/.local/state/curl-ai-bridge/active/overnight/cron.log

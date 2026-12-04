@@ -33,6 +33,12 @@ export const CUTOVER_MARKER_REL = 'active/.migration-cutover-v1.json'
 export const DEFAULT_WITNESS_REL = 'cutover-commit-witness.json'
 export const DEFAULT_JOURNAL_REL = 'migration-journal.jsonl'
 export const CUTOVER_SCHEMA_VERSION = '1.0.0'
+export const CUTOVER_MARKER_V2_REL = 'active/.migration-cutover-v2.json'
+export const DEFAULT_WITNESS_V2_REL = 'cutover-commit-witness-v2.json'
+export const DEFAULT_MANIFEST_V2_REL = 'pre-migration-manifest-v2.json'
+export const DEFAULT_C1_RECEIPT_REL = 'c1-reconciliation-receipt.json'
+export const DEFAULT_C1_JOURNAL_REL = 'c1-rebase-journal.jsonl'
+export const CUTOVER_V2_SCHEMA_VERSION = '2.0.0'
 export const BASELINE_ABSENT_SENTINEL = '__ABSENT__'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -261,6 +267,334 @@ export function readAndAdaptMigrationManifestV1({ manifestRoot, manifestRel = 'p
   return adaptMigrationManifestV1(loaded.data)
 }
 
+export function computeMigrationManifestV2Digest({
+  schema_version = CUTOVER_V2_SCHEMA_VERSION,
+  generation = 2,
+  parent_operation_id,
+  parent_manifest_digest,
+  snapshot_scope = 'partial_mutable_state_only',
+  excluded_paths = [],
+  reconciliation_receipt_digest,
+  entries = []
+}) {
+  if (schema_version !== CUTOVER_V2_SCHEMA_VERSION || generation !== 2) {
+    throw new ResolverError('invalid_v2_manifest', 'V2 manifest requires schema_version 2.0.0 and generation 2')
+  }
+  if (typeof parent_operation_id !== 'string' || !UUID_RE.test(parent_operation_id)) {
+    throw new ResolverError('invalid_v2_manifest', 'V2 manifest requires a valid parent_operation_id UUID')
+  }
+  if (typeof parent_manifest_digest !== 'string' || !SHA256_RE.test(parent_manifest_digest)) {
+    throw new ResolverError('invalid_v2_manifest', 'V2 manifest requires a valid parent_manifest_digest')
+  }
+  if (snapshot_scope !== 'partial_mutable_state_only') {
+    throw new ResolverError('invalid_v2_manifest', 'V2 manifest snapshot_scope must be partial_mutable_state_only')
+  }
+  if (typeof reconciliation_receipt_digest !== 'string' || !SHA256_RE.test(reconciliation_receipt_digest)) {
+    throw new ResolverError('invalid_v2_manifest', 'V2 manifest requires a valid reconciliation_receipt_digest')
+  }
+  if (!Array.isArray(excluded_paths) || !Array.isArray(entries)) {
+    throw new ResolverError('invalid_v2_manifest', 'V2 manifest excluded_paths and entries must be arrays')
+  }
+  const normalizedExcluded = [...new Set(excluded_paths.map((p) => {
+    if (typeof p !== 'string' || !p.trim()) throw new ResolverError('invalid_v2_manifest_exclusion', 'Invalid V2 excluded path')
+    assertSafeRelativePath(p)
+    return p
+  }))].sort(compareCodePoints)
+  const normalizedEntries = entries.map((tuple) => {
+    if (!Array.isArray(tuple) || tuple.length !== 2 || typeof tuple[0] !== 'string' || typeof tuple[1] !== 'string') {
+      throw new ResolverError('invalid_v2_manifest_entries', 'V2 entries must be [rel_path, sha256] tuples')
+    }
+    assertSafeRelativePath(tuple[0])
+    if (!SHA256_RE.test(tuple[1])) {
+      throw new ResolverError('invalid_v2_manifest_entries', 'Invalid V2 entry digest for ' + tuple[0])
+    }
+    return [tuple[0], tuple[1]]
+  }).sort((a, b) => compareCodePoints(a[0], b[0]))
+
+  const canonicalPayload = {
+    schema_version: CUTOVER_V2_SCHEMA_VERSION,
+    generation: 2,
+    parent_operation_id,
+    parent_manifest_digest,
+    snapshot_scope,
+    excluded_paths: normalizedExcluded,
+    reconciliation_receipt_digest,
+    entries: normalizedEntries
+  }
+  return createHash('sha256').update(JSON.stringify(canonicalPayload), 'utf8').digest('hex')
+}
+
+export function isValidCutoverRecordV2(rec) {
+  if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return false
+  if (rec.schema_version !== CUTOVER_V2_SCHEMA_VERSION) return false
+  if (rec.generation !== 2) return false
+  if (typeof rec.operation_id !== 'string' || !UUID_RE.test(rec.operation_id)) return false
+  if (typeof rec.parent_operation_id !== 'string' || !UUID_RE.test(rec.parent_operation_id)) return false
+  if (typeof rec.parent_manifest_digest !== 'string' || !SHA256_RE.test(rec.parent_manifest_digest)) return false
+  if (typeof rec.manifest_digest !== 'string' || !SHA256_RE.test(rec.manifest_digest)) return false
+  if (typeof rec.reconciliation_receipt_digest !== 'string' || !SHA256_RE.test(rec.reconciliation_receipt_digest)) return false
+  if (typeof rec.cutover_at !== 'string' || Number.isNaN(Date.parse(rec.cutover_at))) return false
+  return true
+}
+
+export function resolveAuthorityV2({ stateRoot, witnessRoot, witnessRel = DEFAULT_WITNESS_V2_REL, witnessPath = null }) {
+  const { witnessRoot: wRoot, witnessRel: wRel } = resolveTrustedWitness({
+    witnessRoot,
+    witnessRel,
+    witnessPath
+  })
+  const marker = readJsonAt(stateRoot, CUTOVER_MARKER_V2_REL, 'invalid_cutover_marker_v2')
+  const witness = readJsonAt(wRoot, wRel, 'invalid_cutover_witness_v2')
+
+  if (!marker.exists || !witness.exists) {
+    throw new ResolverError(
+      'v2_authority_missing',
+      'Generation-2 marker and witness are both required (no fallback to V1)'
+    )
+  }
+  if (!isValidCutoverRecordV2(marker.data)) {
+    throw new ResolverError('invalid_cutover_marker_v2', 'Generation-2 cutover marker failed schema validation')
+  }
+  if (!isValidCutoverRecordV2(witness.data)) {
+    throw new ResolverError('invalid_cutover_witness_v2', 'Generation-2 cutover witness failed schema validation')
+  }
+  for (const field of ['operation_id', 'parent_operation_id', 'parent_manifest_digest', 'manifest_digest', 'reconciliation_receipt_digest', 'cutover_at']) {
+    if (marker.data[field] !== witness.data[field]) {
+      throw new ResolverError('cutover_v2_mismatch', `Generation-2 marker/witness mismatch on ${field}`)
+    }
+  }
+  return {
+    authority: 'canonical',
+    generation: 2,
+    operation_id: marker.data.operation_id,
+    parent_operation_id: marker.data.parent_operation_id,
+    parent_manifest_digest: marker.data.parent_manifest_digest,
+    manifest_digest: marker.data.manifest_digest,
+    reconciliation_receipt_digest: marker.data.reconciliation_receipt_digest,
+    cutover_at: marker.data.cutover_at
+  }
+}
+
+export function adaptMigrationManifestV2(manifest, { parentAuthority = null } = {}) {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    throw new ResolverError('invalid_v2_manifest', 'V2 manifest must be an object')
+  }
+  if (manifest.schema_version !== CUTOVER_V2_SCHEMA_VERSION
+    || manifest.generation !== 2
+    || manifest.snapshot_scope !== 'partial_mutable_state_only'
+    || typeof manifest.operation_id !== 'string' || !UUID_RE.test(manifest.operation_id)
+    || typeof manifest.parent_operation_id !== 'string' || !UUID_RE.test(manifest.parent_operation_id)
+    || typeof manifest.parent_manifest_digest !== 'string' || !SHA256_RE.test(manifest.parent_manifest_digest)
+    || typeof manifest.reconciliation_receipt_digest !== 'string' || !SHA256_RE.test(manifest.reconciliation_receipt_digest)
+    || !Array.isArray(manifest.entries) || !Array.isArray(manifest.excluded_paths)
+    || !Number.isInteger(manifest.file_count)
+    || typeof manifest.manifest_digest !== 'string' || !SHA256_RE.test(manifest.manifest_digest)) {
+    throw new ResolverError('invalid_v2_manifest', 'V2 manifest header failed schema validation')
+  }
+
+  if (parentAuthority) {
+    if (manifest.parent_operation_id !== parentAuthority.operation_id
+      || manifest.parent_manifest_digest !== parentAuthority.manifest_digest) {
+      throw new ResolverError('v2_parent_authority_mismatch', 'V2 manifest parent chain does not match immutable V1 authority')
+    }
+  }
+
+  const snapshot = Object.create(null)
+  const symlinks = Object.create(null)
+  const regularTuples = []
+  for (const entry of manifest.entries) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) || typeof entry.rel_path !== 'string') {
+      throw new ResolverError('invalid_v2_manifest_entry', 'Malformed V2 entry')
+    }
+    assertSafeRelativePath(entry.rel_path)
+    if (Object.hasOwn(snapshot, entry.rel_path) || Object.hasOwn(symlinks, entry.rel_path)) {
+      throw new ResolverError('duplicate_v2_manifest_path', 'Duplicate V2 path: ' + entry.rel_path)
+    }
+    if (entry.file_type === 'file') {
+      if (typeof entry.sha256 !== 'string' || !SHA256_RE.test(entry.sha256)) {
+        throw new ResolverError('invalid_v2_manifest_hash', 'Invalid regular-file hash: ' + entry.rel_path)
+      }
+      snapshot[entry.rel_path] = entry.sha256
+      regularTuples.push([entry.rel_path, entry.sha256])
+    } else if (entry.file_type === 'symlink') {
+      if (typeof entry.symlink_target !== 'string' || !entry.symlink_target
+        || entry.symlink_target.startsWith('/') || entry.symlink_target.startsWith(String.fromCharCode(92))
+        || assertSafeRelativePath(entry.symlink_target).length !== 1) {
+        throw new ResolverError('invalid_v2_manifest_symlink', 'Invalid symlink target: ' + entry.rel_path)
+      }
+      if (entry.rel_path !== 'sessions/agy-sessions.json' || entry.symlink_target !== 'swarm-sessions.json') {
+        throw new ResolverError('unapproved_v2_manifest_symlink', 'Only the approved AGY sessions alias is accepted')
+      }
+      symlinks[entry.rel_path] = entry.symlink_target
+    } else {
+      throw new ResolverError('invalid_v2_manifest_entry', 'Unsupported V2 file type at ' + entry.rel_path)
+    }
+  }
+
+  if (regularTuples.length !== manifest.file_count) {
+    throw new ResolverError('v2_manifest_file_count_mismatch', 'V2 regular-file count does not match file_count')
+  }
+  const digest = computeMigrationManifestV2Digest({
+    schema_version: manifest.schema_version,
+    generation: manifest.generation,
+    parent_operation_id: manifest.parent_operation_id,
+    parent_manifest_digest: manifest.parent_manifest_digest,
+    snapshot_scope: manifest.snapshot_scope,
+    excluded_paths: manifest.excluded_paths,
+    reconciliation_receipt_digest: manifest.reconciliation_receipt_digest,
+    entries: regularTuples
+  })
+  if (digest !== manifest.manifest_digest) {
+    throw new ResolverError('v2_manifest_digest_mismatch', 'Generation-2 manifest digest does not match')
+  }
+
+  const excludedRoots = new Set()
+  for (const excluded of manifest.excluded_paths) {
+    assertSafeRelativePath(excluded)
+    excludedRoots.add(excluded.split('/')[0])
+  }
+  const coveredRoots = new Set(regularTuples.map(([path]) => path.split('/')[0]))
+  for (const root of V1_COVERED_LEGACY_ROOTS) {
+    if (!coveredRoots.has(root)) {
+      throw new ResolverError('v2_manifest_coverage_unproven', 'V2 snapshot does not establish coverage for ' + root)
+    }
+  }
+  for (const root of excludedRoots) {
+    if (coveredRoots.has(root)) {
+      throw new ResolverError('v2_manifest_scope_conflict', 'Excluded root also contains entries: ' + root)
+    }
+  }
+
+  const normalized = normalizeBaselineManifest(snapshot)
+  const capability = Object.freeze({
+    schema: 'f4.migration-manifest-adapter/v2',
+    generation: 2,
+    operation_id: manifest.operation_id,
+    parent_operation_id: manifest.parent_operation_id,
+    parent_manifest_digest: manifest.parent_manifest_digest,
+    reconciliation_receipt_digest: manifest.reconciliation_receipt_digest,
+    manifest_digest: digest,
+    baseline_digest: normalized.digest,
+    regular_file_count: regularTuples.length,
+    symlink_count: Object.keys(symlinks).length,
+    entry_count: manifest.entries.length
+  })
+  VERIFIED_V1_MANIFESTS.set(capability, Object.freeze({
+    snapshot: normalized.snapshot,
+    symlinks: Object.freeze({ ...symlinks }),
+    excludedRoots: Object.freeze([...excludedRoots]),
+    coveredRoots: Object.freeze([...coveredRoots]),
+    rootFilesCovered: regularTuples.some(([path]) => !path.includes('/'))
+  }))
+  return capability
+}
+
+export function readAndAdaptMigrationManifestV2({
+  manifestRoot,
+  manifestRel = DEFAULT_MANIFEST_V2_REL,
+  parentAuthority = null
+} = {}) {
+  const loaded = readJsonAt(manifestRoot, manifestRel, 'invalid_v2_manifest')
+  if (!loaded.exists) throw new ResolverError('v2_manifest_missing', 'V2 manifest missing at ' + manifestRel)
+  return adaptMigrationManifestV2(loaded.data, { parentAuthority })
+}
+
+export function writeCutoverMarkerV2Atomic(stateRoot, record, { journalRoot, journalRel = DEFAULT_C1_JOURNAL_REL } = {}) {
+  if (!isValidCutoverRecordV2(record)) {
+    throw new ResolverError('invalid_cutover_marker_v2', 'Generation-2 cutover record failed schema validation')
+  }
+  if (typeof journalRoot !== 'string' || !journalRoot.trim()) {
+    throw new ResolverError('missing_journal_root', 'journalRoot is mandatory for Generation-2 marker commit')
+  }
+  const opened = openPinnedParentDir(stateRoot, CUTOVER_MARKER_V2_REL, { allowMissingParent: false })
+  const dirFd = opened.dirFd
+  const leaf = opened.leaf
+  const pinnedSt = fstatSync(dirFd)
+  const tmpPath = fdPath(dirFd, `${leaf}.tmp.${process.pid}.${randomBytes(10).toString('hex')}`)
+  const targetPath = fdPath(dirFd, leaf)
+  const payload = Buffer.from(`${JSON.stringify(record, null, 2)}\n`, 'utf8')
+  const digest = sha256Buffer(payload)
+  const attemptId = randomBytes(16).toString('hex')
+  let fd = null
+  let commitStarted = false
+  try {
+    appendDurableJournalEntry({
+      journalRoot,
+      journalRel,
+      operationId: record.operation_id,
+      entry: {
+        attempt_id: attemptId,
+        stage: 'attempted',
+        target_rel: CUTOVER_MARKER_V2_REL,
+        expected_sha256: digest,
+        pinned_dir_dev: pinnedSt.dev,
+        pinned_dir_ino: pinnedSt.ino,
+        commit_state: 'attempting'
+      }
+    })
+    fd = openSync(tmpPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW || 0), 0o600)
+    writeFileSync(fd, payload)
+    fsyncSync(fd)
+    closeSync(fd)
+    fd = null
+    verifyPinnedDirIdentity({ rootDir: stateRoot, relPath: CUTOVER_MARKER_V2_REL, pinnedDirFd: dirFd, phase: 'pre_commit' })
+    try {
+      linkSync(tmpPath, targetPath)
+    } catch (err) {
+      if (err && err.code === 'EEXIST') {
+        throw new ResolverError('c1_rebase_already_committed', 'Generation-2 cutover marker already exists')
+      }
+      throw err
+    }
+    commitStarted = true
+    unlinkSync(tmpPath)
+    fsyncSync(dirFd)
+    verifyPinnedDirIdentity({ rootDir: stateRoot, relPath: CUTOVER_MARKER_V2_REL, pinnedDirFd: dirFd, phase: 'post_commit' })
+    appendDurableJournalEntry({
+      journalRoot,
+      journalRel,
+      operationId: record.operation_id,
+      entry: {
+        attempt_id: attemptId,
+        stage: 'committed',
+        target_rel: CUTOVER_MARKER_V2_REL,
+        expected_sha256: digest,
+        pinned_dir_dev: pinnedSt.dev,
+        pinned_dir_ino: pinnedSt.ino,
+        commit_state: 'committed'
+      }
+    })
+    return { authority: 'canonical', generation: 2, targetRel: CUTOVER_MARKER_V2_REL, attemptId }
+  } catch (err) {
+    if (fd !== null) try { closeSync(fd) } catch {}
+    try { unlinkSync(tmpPath) } catch {}
+    try {
+      appendDurableJournalEntry({
+        journalRoot,
+        journalRel,
+        operationId: record.operation_id,
+        entry: {
+          attempt_id: attemptId,
+          stage: commitStarted ? 'commit_uncertain' : 'failed_pre_commit',
+          target_rel: CUTOVER_MARKER_V2_REL,
+          expected_sha256: digest,
+          pinned_dir_dev: pinnedSt.dev,
+          pinned_dir_ino: pinnedSt.ino,
+          commit_state: commitStarted ? 'commit_uncertain' : 'not_committed',
+          error_code: err instanceof ResolverError ? err.code : err?.code || 'io_error'
+        }
+      })
+    } catch {}
+    if (commitStarted) {
+      throw new ResolverError('commit_uncertain_io_error', err.message, { attempt_id: attemptId, target_rel: CUTOVER_MARKER_V2_REL, retry_safe: false })
+    }
+    if (err instanceof ResolverError) throw err
+    throw new ResolverError('io_error', err.message, { attempt_id: attemptId, retry_safe: true })
+  } finally {
+    closeSync(dirFd)
+  }
+}
+
 /** Load the immutable migration evidence required by explicit canonical opt-in. */
 export function resolveVerifiedCanonicalContext({ stateRoot, env = process.env } = {}) {
   const manifestRoot = String(env.SWARM_MIGRATION_MANIFEST_ROOT || '').trim()
@@ -268,13 +602,52 @@ export function resolveVerifiedCanonicalContext({ stateRoot, env = process.env }
   if (!manifestRoot || !witnessRoot) {
     throw new ResolverError('canonical_migration_context_missing', 'SWARM_MIGRATION_MANIFEST_ROOT and SWARM_MIGRATION_WITNESS_ROOT are required')
   }
+  const generationRaw = String(env.SWARM_MIGRATION_GENERATION || '1').trim()
+  if (generationRaw !== '1' && generationRaw !== '2') {
+    throw new ResolverError('invalid_migration_generation', `Unsupported SWARM_MIGRATION_GENERATION: ${generationRaw}`)
+  }
+  if (generationRaw === '2') {
+    const parentAuthority = resolveAuthority({ stateRoot, witnessRoot })
+    if (parentAuthority.authority !== 'canonical') {
+      throw new ResolverError('v1_parent_authority_required', 'Generation-2 requires committed immutable V1 parent authority')
+    }
+    const authority = resolveAuthorityV2({ stateRoot, witnessRoot })
+    if (authority.parent_operation_id !== parentAuthority.operation_id
+      || authority.parent_manifest_digest !== parentAuthority.manifest_digest) {
+      throw new ResolverError('v2_parent_authority_mismatch', 'Generation-2 authority parent chain does not match V1')
+    }
+    const verifiedManifest = readAndAdaptMigrationManifestV2({ manifestRoot, parentAuthority })
+    getVerifiedV1Evidence(verifiedManifest, authority)
+    if (verifiedManifest.reconciliation_receipt_digest !== authority.reconciliation_receipt_digest) {
+      throw new ResolverError('v2_receipt_digest_mismatch', 'V2 manifest reconciliation_receipt_digest does not match V2 authority')
+    }
+    const receiptFile = readRegularFileAt(manifestRoot, DEFAULT_C1_RECEIPT_REL)
+    if (!receiptFile.exists) throw new ResolverError('v2_receipt_missing', 'Generation-2 reconciliation receipt is missing')
+    if (sha256Buffer(receiptFile.buffer) !== authority.reconciliation_receipt_digest) {
+      throw new ResolverError('v2_receipt_digest_mismatch', 'Generation-2 reconciliation receipt bytes do not match the committed digest')
+    }
+    let receipt
+    try { receipt = JSON.parse(receiptFile.buffer.toString('utf8')) } catch {
+      throw new ResolverError('invalid_c1_receipt', 'Generation-2 reconciliation receipt is malformed JSON')
+    }
+    if (!receipt || receipt.schema_version !== '1.0.0' || receipt.generation !== 2
+      || receipt.operation_id !== authority.operation_id
+      || receipt.parent_operation_id !== parentAuthority.operation_id
+      || receipt.parent_manifest_digest !== parentAuthority.manifest_digest
+      || receipt.c1_journal_rel !== DEFAULT_C1_JOURNAL_REL
+      || !Array.isArray(receipt.files) || receipt.files.length !== 5
+      || !receipt.sqlite || receipt.sqlite.verified !== true) {
+      throw new ResolverError('invalid_c1_receipt', 'Generation-2 reconciliation receipt failed schema/authority validation')
+    }
+    return Object.freeze({ stateRoot, witnessRoot, generation: 2, authority, parentAuthority, verifiedManifest })
+  }
   const verifiedManifest = readAndAdaptMigrationManifestV1({ manifestRoot })
   const authority = resolveAuthority({ stateRoot, witnessRoot })
   if (authority.authority !== 'canonical') {
     throw new ResolverError('canonical_authority_required', 'Marker and witness do not establish canonical authority')
   }
   getVerifiedV1Evidence(verifiedManifest, authority)
-  return Object.freeze({ stateRoot, witnessRoot, authority, verifiedManifest })
+  return Object.freeze({ stateRoot, witnessRoot, generation: 1, authority, verifiedManifest })
 }
 
 function getVerifiedV1Evidence(verifiedManifest, authority = null) {
