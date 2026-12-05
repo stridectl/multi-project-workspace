@@ -1,0 +1,17 @@
+# DRAFT ONLY — DO NOT INSTALL OR ENABLE WITHOUT SEPARATE E3-ACTIVATE AUTHORIZATION
+# Target path when authorized: ~/.config/systemd/user/swarm-health-summary.timer
+#
+# Opt-in daily health summary timer (completely decoupled from 15-minute swarm-overnight.timer).
+# Explicit Asia/Kolkata timezone avoids reliance on host timezone defaults.
+
+[Unit]
+Description=Daily F4 Canonical Swarm Health Summary (09:00 IST)
+
+[Timer]
+OnCalendar=*-*-* 09:00:00 Asia/Kolkata
+Persistent=false
+RandomizedDelaySec=60
+Unit=swarm-health-summary.service
+
+[Install]
+WantedBy=timers.target

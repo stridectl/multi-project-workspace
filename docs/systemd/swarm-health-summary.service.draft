@@ -1,0 +1,24 @@
+# DRAFT ONLY — DO NOT INSTALL OR ACTIVATE WITHOUT SEPARATE E3-ACTIVATE AUTHORIZATION
+# Target path when authorized: ~/.config/systemd/user/swarm-health-summary.service
+#
+# Opt-in daily read-only health summary delivery service.
+# - Independent of 15-minute swarm-overnight.timer idle-tick suppression.
+# - Intentionally omits ConditionPathExists=!STOP_SWARM so PAUSED state is reported daily.
+# - Narrow filesystem permissions: F4 state & migration backups are strictly read-only.
+
+[Unit]
+Description=Daily F4 Canonical Swarm Health Summary Delivery
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=HOME=/home/sunilkr
+Environment=PATH=/home/sunilkr/.nvm/versions/node/v24.22.2/bin:/usr/local/bin:/usr/bin:/bin
+Environment=SWARM_STATE_DIR=/home/sunilkr/.local/state/curl-ai-bridge
+Environment=SWARM_STATE_LAYOUT=canonical
+Environment=SWARM_MIGRATION_GENERATION=2
+Environment=SWARM_MIGRATION_MANIFEST_ROOT=/home/sunilkr/.local/state/curl-ai-bridge-migration-backups/bd39ee85-b47c-47d5-9a1d-08ff5dba628c
+Environment=SWARM_MIGRATION_WITNESS_ROOT=/home/sunilkr/.local/state/curl-ai-bridge-migration-backups/bd39ee85-b47c-47d5-9a1d-08ff5dba628c
+Environment=DISPATCH_STATE_DIR=/home/sunilkr/.local/state/mpw-dispatch-state
+ReadOnlyPaths=/home/sunilkr/.local/state/curl-ai-bridge /home/sunilkr/.local/state/curl-ai-bridge-migration-backups
+ExecStart=/home/sunilkr/.nvm/versions/node/v24.22.2/bin/node /home/sunilkr/Code/multi-project-workspace/scripts/swarm-health-summary-deliver.mjs --desktop --json
