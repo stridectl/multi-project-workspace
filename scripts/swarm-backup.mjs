@@ -98,13 +98,15 @@ export async function backupRegistries({
 } = {}) {
   const paths = statePaths({ ...process.env, SWARM_STATE_DIR: stateDir })
   const casesPath = join(paths.casesDir, 'cases.sqlite')
+  const discoveriesPath = join(paths.discoveriesDir, 'discoveries.sqlite')
   mkdirSync(backupDir, { recursive: true, mode: 0o700 })
   const results = [
     await backupOne(casesPath, backupDir, stamp, 'cases'),
+    await backupOne(discoveriesPath, backupDir, stamp, 'discoveries'),
     await backupOne(boardPath, backupDir, stamp, 'workspace-board')
   ]
   const rotated = {}
-  for (const label of ['cases', 'workspace-board']) {
+  for (const label of ['cases', 'discoveries', 'workspace-board']) {
     if (results.find((r) => r.label === label)?.ok) rotated[label] = rotateBackups(backupDir, label, { keep })
   }
   return { ok: results.every((r) => r.ok || r.reason === 'db_not_found'), schema: BACKUP_SCHEMA, stamp, backupDir, results, rotated }

@@ -13,7 +13,7 @@ import { statePaths } from '../../../../../scripts/swarm-state-paths.mjs'
 export const DISCOVERY_DB_FILENAME = 'discoveries.sqlite'
 
 export function defaultDiscoveryDir(env = process.env) {
-  return join(statePaths(env).root, 'discoveries')
+  return statePaths(env).discoveriesDir
 }
 
 function dbPath(dir) {

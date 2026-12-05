@@ -61,14 +61,17 @@ test('#302: backupRegistries resolves cases directory from state layout and reta
   process.env.SWARM_STATE_LAYOUT = 'legacy'
   try {
     mkdirSync(join(root, 'queue', 'cases'), { recursive: true })
+    mkdirSync(join(root, 'discoveries'), { recursive: true })
     const cases = createDb(join(root, 'queue', 'cases', 'cases.sqlite'), 'case-row')
+    const discoveries = createDb(join(root, 'discoveries', 'discoveries.sqlite'), 'disc-row')
     const board = createDb(join(root, 'board.sqlite'), 'board-row')
     const res = await backupRegistries({ stateDir: root, boardPath: join(root, 'board.sqlite'), stamp: 'S1' })
     assert.equal(res.ok, true, JSON.stringify(res))
-    assert.equal(res.results.length, 2)
+    assert.equal(res.results.length, 3)
     assert.ok(res.results.every((r) => r.ok))
     assert.ok(res.results.every((r) => r.integrity === 'ok'))
     assert.ok(existsSync(join(root, 'backups', 'sqlite', 'cases-S1.sqlite')))
+    assert.ok(existsSync(join(root, 'backups', 'sqlite', 'discoveries-S1.sqlite')))
     assert.ok(existsSync(join(root, 'backups', 'sqlite', 'workspace-board-S1.sqlite')))
     const copied = new Database(join(root, 'backups', 'sqlite', 'cases-S1.sqlite'), { readonly: true })
     assert.equal(copied.prepare('SELECT value FROM records ORDER BY id DESC LIMIT 1').get().value, 'case-row')
@@ -77,6 +80,7 @@ test('#302: backupRegistries resolves cases directory from state layout and reta
     assert.equal(partial.ok, true, 'missing board is reported, not fatal')
     assert.equal(partial.results.find((r) => r.label === 'workspace-board').reason, 'db_not_found')
     cases.close()
+    discoveries.close()
     board.close()
   } finally {
     if (previousLayout === undefined) delete process.env.SWARM_STATE_LAYOUT

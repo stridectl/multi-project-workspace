@@ -71,6 +71,7 @@ export function statePaths(env = process.env) {
     // Registries were not part of the CP-2 mutable-state snapshot; retain their
     // existing root-level paths until a separately verified migration covers them.
     registriesDir: join(root, 'registries'),
+    discoveriesDir: join(root, 'discoveries'),
     jobsDir: join(root, 'registries', 'jobs'),
     workItemsDir: join(root, 'registries', 'work-items'),
     queueDir,
@@ -170,6 +171,7 @@ export const BOOTSTRAP_DIRS = Object.freeze([
   'relay',
   'registries/jobs',
   'registries/work-items',
+  'discoveries',
   'queue/cases',
   'queue/active',
   'overnight',
@@ -186,6 +188,7 @@ export function bootstrapDirsForLayout(env = process.env) {
     'active/relay',
     'registries/jobs',
     'registries/work-items',
+    'discoveries',
     'active/queue/cases',
     'active/queue/active',
     'active/overnight',
