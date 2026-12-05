@@ -3,7 +3,7 @@
 **As of:** 2026-12-05
 **Baseline:** Accepted E0 Rev 3 specification
 **Repository:** multi-project-workspace / master
-**Authorization:** E1 implementation & offline verification complete; E2 commit/push authorized. E3 delivery/scheduling remains unauthorized.
+**Authorization:** E1/E2/E3 complete and verified (`1da6fb1`, `d65c7cc`); daily `swarm-health-summary.timer` (`09:00:00 Asia/Kolkata`) active and live-verified.
 
 ## Scope authorized for E1
 
@@ -33,9 +33,9 @@
 | API regression suite | 1,135/1,135 passing |
 | Workspace-federation validator | PASS |
 | ESLint (E1 files) and git diff --check | PASS |
-| E2 commit/push | Authorized & published |
-| E3 delivery/scheduling | Not authorized |
+| E2 commit/push | Published (`1da6fb1`) |
+| E3 delivery/scheduling | Published (`d65c7cc`) & activated (`swarm-health-summary.timer` active) |
 
 ## Verification boundary
 
-Only temporary synthetic fixtures and repository-local tests may be used for E1 verification. The production health CLI was not invoked. No live state, systemd configuration, scheduler, notification policy, credentials, provider, or network was touched. E1 closeout still requires final diff review and an explicit operator decision on whether to request E2.
+Only temporary synthetic fixtures and repository-local tests were used for E1/E3 offline verification. E2 (`1da6fb1`) and E3 (`d65c7cc`) are published, and the daily `swarm-health-summary.timer` is active with `ReadOnlyPaths=` enforced on F4 state and migration backups.

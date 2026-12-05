@@ -1,7 +1,7 @@
 # F4 Phase F — Offline Recovery Drill Evidence & Repository Provenance
 
 **Recorded:** 2026-12-05  
-**Scope:** Strictly offline synthetic fixtures + read-only provenance inspection (zero production state, timer, or Generation-2 authority changes; uncommitted).
+**Scope:** Strictly offline synthetic fixtures + read-only provenance inspection (zero production state, timer, or Generation-2 authority changes; published at `c03163e`).
 
 ---
 
@@ -22,7 +22,7 @@
 
 ## 2. Repository Provenance Disposition
 
-- **`multi-project-workspace`:** Modified `docs/operations/f4/README.md`, `scripts/swarm-health-summary.mjs` (Drill 3 fix), and untracked `docs/operations/f4/phase-f/` + `tests/workspace-federation/f4-phase-f-drills.test.mjs`. Clean `git diff --check`; ready for separate commit/push authorization.
+- **`multi-project-workspace`:** Phase F plan, `drill-evidence.md`, `f4-phase-f-drills.test.mjs`, and the `SQLITE_CORRUPT` fix in `swarm-health-summary.mjs` published at `c03163e`.
 - **`entry` (`/home/sunilkr/Code/entry`):** `HEAD == origin/main == 4689260`. The 4 deleted `Docs/*.md` files and 3 untracked `Docs/` items (`A multi agent headless.txt`, `F1-control-plane-design-v1.0.0/`, `keep/`) are user reference documents unrelated to F4. **Disposition:** `preserve_user_work_do_not_clean`.
 
 ---
