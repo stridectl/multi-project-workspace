@@ -244,6 +244,7 @@ case "$cmd" in
     node --input-type=module -e '
       import fs from "node:fs";
       import path from "node:path";
+      import { execFileSync } from "node:child_process";
       import { statePaths } from "'"$SWARM_CLI_DIR"'/swarm-state-paths.mjs";
       const paths = statePaths();
       const root = paths.root;
@@ -328,6 +329,7 @@ case "$cmd" in
     node --input-type=module -e '
       import fs from "node:fs";
       import path from "node:path";
+      import { execFileSync } from "node:child_process";
       import { statePaths } from "'"$SWARM_CLI_DIR"'/swarm-state-paths.mjs";
       const paths = statePaths();
       const root = paths.root;
@@ -371,6 +373,7 @@ case "$cmd" in
     node --input-type=module -e '
       import fs from "node:fs";
       import path from "node:path";
+      import { execFileSync } from "node:child_process";
       import { statePaths } from "'"$SWARM_CLI_DIR"'/swarm-state-paths.mjs";
       import { resolveVerifiedCanonicalContext, updateBaselineAtomic } from "'"$SWARM_CLI_DIR"'/swarm-state-dual-resolver.mjs";
       const paths = statePaths();
@@ -474,11 +477,29 @@ case "$cmd" in
           const shaMatch = hText.match(/^- head_sha:\s*(\S+)/m);
           const hSha = shaMatch ? shaMatch[1] : null;
           let headSha = null;
-          try { headSha = require("child_process").execFileSync("git", ["-C", process.env.MPW_DIR, "rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim(); } catch {}
-          const staleNote = hSha && headSha && hSha !== headSha ? ` [handoff_stale: ${hSha} != HEAD ${headSha}]` : "";
+          try { headSha = execFileSync("git", ["-C", process.env.MPW_DIR, "rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim(); } catch {}
+          const staleDays = Number(process.env.SWARM_HANDOFF_STALE_DAYS || 3);
+          const ageDays = Math.floor((Date.now() - latestH.mtimeMs) / 86400000);
+          const staleReasons = [];
+          if (hSha && headSha && hSha !== headSha) staleReasons.push(`${hSha}!=${headSha}`);
+          if (ageDays > staleDays) staleReasons.push(`age=${ageDays}d>${staleDays}d`);
+          const staleNote = staleReasons.length ? ` [handoff_stale: ${staleReasons.join(", ")}]` : "";
           console.log(`latest_handoff: ${latestH.f} (${new Date(latestH.mtimeMs).toISOString().slice(0,19)}Z)${staleNote} -> run "swarm handoff --read"`);
         }
       }
+      // Read-only dirty-tree anomaly check across core workspace repos
+      const wsRoot = process.env.SWARM_WORKSPACE_ROOT || path.dirname(process.env.MPW_DIR);
+      const dirtyRepos = [];
+      for (const repo of ["multi-project-workspace", "curl-ai-bridge", "stridectl"]) {
+        const repoDir = path.join(wsRoot, repo);
+        if (!fs.existsSync(path.join(repoDir, ".git"))) continue;
+        try {
+          const out = execFileSync("git", ["-C", repoDir, "status", "--porcelain"], { encoding: "utf8" });
+          const n = out.split(/\r?\n/).filter(Boolean).length;
+          if (n > 0) dirtyRepos.push(`${repo}(${n})`);
+        } catch {}
+      }
+      console.log("dirty_trees:", dirtyRepos.length ? dirtyRepos.join(", ") : "clean");
       // Active AGY session bloat check (protects weekly quota: warn at >=60KB or >=20 lines)
       const brainDir = path.join(home, ".gemini/antigravity-cli/brain");
       if (fs.existsSync(brainDir)) {
