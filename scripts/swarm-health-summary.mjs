@@ -115,7 +115,9 @@ export function inspectSqliteIntegrity(path) {
     const ok = rows.length === 1 && Object.values(rows[0])[0] === 'ok'
     return { state: ok ? 'ok' : 'corrupt', path, wal: wal.exists, shm: shm.exists, result: rows }
   } catch (error) {
-    return { state: classifyError(error).toLowerCase(), path, wal: wal.exists, shm: shm.exists, error: errorCode(error) }
+    const code = errorCode(error)
+    const state = code === 'SQLITE_CORRUPT' || code === 'SQLITE_NOTADB' ? 'corrupt' : classifyError(error).toLowerCase()
+    return { state, path, wal: wal.exists, shm: shm.exists, error: code }
   } finally { if (db) db.close() }
 }
 function inspectDispatchStateDir(path, uid = process.getuid?.() ?? userInfo().uid) {
