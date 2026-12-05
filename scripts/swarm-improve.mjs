@@ -99,7 +99,7 @@ if (isMain) {
       }
     } else {
       appendFileSync(join(paths.lessonsDir, 'decision-lessons.jsonl'),
-        lessonRecords.map((record) => JSON.stringify(record)).join('\\n') + '\\n',
+        lessonRecords.map((record) => JSON.stringify(record)).join('\n') + '\n',
         { mode: 0o600 })
     }
   }
