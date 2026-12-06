@@ -65,7 +65,12 @@ function nativeAuth(cli, home, provider = null) {
   }
   if (cli === 'opencode') {
     const doc = parseJson(home + '/.local/share/opencode/auth.json')
-    return doc && Object.keys(doc).length ? { state: 'authenticated', detail: 'OpenCode auth store has provider entries; credential values not read' } : { state: 'unknown', detail: 'OpenCode auth store not confirmed' }
+    if (doc && Object.keys(doc).length) return { state: 'authenticated', detail: 'OpenCode auth store has provider entries; credential values not read' }
+    const r = spawnSync('opencode', ['auth', 'list'], { encoding: 'utf8', timeout: 10000 })
+    const s = (r.stdout || '') + (r.stderr || '')
+    return r.status === 0 && /\b(stored|environment)\b/i.test(s)
+      ? { state: 'authenticated', detail: 'OpenCode native auth list confirmed stored/environment credentials' }
+      : { state: 'unknown', detail: 'OpenCode auth store not confirmed' }
   }
   if (cli === 'hermes') {
     const authProvider = String(provider || '').toLowerCase().includes('nous') ? 'nous' : provider
