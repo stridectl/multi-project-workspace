@@ -416,7 +416,7 @@ case "$cmd" in
       // SOLVE-005: measure-phase summary (decision outcomes + failed-evidence reopens).
       const ledger = path.join(root, "queue/measurements/decision-outcomes.jsonl");
       if (fs.existsSync(ledger)) {
-        const rows = fs.readFileSync(ledger, "utf8").split("\\n").filter(Boolean).map(l => { try { return JSON.parse(l) } catch { return null } }).filter(Boolean);
+        const rows = fs.readFileSync(ledger, "utf8").split("\n").filter(Boolean).map(l => { try { return JSON.parse(l) } catch { return null } }).filter(Boolean);
         const reopens = rows.filter(r => r.decision === "reopen").length;
         const withEvidence = rows.filter(r => typeof r.evidenceScore === "number");
         const avg = withEvidence.length ? Math.round(withEvidence.reduce((s, r) => s + r.evidenceScore, 0) / withEvidence.length) : null;
@@ -436,7 +436,7 @@ case "$cmd" in
         colab: path.join(home, ".config/colab-cli"),
         local_llama: path.join(home, ".local/state/local-llama-cli/sessions"),
         remote_gpu: path.join(home, ".local/state/remote-gpu-cli/output"),
-        ai_catalog: path.join(home, "Code/ENTRY/AI/opencode-consol"),
+        ai_catalog: path.join(home, "Code/entry/AI/opencode-consol"),
         reports: path.join(root, "reports")
       };
       const metaPath = path.join(paths.notificationsDir, "wakeup-meta.json");
