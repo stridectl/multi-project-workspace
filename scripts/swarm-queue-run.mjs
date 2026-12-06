@@ -516,21 +516,39 @@ async function main() {
   }
 
   const sessionId = opts.session || task.pinned?.sessionId || null
+  const requestedQuotaPool = opts['quota-pool'] || task.pinned?.quotaPool || null
   let regSession = null
-  if (sessionId && (!opts.cli && !task.pinned?.cli || !opts.provider && !task.pinned?.provider)) {
-    const regPath = registryPath
-    if (regPath && existsSync(regPath)) {
-      try {
-        const reg = JSON.parse(readFileSync(regPath, 'utf8'))
-        regSession = (Array.isArray(reg?.sessions) ? reg.sessions : []).find((s) => s && s.sessionId === sessionId) || null
-      } catch {}
-    }
+  let poolSession = null
+  if (registryPath && existsSync(registryPath) && (sessionId || (requestedQuotaPool && !task.pinned?.cli))) {
+    try {
+      const reg = JSON.parse(readFileSync(registryPath, 'utf8'))
+      const sessions = Array.isArray(reg?.sessions) ? reg.sessions : []
+      if (sessionId) regSession = sessions.find((s) => s && s.sessionId === sessionId) || null
+      if (requestedQuotaPool && !task.pinned?.cli) {
+        const poolMatches = sessions.filter((s) => s && s.quotaPool === requestedQuotaPool && s.cli && s.provider && s.model)
+        poolSession = poolMatches.find((s) => s.status === 'active')
+          || poolMatches.find((s) => s.status === 'standby' || s.status === 'idle')
+          || poolMatches[0]
+          || null
+      }
+    } catch {}
   }
+  const effectivePinned = (task.pinned || poolSession || requestedQuotaPool)
+    ? {
+        ...(poolSession ? { cli: poolSession.cli, provider: poolSession.provider, model: poolSession.model, quotaPool: poolSession.quotaPool } : {}),
+        ...(task.pinned || {}),
+        ...(opts.cli ? { cli: opts.cli } : {}),
+        ...(opts.provider ? { provider: opts.provider } : {}),
+        ...(opts.model ? { model: opts.model } : {}),
+        ...(requestedQuotaPool ? { quotaPool: requestedQuotaPool } : {})
+      }
+    : null
+  const effectiveTask = effectivePinned ? { ...task, pinned: effectivePinned } : task
   const ctx = {
-    cli: resolveSiblingCli({ explicitCli: opts.cli, task, registrySession: regSession }),
-    model: opts.model || task.pinned?.model || (sessionId ? null : 'opencode/deepseek-v4.1-flash-free'),
+    cli: resolveSiblingCli({ explicitCli: opts.cli, task: effectiveTask, registrySession: regSession }),
+    model: opts.model || effectivePinned?.model || (sessionId ? null : 'opencode/deepseek-v4.1-flash-free'),
     sessionId,
-    provider: opts.provider || task.pinned?.provider || regSession?.provider || 'opencode',
+    provider: opts.provider || effectivePinned?.provider || regSession?.provider || 'opencode',
     prompt: opts.prompt || task.title || ''
   }
 
@@ -577,7 +595,7 @@ async function main() {
   // write occurs when blocked. Local mutation-plan simulation runs first.
   if (!opts['dry-run'] && !['review', 'publish'].includes(job.type)) {
     const readiness = collectSwarmReadiness({
-      task,
+      task: effectiveTask,
       rootDir: resolveExecutionCwd(opts.repository) || process.cwd(),
       env: stateEnv,
       registryPath

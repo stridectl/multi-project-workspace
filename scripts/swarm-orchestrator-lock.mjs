@@ -197,7 +197,7 @@ export function acquireOrchestratorLock({
     else writeFn(path, payload, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
     return { ok: true, lock: readOrchestratorLock(path, { readFileSync: readFn }), path }
   } catch (err) {
-    if (err?.code !== 'EEXIST') throw err
+    if (err?.code !== 'EEXIST' && err?.code !== 'canonical_target_exists') throw err
   }
 
   const existing = readOrchestratorLock(path, { readFileSync: readFn })
@@ -209,7 +209,7 @@ export function acquireOrchestratorLock({
       else writeFn(path, payload, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
       return { ok: true, lock: readOrchestratorLock(path, { readFileSync: readFn }), path }
     } catch (err2) {
-      if (err2?.code !== 'EEXIST') throw err2
+      if (err2?.code !== 'EEXIST' && err2?.code !== 'canonical_target_exists') throw err2
     }
     return refuse(readOrchestratorLock(path, { readFileSync: readFn }) || { holder: 'unknown', runId: null, pid: null, startedAt: new Date(nowMs).toISOString(), expiresAt: null })
   }
