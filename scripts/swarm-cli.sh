@@ -468,7 +468,15 @@ case "$cmd" in
         reports: path.join(root, "reports")
       };
       const metaPath = path.join(paths.notificationsDir, "wakeup-meta.json");
-      const prev = fs.existsSync(metaPath) ? JSON.parse(fs.readFileSync(metaPath, "utf8")) : {};
+      const fallbackMetaPath = process.env.SWARM_WAKEUP_META_PATH || path.join(home, "Code/.cache/swarm/wakeup-meta.json");
+      let readMetaPath = null;
+      for (const cand of [metaPath, fallbackMetaPath]) {
+        if (!cand || !fs.existsSync(cand)) continue;
+        if (!readMetaPath || fs.statSync(cand).mtimeMs > fs.statSync(readMetaPath).mtimeMs) {
+          readMetaPath = cand;
+        }
+      }
+      const prev = readMetaPath ? JSON.parse(fs.readFileSync(readMetaPath, "utf8")) : {};
       const curr = {}, changed = [];
       for (const [k, d] of Object.entries(dirs)) {
         if (!fs.existsSync(d)) continue;
@@ -494,6 +502,12 @@ case "$cmd" in
         }
       } catch (e) {
         if (!e || (e.code !== "EACCES" && e.code !== "EROFS" && e.code !== "EPERM")) throw e;
+        try {
+          fs.mkdirSync(path.dirname(fallbackMetaPath), { recursive: true, mode: 0o700 });
+          fs.writeFileSync(fallbackMetaPath, metaPayload, { mode: 0o600 });
+        } catch (e2) {
+          if (!e2 || (e2.code !== "EACCES" && e2.code !== "EROFS" && e2.code !== "EPERM")) throw e2;
+        }
       }
       console.log("cli_meta_changed:", changed.length ? changed.join(", ") : "none");
       // Latest Session Handoff Card (zero-LLM cross-session continuity)
