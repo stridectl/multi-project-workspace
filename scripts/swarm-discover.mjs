@@ -740,7 +740,7 @@ if (isMain) {
   })
   const splitBrainChecks = !opts.seedOnly && opts.splitBrain ? discoverSplitBrainChecks() : null
   const externalScan = !opts.seedOnly && opts.externalRoots.length ? discoverExternalRoots({ externalRoots: opts.externalRoots }) : null
-  const workspaceIndex = !opts.seedOnly && opts.indexWorkspace
+  const wsIndex = !opts.seedOnly
     ? scanWorkspaceIndex({
       roots: [opts.repoDir, ...opts.externalRoots.map((e) => ({ ...e, readOnly: true }))],
       apply: opts.apply
@@ -763,7 +763,7 @@ if (isMain) {
     candidates,
     splitBrainChecks,
     externalScan,
-    workspaceIndex: workspaceIndex ? { changed: workspaceIndex.changed, fileCount: workspaceIndex.fileCount, path: workspaceIndex.path } : null,
+    workspaceIndex: wsIndex ? { changed: wsIndex.changed, fileCount: wsIndex.fileCount, path: wsIndex.path } : null,
     sync
   }
   process.stdout.write(opts.json ? `${JSON.stringify(payload, null, 2)}\n` : `${opts.mode}: ${candidates.length} candidate(s)\n`)
