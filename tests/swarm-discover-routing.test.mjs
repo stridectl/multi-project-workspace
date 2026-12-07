@@ -14,12 +14,11 @@ test('routes candidates by option count into discovery, queue, or case registrie
     const queueDir = join(dir, 'queue');
     const caseDir = join(dir, 'cases');
     const discoveryDir = join(dir, 'discoveries');
-    const seedTasks = [
-      { taskId: 'zero-options', summary: 'No options', kind: 'discovery', options: [] },
-      { taskId: 'one-option', summary: 'One option', options: [{ id: 'keep', label: 'Keep' }] },
-      { taskId: 'many-options', summary: 'Multiple options', options: [{ id: 'a' }, { id: 'b' }] }
+    const candidates = [
+      { taskId: 'zero-options', summary: 'No options', kind: 'discovery', priority: 'P2', options: [] },
+      { taskId: 'one-option', summary: 'One option', kind: 'task', priority: 'P2', options: [{ id: 'keep', label: 'Keep' }] },
+      { taskId: 'many-options', summary: 'Multiple options', kind: 'case', priority: 'P2', options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] }
     ];
-    const candidates = discoverCandidates({ repoDir: dir, seedTasks, seedOnly: true });
     const result = syncDiscoveredToQueue(queueDir, candidates, {
       apply: true, caseDir, discoveryDir, reconcile: false
     });
