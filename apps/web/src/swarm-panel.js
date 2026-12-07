@@ -7,6 +7,38 @@ function el(tag, className, text) {
   return node
 }
 
+function formatLastTick(lastTick, err) {
+  if (err) return `error (${err})`
+  if (typeof lastTick === 'string') return lastTick || 'unavailable'
+  return lastTick?.text || lastTick?.content || lastTick?.summary || 'unavailable'
+}
+
+function formatTimer(timer, err) {
+  if (err) return `error (${err})`
+  return timer?.nextRun || timer?.next_run || 'unavailable'
+}
+
+function formatDropbox(dropbox, err) {
+  if (err) return `error (${err})`
+  if (dropbox?.status) return dropbox.status
+  if (dropbox?.activeState) return dropbox.activeState
+  if (typeof dropbox?.healthy === 'boolean') return dropbox.healthy ? 'healthy' : 'unhealthy'
+  return 'unavailable'
+}
+
+function normalizeJobs(jobs) {
+  if (Array.isArray(jobs)) {
+    return jobs.map((j) => ({ id: j.id, status: j.status || 'unknown' }))
+  }
+  if (jobs && typeof jobs === 'object') {
+    return Object.entries(jobs).map(([id, val]) => ({
+      id,
+      status: typeof val === 'string' ? val : (val?.status || 'unknown')
+    }))
+  }
+  return []
+}
+
 /**
  * Mount a thin swarm-gui dashboard panel into a DOM container,
  * backed exclusively by swarm-api HTTP+SSE.
@@ -79,29 +111,41 @@ export async function mountSwarmPanel(container, { client = createSwarmGuiClient
     const counts = state.schedule?.counts || state.status?.counts || { tasks: 0, cases: 0 }
     stats.append(el('span', null, `Workflows: ${state.workflows.length} (${wfNames})`))
     stats.append(el('span', null, `SP-009 Queue: ${counts.tasks ?? 0} task(s), ${counts.cases ?? 0} case(s)`))
-    stats.append(el('span', 'swarm-last-tick', `Last Tick: ${state.errors.lastTick ? `error (${state.errors.lastTick})` : (state.lastTick?.text || state.lastTick?.summary || 'unavailable')}`))
-    stats.append(el('span', 'swarm-timer', `Next Timer: ${state.errors.timer ? `error (${state.errors.timer})` : (state.timer?.nextRun || 'unavailable')}`))
-    stats.append(el('span', 'swarm-dropbox', `Dropbox: ${state.errors.dropbox ? `error (${state.errors.dropbox})` : (state.dropbox?.status || 'unavailable')}`))
+    stats.append(el('span', 'swarm-last-tick', `Last Tick: ${formatLastTick(state.lastTick, state.errors.lastTick)}`))
+    stats.append(el('span', 'swarm-timer', `Next Timer: ${formatTimer(state.timer, state.errors.timer)}`))
+    stats.append(el('span', 'swarm-dropbox', `Dropbox: ${formatDropbox(state.dropbox, state.errors.dropbox)}`))
     if (state.lastEvent) stats.append(el('span', 'swarm-sse', `SSE: ${state.lastEvent}`))
     section.append(stats)
 
     // Active Queue j1/j2/j3 badges + plan SHA-256 + gated verdict controls
-    const activeTasks = Array.isArray(state.queueInfo?.tasks) ? state.queueInfo.tasks : []
-    if (activeTasks.length > 0) {
+    const activeTasks = Array.isArray(state.queueInfo)
+      ? state.queueInfo
+      : (Array.isArray(state.queueInfo?.tasks) ? state.queueInfo.tasks : [])
+    if (state.errors.queueInfo) {
+      section.append(el('div', 'swarm-queue-error', `Active Queue: error (${state.errors.queueInfo})`))
+    } else if (activeTasks.length > 0) {
       const qList = el('ul', 'swarm-active-queue')
       for (const t of activeTasks) {
         const li = el('li', 'swarm-active-task')
+        li.dataset.taskId = t.taskId || ''
         li.append(el('strong', null, `${t.taskId} (${t.state || 'unknown'}) `))
-        for (const j of t.jobs || []) {
-          li.append(el('span', `swarm-job-badge swarm-job-${j.status}`, `${j.id}:${j.status} `))
+        for (const j of normalizeJobs(t.jobs)) {
+          const badge = el('span', `swarm-job-badge swarm-job-${j.status}`, `${j.id}:${j.status} `)
+          badge.dataset.jobId = j.id
+          badge.dataset.jobStatus = j.status
+          li.append(badge)
         }
-        if (t.planSha256) {
-          li.append(el('code', 'swarm-plan-sha', `sha256:${t.planSha256}`))
+        const sha = t.planSha256 || t.plan_sha256
+        if (sha) {
+          li.append(el('code', 'swarm-plan-sha', `sha256:${sha}`))
         }
         if (t.state === 'review_plan' && typeof client.setVerdict === 'function') {
           for (const v of ['ACCEPT', 'REJECT']) {
             const vBtn = el('button', `swarm-btn swarm-btn-verdict`, v)
             vBtn.type = 'button'
+            vBtn.dataset.action = 'verdict'
+            vBtn.dataset.verdict = v
+            vBtn.dataset.taskId = t.taskId || ''
             vBtn.disabled = state.inFlight
             vBtn.onclick = async () => {
               state.inFlight = true
