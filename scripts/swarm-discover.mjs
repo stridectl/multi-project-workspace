@@ -389,6 +389,43 @@ export function discoverCandidates({
       })
     }
 
+    // $0 case-sensitivity detector: scans scripts/*.mjs and scripts/*.js for
+    // hardcoded 'Code/ENTRY' or 'ENTRY/' occurring before or without a lowercase
+    // 'Code/entry' or 'entry/' check, and registers a P2 non-blocker candidate.
+    const entryDir = resolve(repoDir)
+    const offendingFiles = []
+    const entryExts = ['.mjs', '.js']
+    for (const ext of entryExts) {
+      const dir = join(entryDir, 'scripts')
+      if (!existsSync(dir)) continue
+      try {
+        for (const file of readdirSync(dir).sort()) {
+          if (!file.endsWith(ext)) continue
+          const path = join(dir, file)
+          const content = readFileSync(path, 'utf8')
+          const hasUpper = /Code\/ENTRY|ENTRY\//.test(content)
+          const hasLower = /Code\/entry|entry\//.test(content)
+          if (hasUpper && !hasLower) {
+            offendingFiles.push(file)
+          }
+        }
+      } catch { /* skip unreadable dirs */ }
+    }
+    if (offendingFiles.length) {
+      candidates.push({
+        taskId: `disc-case-sensitive-entry-path`,
+        kind: 'discovery',
+        state: 'open_discovery',
+        options: [],
+        source: 'case_sensitivity_detector',
+        priority: 'P2',
+        blocker: false,
+        costTier: 'local',
+        summary: `${repoTag}Case-sensitive entry path: hardcoded Code/ENTRY or ENTRY/ found in ${offendingFiles.join(', ')} without corresponding Code/entry or entry/ check`.slice(0, 160),
+        jobs: [{ type: 'plan' }, { type: 'review' }]
+      })
+    }
+
     // GitHub Issues discovery (opt-out via githubIssues: false). Fails closed to
     // an empty list, so non-GitHub repos add nothing.
     if (githubIssues !== false) {
