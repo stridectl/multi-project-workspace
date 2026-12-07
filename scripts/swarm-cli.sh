@@ -460,6 +460,37 @@ case "$cmd" in
         const keys = Array.isArray(l) ? l.map(x => x.id) : Object.keys(l);
         console.log("lessons_total:", keys.length, "latest:", keys.slice(-3).join(", "));
       }
+      // Compact read-only summary of unresolved special errors. Corrupt JSONL
+      // records are ignored so diagnostics never prevent the wakeup brief.
+      const specialErrorsPath = path.join(root, "active", "errors", "special-errors.jsonl");
+      const specialErrorGroups = new Map();
+      if (fs.existsSync(specialErrorsPath)) {
+        for (const line of fs.readFileSync(specialErrorsPath, "utf8").split(/\r?\n/)) {
+          if (!line.trim()) continue;
+          let entry;
+          try { entry = JSON.parse(line); } catch { continue; }
+          if (!entry || typeof entry !== "object" || entry.resolved) continue;
+          const code = entry.code ?? null;
+          const cli = entry.cli ?? null;
+          const model = entry.model ?? null;
+          const key = JSON.stringify([code, cli, model]);
+          let group = specialErrorGroups.get(key);
+          if (!group) {
+            group = { code, cli, model, count: 0, last_seen: null };
+            specialErrorGroups.set(key, group);
+          }
+          group.count++;
+          const lastSeen = entry.last_seen ?? entry.lastSeen ?? null;
+          if (lastSeen != null && (group.last_seen == null || String(lastSeen) > String(group.last_seen))) {
+            group.last_seen = lastSeen;
+          }
+        }
+      }
+      const groupedSpecialErrors = [...specialErrorGroups.values()];
+      console.log("specialErrors:", JSON.stringify({
+        total: groupedSpecialErrors.reduce((sum, group) => sum + group.count, 0),
+        grouped: groupedSpecialErrors
+      }));
       // Metadata-only freshness check across sibling CLI locations (read-only, no secrets, mergeNativeArtifacts=false)
       const home = process.env.HOME;
       const dirs = {
