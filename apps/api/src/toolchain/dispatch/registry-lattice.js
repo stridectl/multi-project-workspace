@@ -20,9 +20,17 @@
  *
  * This module is pure: no filesystem or database access.
  */
-import { promoteCaseToTask, demoteTaskToCase } from './case-task-lifecycle.js'
+import {
+  promoteCaseToTask,
+  demoteTaskToCase,
+  promoteDiscoveryToTask,
+  promoteDiscoveryToCase,
+  demoteTaskToDiscovery,
+  demoteCaseToDiscovery
+} from './case-task-lifecycle.js'
 
 export const TIERS = Object.freeze({
+  DISCOVERY: 'discovery',
   CASE: 'case',
   TASK: 'task',
   JOB: 'job',
@@ -31,6 +39,10 @@ export const TIERS = Object.freeze({
 
 /** authority: true means the transition grants execution power and needs an authorization ref. */
 export const TRANSITIONS = Object.freeze({
+  'discovery>task': { authority: false },
+  'discovery>case': { authority: false },
+  'task>discovery': { authority: false },
+  'case>discovery': { authority: false },
   'case>task': { authority: false },
   'task>case': { authority: false },
   'task>job': { authority: true },
@@ -41,6 +53,10 @@ export const TRANSITIONS = Object.freeze({
 
 /** Source states from which a transition is legal. Absent state = not checked. */
 const LEGAL_SOURCE_STATES = Object.freeze({
+  'discovery>task': Object.freeze(['open_discovery']),
+  'discovery>case': Object.freeze(['open_discovery']),
+  'task>discovery': Object.freeze(['queued']),
+  'case>discovery': Object.freeze(['open_case']),
   'case>task': Object.freeze(['open_case']),
   'task>case': Object.freeze(['queued']),
   'task>job': Object.freeze(['queued']),
@@ -91,6 +107,26 @@ export function promoteCaseToTaskRecord(item, optionId, ctx = {}) {
 /** task -> case: the work resolved to two or more viable options. Owned by SP-009. */
 export function demoteTaskToCaseRecord(item, newOptions, ctx = {}) {
   return demoteTaskToCase(item, newOptions, { reason: ctx.reason || null })
+}
+
+/** discovery -> task: single clear option identified. Owned by SP-009. */
+export function promoteDiscoveryToTaskRecord(item, option, ctx = {}) {
+  return promoteDiscoveryToTask(item, option, { reason: ctx.reason || null })
+}
+
+/** discovery -> case: multiple viable options identified. Owned by SP-009. */
+export function promoteDiscoveryToCaseRecord(item, newOptions, ctx = {}) {
+  return promoteDiscoveryToCase(item, newOptions, { reason: ctx.reason || null })
+}
+
+/** task -> discovery: root cause or single option invalidated. Owned by SP-009. */
+export function demoteTaskToDiscoveryRecord(item, ctx = {}) {
+  return demoteTaskToDiscovery(item, { reason: ctx.reason || null })
+}
+
+/** case -> discovery: all case options rejected or inconclusive. Owned by SP-009. */
+export function demoteCaseToDiscoveryRecord(item, ctx = {}) {
+  return demoteCaseToDiscovery(item, { reason: ctx.reason || null })
 }
 
 function defaultJobPlan() {

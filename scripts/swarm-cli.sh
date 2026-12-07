@@ -44,6 +44,7 @@ Commands:
   pack [args...]       Zero-LLM local context packer
   brief [args...]      One-call <=4KB executive brief (status + handoff + history grep)
   discover [args...]   Discover/Create prioritized tasks & multi-option cases
+  trio [args...]       Inspect/promote/demote across Discovery <-> Case <-> Task ($0, dry-run default)
   case-solve [args...] Auto-resolve open cases (pauses on unrecoverable options)
   schedule [args...]   Project SP-009 priority schedule (--simulate dry-run)
   review [args...]     Deterministic + $0 sibling diff review & test gate
@@ -94,6 +95,7 @@ case "$cmd" in
   pack)         exec node "$MPW_DIR/scripts/swarm-context-pack.mjs" "$@" ;;
   brief)        exec node "$MPW_DIR/scripts/swarm-brief.mjs" "$@" ;;
   discover)     exec node "$MPW_DIR/scripts/swarm-discover.mjs" "$@" ;;
+  trio)         exec node "$MPW_DIR/scripts/swarm-trio.mjs" "$@" ;;
   case-solve)   exec node "$MPW_DIR/scripts/swarm-case-solve.mjs" "$@" ;;
   schedule)     exec node "$MPW_DIR/scripts/swarm-schedule.mjs" "$@" ;;
   review)       exec node "$MPW_DIR/scripts/swarm-review.mjs" "$@" ;;
@@ -276,8 +278,18 @@ case "$cmd" in
           bdb.close();
         } catch { /* board cases optional */ }
       }
+      let dCount = 0;
+      const discDb = path.join(paths.discoveriesDir, "discoveries.sqlite");
+      if (fs.existsSync(discDb)) {
+        try {
+          const { DatabaseSync } = await import("node:sqlite");
+          const ddb = new DatabaseSync(discDb, { readOnly: true });
+          dCount = ddb.prepare("select count(*) n from discoveries where state = ?").get("open_discovery").n;
+          ddb.close();
+        } catch { /* discoveries optional */ }
+      }
       const stop = fs.existsSync(paths.stopSwitchPath);
-      console.log(`swarm: sessions=${reg.sessions.length} pools=${pools} live=${idle} queue=${qCount} cases=${cCount + boardCases} (state=${cCount}, board=${boardCases}) killSwitch=${stop ? "ARMED" : "clear"}`);
+      console.log(`swarm: sessions=${reg.sessions.length} pools=${pools} live=${idle} queue=${qCount} cases=${cCount + boardCases} (state=${cCount}, board=${boardCases}) discoveries=${dCount} killSwitch=${stop ? "ARMED" : "clear"}`);
     '
     ;;
   env)
@@ -411,8 +423,24 @@ case "$cmd" in
           db.close();
         } catch { /* board db unreadable — keep going */ }
       }
-      console.log("active_tasks:", q.map(t => `${t.taskId}(${t.priority || "P2"},${t.state})`).join(", ") || "none");
+      let openDiscoveries = [];
+      const discDb = path.join(paths.discoveriesDir, "discoveries.sqlite");
+      if (fs.existsSync(discDb)) {
+        try {
+          const { DatabaseSync } = await import("node:sqlite");
+          const ddb = new DatabaseSync(discDb, { readOnly: true });
+          const rows = ddb.prepare("select payload from discoveries where state = ? order by updated_at desc limit 5").all("open_discovery");
+          const total = ddb.prepare("select count(*) n from discoveries where state = ?").get("open_discovery").n;
+          openDiscoveries = rows.map(r => JSON.parse(r.payload));
+          console.log("open_discoveries_total:", total);
+          ddb.close();
+        } catch { /* discoveries optional */ }
+      }
+      console.log("active_tasks:", q.map(t => `${t.taskId || t.id}(${t.priority || "P2"},${t.state})`).join(", ") || "none");
       console.log("open_cases:", c.map(x => `${x.id}(${(x.options||[]).length} opts)`).join(", ") || "none");
+      if (openDiscoveries.length > 0) {
+        console.log("open_discoveries:", openDiscoveries.map(d => `${d.id}(${d.priority || "P2"})`).join(", "));
+      }
       // SOLVE-005: measure-phase summary (decision outcomes + failed-evidence reopens).
       const ledger = path.join(root, "queue/measurements/decision-outcomes.jsonl");
       if (fs.existsSync(ledger)) {

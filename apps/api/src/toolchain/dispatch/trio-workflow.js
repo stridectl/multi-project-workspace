@@ -1,0 +1,251 @@
+/**
+ * Storage-backed Discovery <-> Case <-> Task trio workflow orchestrator.
+ *
+ * Bridges the pure transition rules in `case-task-lifecycle.js` + `registry-lattice.js`
+ * with the three canonical stores:
+ * - discoveries: `discoveries.sqlite` (`discovery-registry.js`)
+ * - cases:       `cases.sqlite` (`case-registry.js`)
+ * - tasks:       `active/queue/active/<id>.json`
+ *
+ * Guarantees:
+ * - Dry-run by default (`apply: false`): never mutates disk unless explicitly requested.
+ * - Fail-closed on missing IDs, duplicate IDs across stores, illegal transitions,
+ *   or invalid option counts.
+ * - Write-before-delete ordering on `apply: true` so a write failure never loses the source record.
+ */
+import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { statePaths } from '../../../../../scripts/swarm-state-paths.mjs'
+import {
+  deleteDiscovery,
+  getDiscovery,
+  readDiscoveries,
+  writeDiscovery
+} from './discovery-registry.js'
+import {
+  deleteCase,
+  readCase,
+  readCases,
+  writeCase
+} from './case-registry.js'
+import {
+  assertLegalTransition,
+  demoteCaseToDiscoveryRecord,
+  demoteTaskToCaseRecord,
+  demoteTaskToDiscoveryRecord,
+  promoteCaseToTaskRecord,
+  promoteDiscoveryToCaseRecord,
+  promoteDiscoveryToTaskRecord
+} from './registry-lattice.js'
+
+function resolveDirs(opts = {}) {
+  const paths = statePaths(opts.env || process.env)
+  return {
+    discoveriesDir: opts.discoveriesDir || paths.discoveriesDir,
+    casesDir: opts.casesDir || paths.casesDir,
+    queueActiveDir: opts.queueActiveDir || paths.queueActiveDir
+  }
+}
+
+function assertSafeId(id) {
+  const s = String(id || '').trim()
+  if (!s || /[/\\]|\.\./.test(s)) {
+    throw new Error(`invalid_trio_id:${id}`)
+  }
+  return s
+}
+
+function taskFilePath(queueActiveDir, id) {
+  return join(queueActiveDir, `${assertSafeId(id)}.json`)
+}
+
+function readTasks(queueActiveDir) {
+  if (!queueActiveDir || !existsSync(queueActiveDir)) return []
+  const out = []
+  for (const name of readdirSync(queueActiveDir).sort()) {
+    if (!name.endsWith('.json')) continue
+    try {
+      const raw = JSON.parse(readFileSync(join(queueActiveDir, name), 'utf8'))
+      if (!raw || typeof raw !== 'object') continue
+      const id = String(raw.id || name.replace(/\.json$/, ''))
+      out.push({
+        ...raw,
+        id,
+        kind: raw.kind || 'task',
+        state: raw.state || 'queued'
+      })
+    } catch {
+      // ignore malformed JSON files during read-only listing
+    }
+  }
+  return out
+}
+
+function readTask(queueActiveDir, id) {
+  const safeId = assertSafeId(id)
+  const file = taskFilePath(queueActiveDir, safeId)
+  if (!existsSync(file)) return null
+  const raw = JSON.parse(readFileSync(file, 'utf8'))
+  return {
+    ...raw,
+    id: String(raw.id || safeId),
+    kind: raw.kind || 'task',
+    state: raw.state || 'queued'
+  }
+}
+
+function writeTask(queueActiveDir, record) {
+  const safeId = assertSafeId(record?.id)
+  mkdirSync(queueActiveDir, { recursive: true })
+  const file = taskFilePath(queueActiveDir, safeId)
+  const next = {
+    ...record,
+    id: safeId,
+    kind: 'task',
+    state: record.state || 'queued',
+    updatedAt: new Date().toISOString()
+  }
+  writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
+  return next
+}
+
+function deleteTask(queueActiveDir, id) {
+  const file = taskFilePath(queueActiveDir, id)
+  if (!existsSync(file)) return false
+  unlinkSync(file)
+  return true
+}
+
+/**
+ * Strictly read-only listing across discoveries, cases, and queued tasks.
+ */
+export function listTrioItems(opts = {}) {
+  const { discoveriesDir, casesDir, queueActiveDir } = resolveDirs(opts)
+  const kindFilter = opts.kind ? String(opts.kind).trim().toLowerCase() : null
+  const discoveries = (!kindFilter || kindFilter === 'discovery') ? readDiscoveries(discoveriesDir) : []
+  const cases = (!kindFilter || kindFilter === 'case') ? readCases(casesDir) : []
+  const tasks = (!kindFilter || kindFilter === 'task') ? readTasks(queueActiveDir) : []
+  return {
+    discoveries,
+    cases,
+    tasks,
+    counts: {
+      discoveries: discoveries.length,
+      cases: cases.length,
+      tasks: tasks.length
+    }
+  }
+}
+
+/**
+ * Locate an item by ID across all three stores. Fails closed if the ID exists
+ * in more than one store (split-brain guard).
+ */
+export function findTrioItem(id, opts = {}) {
+  const safeId = assertSafeId(id)
+  const { discoveriesDir, casesDir, queueActiveDir } = resolveDirs(opts)
+  const matches = []
+  const disc = getDiscovery(discoveriesDir, safeId)
+  if (disc) matches.push({ kind: 'discovery', record: disc, store: discoveriesDir })
+  const kase = readCase(casesDir, safeId)
+  if (kase) matches.push({ kind: 'case', record: kase, store: casesDir })
+  const task = readTask(queueActiveDir, safeId)
+  if (task) matches.push({ kind: 'task', record: task, store: queueActiveDir })
+
+  if (matches.length === 0) return null
+  if (matches.length > 1) {
+    throw new Error(`trio_duplicate_id_across_stores:${safeId}:${matches.map((m) => m.kind).join(',')}`)
+  }
+  return matches[0]
+}
+
+/**
+ * Execute (or dry-run) a Discovery <-> Case <-> Task promotion or demotion.
+ */
+export function transitionTrioItem({
+  id,
+  toKind,
+  option = null,
+  options = [],
+  optionId = null,
+  reason = null,
+  apply = false,
+  discoveriesDir,
+  casesDir,
+  queueActiveDir,
+  env
+} = {}) {
+  const safeId = assertSafeId(id)
+  const targetKind = String(toKind || '').trim().toLowerCase()
+  const dirs = resolveDirs({ discoveriesDir, casesDir, queueActiveDir, env })
+
+  const found = findTrioItem(safeId, dirs)
+  if (!found) {
+    throw new Error(`trio_item_not_found:${safeId}`)
+  }
+  const { kind: fromKind, record: before } = found
+  assertLegalTransition(fromKind, targetKind, before)
+
+  const ctx = { reason: reason || null }
+  let after
+  const key = `${fromKind}>${targetKind}`
+  if (key === 'discovery>task') {
+    const single = option ?? (Array.isArray(options) && options.length === 1 ? options[0] : options)
+    after = promoteDiscoveryToTaskRecord(before, single, ctx)
+  } else if (key === 'discovery>case') {
+    after = promoteDiscoveryToCaseRecord(before, options, ctx)
+  } else if (key === 'case>task') {
+    const chosenId = optionId || (typeof option === 'string' ? option : option?.id)
+    after = promoteCaseToTaskRecord(before, chosenId, ctx)
+  } else if (key === 'task>case') {
+    after = demoteTaskToCaseRecord(before, options, ctx)
+  } else if (key === 'task>discovery') {
+    after = demoteTaskToDiscoveryRecord(before, ctx)
+  } else if (key === 'case>discovery') {
+    after = demoteCaseToDiscoveryRecord(before, ctx)
+  } else {
+    throw new Error(`unsupported_trio_transition:${key}`)
+  }
+
+  if (!apply) {
+    return {
+      ok: true,
+      mode: 'dry-run',
+      transition: key,
+      id: safeId,
+      fromKind,
+      toKind: targetKind,
+      before,
+      after
+    }
+  }
+
+  // Write-before-delete for crash safety
+  let persisted
+  if (targetKind === 'discovery') {
+    persisted = writeDiscovery(dirs.discoveriesDir, after)
+  } else if (targetKind === 'case') {
+    persisted = writeCase(dirs.casesDir, after)
+  } else if (targetKind === 'task') {
+    persisted = writeTask(dirs.queueActiveDir, after)
+  }
+
+  if (fromKind === 'discovery') {
+    deleteDiscovery(dirs.discoveriesDir, safeId)
+  } else if (fromKind === 'case') {
+    deleteCase(dirs.casesDir, safeId)
+  } else if (fromKind === 'task') {
+    deleteTask(dirs.queueActiveDir, safeId)
+  }
+
+  return {
+    ok: true,
+    mode: 'applied',
+    transition: key,
+    id: safeId,
+    fromKind,
+    toKind: targetKind,
+    before,
+    after: persisted
+  }
+}

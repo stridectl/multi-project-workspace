@@ -109,6 +109,23 @@ export function writeCase(dir, record) {
   }
 }
 
+export function deleteCase(dir, id) {
+  if (!id || typeof id !== 'string' || !id.trim()) {
+    throw new Error('case_record_id_required')
+  }
+  const rootDir = dir ?? canonicalCasesDir()
+  assertNoLegacyJsonCases(rootDir)
+  const dbPath = join(rootDir, 'cases.sqlite')
+  if (!existsSync(dbPath)) return false
+  const { db } = openCaseStore(rootDir)
+  try {
+    const res = db.prepare('DELETE FROM case_registry_records WHERE case_id = ?').run(String(id))
+    return Number(res.changes || 0) > 0
+  } finally {
+    db.close()
+  }
+}
+
 /** Record a sandbox/worktree/temp simulation finding for one option of a case. */
 export function recordOptionFinding(caseRecord, {
   optionId,

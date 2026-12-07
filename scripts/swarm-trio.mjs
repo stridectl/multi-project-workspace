@@ -1,0 +1,135 @@
+#!/usr/bin/env node
+/**
+ * swarm trio — Discovery <-> Case <-> Task inspection, promotion, and demotion CLI ($0, dry-run default).
+ *
+ * Usage:
+ *   swarm trio list [--kind discovery|case|task] [--json]
+ *   swarm trio show <id> [--json]
+ *   swarm trio promote <id> --to task|case [--option <label>]... [--option-id <id>] [--reason <text>] [--apply] [--json]
+ *   swarm trio demote  <id> --to case|discovery [--option <label>]... [--reason <text>] [--apply] [--json]
+ */
+import {
+  findTrioItem,
+  listTrioItems,
+  transitionTrioItem
+} from '../apps/api/src/toolchain/dispatch/trio-workflow.js'
+
+const PROMOTE_TARGETS = new Set(['task', 'case'])
+const DEMOTE_TARGETS = new Set(['case', 'discovery'])
+
+function parseArgs(argv) {
+  const positionals = []
+  const flags = { options: [] }
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]
+    if (arg === '--json') flags.json = true
+    else if (arg === '--apply') flags.apply = true
+    else if (arg === '--help' || arg === '-h') flags.help = true
+    else if (arg === '--kind') flags.kind = argv[++i]
+    else if (arg === '--to') flags.to = argv[++i]
+    else if (arg === '--option') flags.options.push(argv[++i])
+    else if (arg === '--option-id') flags.optionId = argv[++i]
+    else if (arg === '--reason') flags.reason = argv[++i]
+    else if (arg === '--discoveries-dir') flags.discoveriesDir = argv[++i]
+    else if (arg === '--cases-dir') flags.casesDir = argv[++i]
+    else if (arg === '--queue-dir') flags.queueActiveDir = argv[++i]
+    else positionals.push(arg)
+  }
+  return { positionals, flags }
+}
+
+function usage() {
+  console.log(`Usage: swarm trio <command> [args...]
+
+Commands:
+  list [--kind discovery|case|task] [--json]
+      List items across discoveries.sqlite, cases.sqlite, and active/queue/active/
+  show <id> [--json]
+      Inspect a single item across all three trio stores
+  promote <id> --to task|case [--option <label>]... [--option-id <id>] [--reason <text>] [--apply] [--json]
+      Promote discovery -> task|case or case -> task (dry-run by default; pass --apply to persist)
+  demote <id> --to case|discovery [--option <label>]... [--reason <text>] [--apply] [--json]
+      Demote task -> case|discovery or case -> discovery (dry-run by default; pass --apply to persist)`)
+}
+
+function main() {
+  const { positionals, flags } = parseArgs(process.argv.slice(2))
+  const cmd = positionals[0]
+  if (!cmd || flags.help || cmd === 'help') {
+    usage()
+    process.exit(0)
+  }
+
+  const dirs = {
+    discoveriesDir: flags.discoveriesDir,
+    casesDir: flags.casesDir,
+    queueActiveDir: flags.queueActiveDir
+  }
+
+  if (cmd === 'list') {
+    const res = listTrioItems({ ...dirs, kind: flags.kind })
+    if (flags.json) {
+      console.log(JSON.stringify(res, null, 2))
+      return
+    }
+    console.log(`trio: discoveries=${res.counts.discoveries} cases=${res.counts.cases} tasks=${res.counts.tasks}`)
+    for (const d of res.discoveries) console.log(`  [discovery] ${d.id} (${d.priority || 'P2'}, ${d.state}) — ${d.title || ''}`)
+    for (const c of res.cases) console.log(`  [case]      ${c.id} (${c.priority || 'P2'}, ${c.state}, opts=${(c.options || []).length}) — ${c.title || ''}`)
+    for (const t of res.tasks) console.log(`  [task]      ${t.id} (${t.priority || 'P2'}, ${t.state}) — ${t.title || ''}`)
+    return
+  }
+
+  if (cmd === 'show') {
+    const id = positionals[1]
+    if (!id) throw new Error('missing_trio_id')
+    const found = findTrioItem(id, dirs)
+    if (!found) {
+      console.error(`trio_item_not_found:${id}`)
+      process.exit(1)
+    }
+    if (flags.json) {
+      console.log(JSON.stringify(found, null, 2))
+      return
+    }
+    console.log(`[${found.kind}] ${found.record.id} (${found.record.state}) — ${found.record.title || ''}`)
+    if (Array.isArray(found.record.options) && found.record.options.length > 0) {
+      console.log(`  options: ${found.record.options.map((o) => `${o.id}:${o.label}`).join(', ')}`)
+    }
+    return
+  }
+
+  if (cmd === 'promote' || cmd === 'demote') {
+    const id = positionals[1]
+    if (!id) throw new Error('missing_trio_id')
+    const toKind = String(flags.to || '').trim().toLowerCase()
+    const allowed = cmd === 'promote' ? PROMOTE_TARGETS : DEMOTE_TARGETS
+    if (!allowed.has(toKind)) {
+      throw new Error(`invalid_${cmd}_target:${toKind || 'missing'}`)
+    }
+    const res = transitionTrioItem({
+      id,
+      toKind,
+      option: flags.options.length === 1 ? flags.options[0] : null,
+      options: flags.options,
+      optionId: flags.optionId || null,
+      reason: flags.reason || null,
+      apply: Boolean(flags.apply),
+      ...dirs
+    })
+    if (flags.json) {
+      console.log(JSON.stringify(res, null, 2))
+      return
+    }
+    console.log(`trio ${cmd} [${res.mode}]: ${res.id} (${res.fromKind} -> ${res.toKind}, state=${res.after.state})`)
+    return
+  }
+
+  throw new Error(`unknown_trio_command:${cmd}`)
+}
+
+try {
+  main()
+} catch (err) {
+  console.error(err?.message || String(err))
+  process.exit(1)
+}
