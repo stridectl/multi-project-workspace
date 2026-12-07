@@ -477,19 +477,23 @@ case "$cmd" in
         if (prev[k] !== mtimeMs) changed.push(`${k}(${new Date(mtimeMs).toISOString().slice(11,19)}Z)`);
       }
       const metaPayload = JSON.stringify(curr, null, 2) + "\n";
-      if (paths.layout === "canonical") {
-        const verified = resolveVerifiedCanonicalContext({ stateRoot: root });
-        updateBaselineAtomic({
-          stateRoot: root,
-          witnessRoot: verified.witnessRoot,
-          verifiedManifest: verified.verifiedManifest,
-          canonicalRel: "active/notifications/wakeup-meta.json",
-          legacyRel: "notifications/wakeup-meta.json",
-          content: metaPayload
-        });
-      } else {
-        fs.mkdirSync(path.dirname(metaPath), { recursive: true, mode: 0o700 });
-        fs.writeFileSync(metaPath, metaPayload, { mode: 0o600 });
+      try {
+        if (paths.layout === "canonical") {
+          const verified = resolveVerifiedCanonicalContext({ stateRoot: root });
+          updateBaselineAtomic({
+            stateRoot: root,
+            witnessRoot: verified.witnessRoot,
+            verifiedManifest: verified.verifiedManifest,
+            canonicalRel: "active/notifications/wakeup-meta.json",
+            legacyRel: "notifications/wakeup-meta.json",
+            content: metaPayload
+          });
+        } else {
+          fs.mkdirSync(path.dirname(metaPath), { recursive: true, mode: 0o700 });
+          fs.writeFileSync(metaPath, metaPayload, { mode: 0o600 });
+        }
+      } catch (e) {
+        if (!e || (e.code !== "EACCES" && e.code !== "EROFS" && e.code !== "EPERM")) throw e;
       }
       console.log("cli_meta_changed:", changed.length ? changed.join(", ") : "none");
       // Latest Session Handoff Card (zero-LLM cross-session continuity)
