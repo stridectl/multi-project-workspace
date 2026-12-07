@@ -426,6 +426,30 @@ export function discoverCandidates({
       })
     }
 
+    // $0 detector: quota parsing must route JSON arrays through json.loads so
+    // invalid non-object JSON fails closed instead of being misread as CSV.
+    const corePath = join(scanDir, 'src', 'core.py')
+    if (existsSync(corePath)) {
+      try {
+        const coreSource = readFileSync(corePath, 'utf8')
+        const quotaParser = coreSource.match(/def _parse_remaining_quota\([\s\S]*?(?=\ndef |\nif __name__|$)/)?.[0] || ''
+        if (/raw_quota\.startswith\(\s*['"]\{['"]\s*\)/.test(quotaParser)) {
+          candidates.push({
+            taskId: `disc-${prefix}quota-json-array-parser`,
+            kind: 'discovery',
+            state: 'open_discovery',
+            options: [],
+            source: 'core_quota_json_detector',
+            priority: 'P2',
+            blocker: false,
+            costTier: 'local',
+            summary: `${repoTag}src/core.py quota parser recognizes JSON objects but routes JSON arrays through CSV parsing`.slice(0, 160),
+            jobs: [{ type: 'plan' }, { type: 'review' }]
+          })
+        }
+      } catch { /* skip unreadable source */ }
+    }
+
     // GitHub Issues discovery (opt-out via githubIssues: false). Fails closed to
     // an empty list, so non-GitHub repos add nothing.
     if (githubIssues !== false) {
