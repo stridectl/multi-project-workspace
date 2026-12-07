@@ -450,7 +450,11 @@ case "$cmd" in
         const avg = withEvidence.length ? Math.round(withEvidence.reduce((s, r) => s + r.evidenceScore, 0) / withEvidence.length) : null;
         console.log("measure: decisions=" + rows.length, "reopens=" + reopens, avg !== null ? "avg_evidence=" + avg : "");
       }
-      const lp = path.join(paths.lessonsDir, "lesson-register.json");
+      // The canonical lesson register may be active before the wider state layout
+      // switches over; prefer it when present and retain the configured fallback.
+      const canonicalLessonsPath = path.join(root, "active", "lessons", "lesson-register.json");
+      const configuredLessonsPath = path.join(paths.lessonsDir, "lesson-register.json");
+      const lp = fs.existsSync(canonicalLessonsPath) ? canonicalLessonsPath : configuredLessonsPath;
       if (fs.existsSync(lp)) {
         const l = JSON.parse(fs.readFileSync(lp, "utf8")).lessons || {};
         const keys = Array.isArray(l) ? l.map(x => x.id) : Object.keys(l);
