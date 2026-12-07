@@ -29,6 +29,10 @@ import {
   writeCase
 } from './case-registry.js'
 import {
+  recordTaskVerification,
+  setDiscoveryDisposition
+} from './case-task-lifecycle.js'
+import {
   assertLegalTransition,
   demoteCaseToDiscoveryRecord,
   demoteTaskToCaseRecord,
@@ -169,6 +173,8 @@ export function transitionTrioItem({
   options = [],
   optionId = null,
   reason = null,
+  permissionClass = null,
+  scope = null,
   apply = false,
   discoveriesDir,
   casesDir,
@@ -186,7 +192,11 @@ export function transitionTrioItem({
   const { kind: fromKind, record: before } = found
   assertLegalTransition(fromKind, targetKind, before)
 
-  const ctx = { reason: reason || null }
+  const ctx = {
+    reason: reason || null,
+    permissionClass: permissionClass ?? null,
+    scope: scope ?? null
+  }
   let after
   const key = `${fromKind}>${targetKind}`
   if (key === 'discovery>task') {
@@ -247,5 +257,118 @@ export function transitionTrioItem({
     toKind: targetKind,
     before,
     after: persisted
+  }
+}
+
+/**
+ * Non-destructive discovery disposition (`deferred | rejected | superseded | open_discovery`).
+ * Keeps the record in `discoveries.sqlite` so detectors do not re-file dismissed findings.
+ */
+export function disposeDiscovery({
+  id,
+  disposition,
+  reason = null,
+  actor = 'operator',
+  apply = false,
+  discoveriesDir,
+  casesDir,
+  queueActiveDir,
+  env
+} = {}) {
+  const safeId = assertSafeId(id)
+  const dirs = resolveDirs({ discoveriesDir, casesDir, queueActiveDir, env })
+  const before = getDiscovery(dirs.discoveriesDir, safeId)
+  if (!before) {
+    throw new Error(`trio_discovery_not_found:${safeId}`)
+  }
+  const after = setDiscoveryDisposition(before, disposition, { reason, actor })
+  if (!apply) {
+    return { ok: true, mode: 'dry-run', id: safeId, disposition: after.state, before, after }
+  }
+  const persisted = writeDiscovery(dirs.discoveriesDir, after)
+  return { ok: true, mode: 'applied', id: safeId, disposition: persisted.state, before, after: persisted }
+}
+
+/**
+ * Record an independent verification verdict on a task, with optional chained demotion
+ * (`demoteTo: 'case' | 'discovery'`) when the verdict is `failed` or `inconclusive`.
+ */
+export function verifyTask({
+  id,
+  verdict,
+  verifierKind = 'operator',
+  evidenceRefs = [],
+  reason = null,
+  demoteTo = null,
+  options = [],
+  apply = false,
+  discoveriesDir,
+  casesDir,
+  queueActiveDir,
+  env
+} = {}) {
+  const safeId = assertSafeId(id)
+  const dirs = resolveDirs({ discoveriesDir, casesDir, queueActiveDir, env })
+  const before = readTask(dirs.queueActiveDir, safeId)
+  if (!before) {
+    throw new Error(`trio_task_not_found:${safeId}`)
+  }
+  const verified = recordTaskVerification(before, { verdict, verifierKind, evidenceRefs, reason })
+  const wantDemote = demoteTo ? String(demoteTo).trim().toLowerCase() : null
+  if (wantDemote && verified.state === 'verified') {
+    throw new Error(`cannot_demote_verified_task:${safeId}`)
+  }
+
+  if (!apply) {
+    let demotionPreview = null
+    if (wantDemote) {
+      assertLegalTransition('task', wantDemote, verified)
+      demotionPreview = wantDemote === 'case'
+        ? demoteTaskToCaseRecord(verified, options, { reason: reason || `verification_${verdict}` })
+        : demoteTaskToDiscoveryRecord(verified, { reason: reason || `verification_${verdict}` })
+    }
+    return {
+      ok: true,
+      mode: 'dry-run',
+      id: safeId,
+      verdict: verified.verifications.at(-1).verdict,
+      recommendedDemotion: verified.recommendedDemotion,
+      before,
+      after: demotionPreview || verified,
+      demotedTo: wantDemote || null
+    }
+  }
+
+  const persistedTask = writeTask(dirs.queueActiveDir, verified)
+  if (wantDemote) {
+    const demoted = transitionTrioItem({
+      id: safeId,
+      toKind: wantDemote,
+      options,
+      reason: reason || `verification_${verdict}`,
+      apply: true,
+      ...dirs
+    })
+    return {
+      ok: true,
+      mode: 'applied',
+      id: safeId,
+      verdict: verified.verifications.at(-1).verdict,
+      recommendedDemotion: verified.recommendedDemotion,
+      before,
+      after: demoted.after,
+      demotedTo: wantDemote
+    }
+  }
+
+  return {
+    ok: true,
+    mode: 'applied',
+    id: safeId,
+    verdict: verified.verifications.at(-1).verdict,
+    recommendedDemotion: verified.recommendedDemotion,
+    before,
+    after: persistedTask,
+    demotedTo: null
   }
 }

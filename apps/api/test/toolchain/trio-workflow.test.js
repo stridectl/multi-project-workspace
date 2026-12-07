@@ -7,9 +7,11 @@ import { createTrioItem } from '../../src/toolchain/dispatch/case-task-lifecycle
 import { getDiscovery, writeDiscovery } from '../../src/toolchain/dispatch/discovery-registry.js'
 import { readCase, writeCase } from '../../src/toolchain/dispatch/case-registry.js'
 import {
+  disposeDiscovery,
   findTrioItem,
   listTrioItems,
-  transitionTrioItem
+  transitionTrioItem,
+  verifyTask
 } from '../../src/toolchain/dispatch/trio-workflow.js'
 
 function makeDirs() {
@@ -135,6 +137,84 @@ test('trio-workflow: fails closed on missing ID and duplicate ID across stores',
       () => findTrioItem('DUP-1', dirs),
       /trio_duplicate_id_across_stores:DUP-1:discovery,case/
     )
+  } finally {
+    rmSync(dirs.root, { recursive: true, force: true })
+  }
+})
+
+test('trio-workflow: non-destructive discovery dispositions (defer/reject) preserve record and block terminal re-disposition', () => {
+  const dirs = makeDirs()
+  try {
+    writeDiscovery(dirs.discoveriesDir, createTrioItem({ id: 'DISC-D1', title: 'Noisy alert', options: [], origin: 'agent' }))
+
+    // Defer in dry-run, then apply
+    const dryDefer = disposeDiscovery({ id: 'DISC-D1', disposition: 'deferred', reason: 'wait_for_q2', apply: false, ...dirs })
+    assert.equal(dryDefer.mode, 'dry-run')
+    assert.equal(getDiscovery(dirs.discoveriesDir, 'DISC-D1')?.state, 'open_discovery')
+
+    const appliedDefer = disposeDiscovery({ id: 'DISC-D1', disposition: 'deferred', reason: 'wait_for_q2', apply: true, ...dirs })
+    assert.equal(appliedDefer.after.state, 'deferred')
+    assert.ok(appliedDefer.after.contentHash)
+
+    // Deferred can be rejected (terminal), and record stays in discoveries.sqlite
+    const rejected = disposeDiscovery({ id: 'DISC-D1', disposition: 'rejected', reason: 'wont_fix', actor: 'operator', apply: true, ...dirs })
+    assert.equal(rejected.after.state, 'rejected')
+    assert.equal(getDiscovery(dirs.discoveriesDir, 'DISC-D1')?.state, 'rejected')
+
+    // Terminal rejected discovery cannot be re-disposed or promoted
+    assert.throws(
+      () => disposeDiscovery({ id: 'DISC-D1', disposition: 'deferred', apply: true, ...dirs }),
+      /discovery_already_terminal:DISC-D1:rejected/
+    )
+    assert.throws(
+      () => transitionTrioItem({ id: 'DISC-D1', toKind: 'task', option: 'Do it', apply: true, ...dirs }),
+      /illegal_source_state:discovery>task:rejected/
+    )
+  } finally {
+    rmSync(dirs.root, { recursive: true, force: true })
+  }
+})
+
+test('trio-workflow: authority-negative stamp, contentHash, permissionClass/scope, and verification-gated demotion', () => {
+  const dirs = makeDirs()
+  try {
+    writeDiscovery(dirs.discoveriesDir, createTrioItem({ id: 'SCOPE-1', title: 'Fix parser', options: [] }))
+
+    const promoted = transitionTrioItem({
+      id: 'SCOPE-1',
+      toKind: 'task',
+      option: 'Patch parser.js',
+      permissionClass: 'MUTATE',
+      scope: ['src/parser.js', 'test/parser.test.js', 'src/parser.js'],
+      reason: 'scoped_fix',
+      apply: true,
+      ...dirs
+    })
+    assert.deepEqual(promoted.after.authority, {
+      grants_dispatch_authority: false,
+      grants_execution_authority: false
+    })
+    assert.match(promoted.after.contentHash, /^[0-9a-f]{64}$/)
+    assert.equal(promoted.after.permissionClass, 'MUTATE')
+    assert.deepEqual(promoted.after.scope, ['src/parser.js', 'test/parser.test.js'])
+
+    // Inconclusive verification with chained demotion to case
+    const verified = verifyTask({
+      id: 'SCOPE-1',
+      verdict: 'inconclusive',
+      verifierKind: 'system',
+      evidenceRefs: ['ci:run-42'],
+      demoteTo: 'case',
+      options: ['Rewrite lexer', 'Keep regex patch'],
+      reason: 'flaky_edge_case',
+      apply: true,
+      ...dirs
+    })
+    assert.equal(verified.recommendedDemotion, 'case')
+    assert.equal(verified.demotedTo, 'case')
+    assert.equal(verified.after.kind, 'case')
+    assert.equal(readCase(dirs.casesDir, 'SCOPE-1')?.options.length, 2)
+    assert.equal(existsSync(join(dirs.queueActiveDir, 'SCOPE-1.json')), false)
   } finally {
     rmSync(dirs.root, { recursive: true, force: true })
   }

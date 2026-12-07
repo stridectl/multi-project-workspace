@@ -53,12 +53,12 @@ export const TRANSITIONS = Object.freeze({
 
 /** Source states from which a transition is legal. Absent state = not checked. */
 const LEGAL_SOURCE_STATES = Object.freeze({
-  'discovery>task': Object.freeze(['open_discovery']),
-  'discovery>case': Object.freeze(['open_discovery']),
-  'task>discovery': Object.freeze(['queued']),
+  'discovery>task': Object.freeze(['open_discovery', 'deferred']),
+  'discovery>case': Object.freeze(['open_discovery', 'deferred']),
+  'task>discovery': Object.freeze(['queued', 'awaiting_verification', 'failed']),
   'case>discovery': Object.freeze(['open_case']),
   'case>task': Object.freeze(['open_case']),
-  'task>case': Object.freeze(['queued']),
+  'task>case': Object.freeze(['queued', 'awaiting_verification', 'failed']),
   'task>job': Object.freeze(['queued']),
   'job>task': Object.freeze(['queued']),
   'job>work-item': Object.freeze(['queued']),
@@ -101,7 +101,11 @@ export function assertLegalTransition(fromTier, toTier, record, ctx = {}) {
  * validates the source kind and the option id; this wrapper only adds lattice context.
  */
 export function promoteCaseToTaskRecord(item, optionId, ctx = {}) {
-  return promoteCaseToTask(item, optionId, { reason: ctx.reason || null })
+  return promoteCaseToTask(item, optionId, {
+    reason: ctx.reason || null,
+    permissionClass: ctx.permissionClass ?? null,
+    scope: ctx.scope ?? null
+  })
 }
 
 /** task -> case: the work resolved to two or more viable options. Owned by SP-009. */
@@ -111,7 +115,11 @@ export function demoteTaskToCaseRecord(item, newOptions, ctx = {}) {
 
 /** discovery -> task: single clear option identified. Owned by SP-009. */
 export function promoteDiscoveryToTaskRecord(item, option, ctx = {}) {
-  return promoteDiscoveryToTask(item, option, { reason: ctx.reason || null })
+  return promoteDiscoveryToTask(item, option, {
+    reason: ctx.reason || null,
+    permissionClass: ctx.permissionClass ?? null,
+    scope: ctx.scope ?? null
+  })
 }
 
 /** discovery -> case: multiple viable options identified. Owned by SP-009. */

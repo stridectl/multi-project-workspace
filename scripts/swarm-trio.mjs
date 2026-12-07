@@ -9,9 +9,11 @@
  *   swarm trio demote  <id> --to case|discovery [--option <label>]... [--reason <text>] [--apply] [--json]
  */
 import {
+  disposeDiscovery,
   findTrioItem,
   listTrioItems,
-  transitionTrioItem
+  transitionTrioItem,
+  verifyTask
 } from '../apps/api/src/toolchain/dispatch/trio-workflow.js'
 
 const PROMOTE_TARGETS = new Set(['task', 'case'])
@@ -19,7 +21,7 @@ const DEMOTE_TARGETS = new Set(['case', 'discovery'])
 
 function parseArgs(argv) {
   const positionals = []
-  const flags = { options: [] }
+  const flags = { options: [], scope: [], evidence: [] }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === '--json') flags.json = true
@@ -30,6 +32,14 @@ function parseArgs(argv) {
     else if (arg === '--option') flags.options.push(argv[++i])
     else if (arg === '--option-id') flags.optionId = argv[++i]
     else if (arg === '--reason') flags.reason = argv[++i]
+    else if (arg === '--actor') flags.actor = argv[++i]
+    else if (arg === '--disposition') flags.disposition = argv[++i]
+    else if (arg === '--permission-class') flags.permissionClass = argv[++i]
+    else if (arg === '--scope') flags.scope.push(argv[++i])
+    else if (arg === '--verdict') flags.verdict = argv[++i]
+    else if (arg === '--verifier') flags.verifier = argv[++i]
+    else if (arg === '--evidence') flags.evidence.push(argv[++i])
+    else if (arg === '--demote-to') flags.demoteTo = argv[++i]
     else if (arg === '--discoveries-dir') flags.discoveriesDir = argv[++i]
     else if (arg === '--cases-dir') flags.casesDir = argv[++i]
     else if (arg === '--queue-dir') flags.queueActiveDir = argv[++i]
@@ -46,10 +56,16 @@ Commands:
       List items across discoveries.sqlite, cases.sqlite, and active/queue/active/
   show <id> [--json]
       Inspect a single item across all three trio stores
-  promote <id> --to task|case [--option <label>]... [--option-id <id>] [--reason <text>] [--apply] [--json]
+  promote <id> --to task|case [--option <label>]... [--option-id <id>] [--permission-class READ|PROPOSE|MUTATE] [--scope <path>]... [--reason <text>] [--apply] [--json]
       Promote discovery -> task|case or case -> task (dry-run by default; pass --apply to persist)
   demote <id> --to case|discovery [--option <label>]... [--reason <text>] [--apply] [--json]
-      Demote task -> case|discovery or case -> discovery (dry-run by default; pass --apply to persist)`)
+      Demote task -> case|discovery or case -> discovery (dry-run by default; pass --apply to persist)
+  defer <id> [--reason <text>] [--actor <name>] [--apply] [--json]
+      Non-destructively defer an open discovery in discoveries.sqlite
+  dismiss <id> [--disposition rejected|superseded] [--reason <text>] [--actor <name>] [--apply] [--json]
+      Non-destructively reject or supersede a discovery (prevents re-filing by detectors)
+  verify <id> --verdict passed|failed|inconclusive [--verifier operator|system] [--evidence <ref>]... [--demote-to case|discovery] [--option <label>]... [--reason <text>] [--apply] [--json]
+      Record independent task verification; optionally chain demotion on failed/inconclusive`)
 }
 
 function main() {
@@ -113,6 +129,8 @@ function main() {
       options: flags.options,
       optionId: flags.optionId || null,
       reason: flags.reason || null,
+      permissionClass: flags.permissionClass || null,
+      scope: flags.scope.length > 0 ? flags.scope : null,
       apply: Boolean(flags.apply),
       ...dirs
     })
@@ -121,6 +139,48 @@ function main() {
       return
     }
     console.log(`trio ${cmd} [${res.mode}]: ${res.id} (${res.fromKind} -> ${res.toKind}, state=${res.after.state})`)
+    return
+  }
+
+  if (cmd === 'defer' || cmd === 'dismiss') {
+    const id = positionals[1]
+    if (!id) throw new Error('missing_trio_id')
+    const disposition = cmd === 'defer' ? 'deferred' : (flags.disposition || 'rejected')
+    const res = disposeDiscovery({
+      id,
+      disposition,
+      reason: flags.reason || null,
+      actor: flags.actor || 'operator',
+      apply: Boolean(flags.apply),
+      ...dirs
+    })
+    if (flags.json) {
+      console.log(JSON.stringify(res, null, 2))
+      return
+    }
+    console.log(`trio ${cmd} [${res.mode}]: ${res.id} -> ${res.disposition}`)
+    return
+  }
+
+  if (cmd === 'verify') {
+    const id = positionals[1]
+    if (!id) throw new Error('missing_trio_id')
+    const res = verifyTask({
+      id,
+      verdict: flags.verdict,
+      verifierKind: flags.verifier || 'operator',
+      evidenceRefs: flags.evidence,
+      reason: flags.reason || null,
+      demoteTo: flags.demoteTo || null,
+      options: flags.options,
+      apply: Boolean(flags.apply),
+      ...dirs
+    })
+    if (flags.json) {
+      console.log(JSON.stringify(res, null, 2))
+      return
+    }
+    console.log(`trio verify [${res.mode}]: ${res.id} verdict=${res.verdict} state=${res.after.state}${res.demotedTo ? ` demotedTo=${res.demotedTo}` : ''}${res.recommendedDemotion ? ` recommendedDemotion=${res.recommendedDemotion}` : ''}`)
     return
   }
 
