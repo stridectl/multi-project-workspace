@@ -38,6 +38,7 @@ import { createProposalsRouter } from './routes/proposals.js'
 import { createSensorsRouter } from './routes/sensors.js'
 import { createSwarmLiveRouter } from './routes/swarmLive.js'
 import { createCaseTaskLinksRouter } from './routes/caseTaskLinks.js'
+import { createAuthMiddleware, createEnvTokenStore } from './authMiddleware.js'
 import { createAgentBus } from './agentBus.js'
 import { createAgentsRouter } from './routes/agents.js'
 import { createSwarmRunner } from './swarmRunner.js'
@@ -97,7 +98,9 @@ export function createApp(database, {
   mcpDiscovery,
   fallbackChain = AI_FALLBACK_CHAIN,
   fallbackAllowSessions = AI_FALLBACK_ALLOW_SESSIONS,
-  turnCooldownMs = LOCAL_AI_TURN_COOLDOWN_MS
+  turnCooldownMs = LOCAL_AI_TURN_COOLDOWN_MS,
+  authMiddleware = createAuthMiddleware({ tokenStore: createEnvTokenStore(), requireAuth: true }),
+  tokenStore
 } = {}) {
   const app = express()
   const scheduler = createModelScheduler({
@@ -202,7 +205,7 @@ export function createApp(database, {
 
   app.use(createSwarmLiveRouter())
 
-  app.use(createCaseTaskLinksRouter({ database }))
+  app.use(createCaseTaskLinksRouter({ database, authMiddleware }))
 
   app.use(createVerifyRouter({ getVerifier }))
   app.use(createTasksRouter({ database, jobStore, getTaskWorktrees }))
