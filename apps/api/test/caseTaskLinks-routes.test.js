@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { createApp } from '../src/app.js'
+import { createAuthMiddleware, createEnvTokenStore } from '../src/authMiddleware.js'
 import { createDatabase } from '../src/database.js'
 import { createResourceMonitor } from '../src/resourceMonitor.js'
 import { createAdaptiveCpuLimit } from '../src/adaptiveCpuLimit.js'
@@ -419,4 +420,119 @@ test('case task links routes - events ordered by occurred_at', async () => {
   assert.equal(events[0].eventId, 'event-first')
   assert.equal(events[1].eventId, 'event-middle')
   assert.equal(events[2].eventId, 'event-last')
+})
+
+test('case task links POST routes - auth, validation, demote success, idempotency, conflicts, and source-task preservation', async () => {
+  const tokenStore = createEnvTokenStore({
+    API_TOKENS: JSON.stringify({
+      'op-token': { id: 'tok-op', subject: 'operator-1', roles: ['operator'], scopes: ['*'] },
+      'viewer-token': { id: 'tok-v', subject: 'viewer-1', roles: ['viewer'], scopes: ['read'] }
+    })
+  })
+  const authApp = createApp({
+    database,
+    models: LOCAL_MODELS,
+    authMiddleware: createAuthMiddleware({ tokenStore, requireAuth: true })
+  })
+  const authServer = await new Promise((resolve) => {
+    const s = authApp.listen(0, '127.0.0.1', () => resolve(s))
+  })
+  const authBaseUrl = `http://127.0.0.1:${authServer.address().port}`
+  const opHeaders = { 'content-type': 'application/json', authorization: 'Bearer op-token' }
+  const viewerHeaders = { 'content-type': 'application/json', authorization: 'Bearer viewer-token' }
+
+  try {
+    // 401 missing token on promote & demote
+    let res = await fetch(`${authBaseUrl}/api/cases/CTL-C-001/promote`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+    assert.equal(res.status, 401)
+    res = await fetch(`${authBaseUrl}/api/tasks/1/demote-to-case`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+    assert.equal(res.status, 401)
+
+    // 401 invalid token
+    res = await fetch(`${authBaseUrl}/api/cases/CTL-C-001/promote`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer bad-token' }, body: '{}' })
+    assert.equal(res.status, 401)
+
+    // 403 insufficient role (viewer)
+    res = await fetch(`${authBaseUrl}/api/cases/CTL-C-001/promote`, { method: 'POST', headers: viewerHeaders, body: '{}' })
+    assert.equal(res.status, 403)
+    res = await fetch(`${authBaseUrl}/api/tasks/1/demote-to-case`, { method: 'POST', headers: viewerHeaders, body: '{}' })
+    assert.equal(res.status, 403)
+
+    // 400 malformed input on promote & demote
+    res = await fetch(`${authBaseUrl}/api/cases/CTL-C-001/promote`, { method: 'POST', headers: opHeaders, body: JSON.stringify({}) })
+    assert.equal(res.status, 400)
+    res = await fetch(`${authBaseUrl}/api/tasks/abc/demote-to-case`, { method: 'POST', headers: opHeaders, body: JSON.stringify({}) })
+    assert.equal(res.status, 400)
+
+    // 404 missing source task on demote
+    res = await fetch(`${authBaseUrl}/api/tasks/999999/demote-to-case`, {
+      method: 'POST',
+      headers: opHeaders,
+      body: JSON.stringify({
+        idempotencyKey: 'demote-missing-1',
+        caseId: 'CASE-DEMOTE-MISSING',
+        projectId: 'test-project',
+        title: 'Missing task case',
+        problemStatement: 'Task does not exist',
+        authorizationRef: 'auth:demote-missing'
+      })
+    })
+    assert.equal(res.status, 404)
+
+    // Create a real task and demote it to a case
+    const sourceTask = createTask(database, { title: 'Source task to demote', project: 'test-project' })
+    const demotePayload = {
+      idempotencyKey: 'demote-ok-1',
+      caseId: 'CASE-DEMOTE-OK-1',
+      projectId: 'test-project',
+      title: 'Demoted case from task',
+      problemStatement: 'Needs multi-option architecture decision',
+      authorizationRef: 'auth:demote-ok-1',
+      evidenceRefs: ['ev:1']
+    }
+    res = await fetch(`${authBaseUrl}/api/tasks/${sourceTask.id}/demote-to-case`, {
+      method: 'POST',
+      headers: opHeaders,
+      body: JSON.stringify(demotePayload)
+    })
+    assert.equal(res.status, 201)
+    const demoted = await res.json()
+    assert.ok(demoted)
+
+    // Source task is preserved in DB
+    const preservedTask = database.getTask(sourceTask.id)
+    assert.ok(preservedTask)
+    assert.equal(preservedTask.title, 'Source task to demote')
+
+    // Idempotent retry with identical payload succeeds
+    res = await fetch(`${authBaseUrl}/api/tasks/${sourceTask.id}/demote-to-case`, {
+      method: 'POST',
+      headers: opHeaders,
+      body: JSON.stringify(demotePayload)
+    })
+    assert.equal(res.status, 201)
+
+    // Conflicting retry with same idempotencyKey and different payload -> 409
+    res = await fetch(`${authBaseUrl}/api/tasks/${sourceTask.id}/demote-to-case`, {
+      method: 'POST',
+      headers: opHeaders,
+      body: JSON.stringify({ ...demotePayload, title: 'Different title' })
+    })
+    assert.equal(res.status, 409)
+
+    // Cross-project demotion rejected (400)
+    res = await fetch(`${authBaseUrl}/api/tasks/${sourceTask.id}/demote-to-case`, {
+      method: 'POST',
+      headers: opHeaders,
+      body: JSON.stringify({
+        ...demotePayload,
+        idempotencyKey: 'demote-cross-proj',
+        caseId: 'CASE-DEMOTE-CROSS',
+        projectId: 'other-project'
+      })
+    })
+    assert.equal(res.status, 400)
+  } finally {
+    await new Promise((resolve) => authServer.close(resolve))
+  }
 })
