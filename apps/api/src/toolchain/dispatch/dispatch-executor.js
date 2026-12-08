@@ -317,5 +317,8 @@ export async function runDispatch({
     if (roConfigDir) {
       try { rmSync(roConfigDir, { recursive: true, force: true }) } catch (e) { cleanupWarnings.push(e) }
     }
+    if (cleanupWarnings.length > 0) {
+      console.warn('[dispatch-executor] cleanup warnings:', cleanupWarnings.map((w) => w?.message || String(w)))
+    }
   }
 }

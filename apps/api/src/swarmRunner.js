@@ -1937,11 +1937,18 @@ export function createSwarmRunner({
     if (readyWorkers.length > 0) {
       didWork = true
       const [parallelAudit] = await Promise.all([
-        selfImproveTask,
+        selfImproveTask.catch((err) => {
+          console.error('[swarmRunner] selfImproveTask error:', err?.message || err)
+          return checkpoint.selfImprovement
+        }),
         ...readyWorkers.map(async (worker) => {
-          const claimed = bus.claimInbox({ agentId: worker.id, runId, limit: 10 })
-          for (const message of claimed.messages ?? []) {
-            await runWorkerMessage(run, worker, message)
+          try {
+            const claimed = bus.claimInbox({ agentId: worker.id, runId, limit: 10 })
+            for (const message of claimed.messages ?? []) {
+              await runWorkerMessage(run, worker, message)
+            }
+          } catch (err) {
+            console.error(`[swarmRunner] worker ${worker.id} failed:`, err?.message || err)
           }
         })
       ])
