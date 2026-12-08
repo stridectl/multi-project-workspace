@@ -58,6 +58,8 @@ Commands:
   backup [--keep n]    Atomic snapshot of cases.sqlite + board sqlite into backups/sqlite/ (rotate keep-N)
   handoff [args...]    Save/read <=30-line Session Handoff Card (zero-LLM)
   retire [args...]     Retire a session (save handoff card + record in retired-sessions.json)
+  core <subcmd> [...]  Unified agents core CLI (scale-gate, self-check, pools, trust, calibrate, bridge, sync-dropbox)
+  scale-gate [args...] Shortcut for 'swarm core scale-gate' ($0 CPU/RAM/disk concurrency gate)
   ask [args...]        Query an old session (default: $0 grep; optional READ-ONLY llm)
   undo <file>          Undo ONLY the last edit to <file> via protectedWriteFile backup
   prune-backups        Prune old .backups after git stage/commit/push (keeps 1 passing backup)
@@ -602,6 +604,16 @@ case "$cmd" in
         }
       }
     '
+    ;;
+  core)
+    AGENTS_DIR="${AGENTS_DIR:-$SWARM_WORKSPACE_ROOT/agents}"
+    export UV_CACHE_DIR="${UV_CACHE_DIR:-$SWARM_WORKSPACE_ROOT/.cache/uv}"
+    exec uv run --no-project python "$AGENTS_DIR/src/core.py" "$@"
+    ;;
+  scale-gate)
+    AGENTS_DIR="${AGENTS_DIR:-$SWARM_WORKSPACE_ROOT/agents}"
+    export UV_CACHE_DIR="${UV_CACHE_DIR:-$SWARM_WORKSPACE_ROOT/.cache/uv}"
+    exec uv run --no-project python "$AGENTS_DIR/src/core.py" scale-gate "$@"
     ;;
   help|-h|--help)
     usage
