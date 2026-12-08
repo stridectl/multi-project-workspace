@@ -33,6 +33,25 @@ function makeClient(overrides = {}) {
   }
 }
 
+function makeFailingClient(overrides = {}) {
+  return {
+    baseUrl: 'http://127.0.0.1:4100/api/swarm',
+    getStatus: vi.fn(async () => ({ data: { killSwitch: 'clear' } })),
+    getEnv: vi.fn(async () => ({ data: {} })),
+    getSchedule: vi.fn(async () => ({ data: { counts: { tasks: 0, cases: 0 } } })),
+    getWorkflows: vi.fn(async () => ({ data: [] })),
+    getLastTickStatus: vi.fn(async () => ({ data: { text: 'tick' } })),
+    getTimerInfo: vi.fn(async () => ({ data: { nextRun: 'soon' } })),
+    getDropboxHealth: vi.fn(async () => ({ data: { status: 'active' } })),
+    getQueueInfo: vi.fn(async () => ({ data: { tasks: [] } })),
+    stop: vi.fn(async () => { throw new Error('stop_failed') }),
+    resume: vi.fn(async () => { throw new Error('resume_failed') }),
+    setVerdict: vi.fn(async () => { throw new Error('verdict_failed') }),
+    subscribeEvents: vi.fn(() => { throw new Error('sse_failed') }),
+    ...overrides
+  }
+}
+
 describe('swarm-panel dashboard enhancements', () => {
   it('displays last-tick-status, systemd timer next-run, dropbox health, and j1/j2/j3 badges with plan SHA-256', async () => {
     const client = makeClient()
@@ -149,6 +168,104 @@ describe('swarm-panel dashboard enhancements', () => {
     const handle = await mountSwarmPanel(container, { client })
 
     expect(container.querySelector('.swarm-queue-error')?.textContent).toContain('queue_unavailable')
+    handle.destroy()
+  })
+
+  it('preserves toggle-ks action error across refresh', async () => {
+    const client = makeFailingClient()
+    const container = document.createElement('div')
+    const handle = await mountSwarmPanel(container, { client })
+
+    const toggleBtn = container.querySelector('[data-action="toggle-ks"]')
+    await toggleBtn.onclick()
+
+    expect(container.querySelector('.swarm-action-error')?.textContent).toContain('toggleKs: stop_failed')
+
+    // Trigger a refresh - error should persist
+    const refreshBtn = container.querySelector('[data-action="refresh"]')
+    await refreshBtn.onclick()
+
+    expect(container.querySelector('.swarm-action-error')?.textContent).toContain('toggleKs: stop_failed')
+    handle.destroy()
+  })
+
+  it('preserves verdict action error across refresh and shows on button', async () => {
+    const client = makeFailingClient({
+      getQueueInfo: vi.fn(async () => ({
+        data: {
+          tasks: [{
+            taskId: 'TASK-VERDICT',
+            state: 'review_plan',
+            planSha256: 'sha123',
+            jobs: [{ id: 'j1', status: 'pending' }]
+          }]
+        }
+      }))
+    })
+    const container = document.createElement('div')
+    const handle = await mountSwarmPanel(container, { client })
+
+    const acceptBtn = container.querySelector('[data-action="verdict"][data-verdict="ACCEPT"]')
+    await acceptBtn.onclick()
+
+    // Re-query acceptBtn since onclick triggers render()
+    const acceptBtnAfterError = container.querySelector('[data-action="verdict"][data-verdict="ACCEPT"]')
+    const actionError = container.querySelector('.swarm-action-error')
+    expect(actionError?.textContent).toContain('verdict:TASK-VERDICT:ACCEPT: verdict_failed')
+    expect(acceptBtnAfterError?.title).toContain('verdict_failed')
+    expect(acceptBtnAfterError?.classList.contains('swarm-btn-error')).toBe(true)
+
+    // Trigger a refresh - error should persist
+    const refreshBtn = container.querySelector('[data-action="refresh"]')
+    await refreshBtn.onclick()
+
+    // Re-query acceptBtn since render() recreates DOM nodes
+    const acceptBtnAfterRefresh = container.querySelector('[data-action="verdict"][data-verdict="ACCEPT"]')
+    expect(container.querySelector('.swarm-action-error')?.textContent).toContain('verdict:TASK-VERDICT:ACCEPT: verdict_failed')
+    expect(acceptBtnAfterRefresh?.title).toContain('verdict_failed')
+    expect(acceptBtnAfterRefresh?.classList.contains('swarm-btn-error')).toBe(true)
+    handle.destroy()
+  })
+
+  it('guards subscribeEvents failure and renders SSE error', async () => {
+    const client = makeFailingClient()
+    const container = document.createElement('div')
+    const handle = await mountSwarmPanel(container, { client })
+
+    expect(container.querySelector('.swarm-sse-error')?.textContent).toContain('SSE: sse_failed')
+    handle.destroy()
+  })
+
+  it('keeps gated controls disabled while inFlight', async () => {
+    let resolveStop
+    const client = makeClient({
+      stop: vi.fn(async () => new Promise(r => { resolveStop = r }))
+    })
+    const container = document.createElement('div')
+    const handle = await mountSwarmPanel(container, { client })
+
+    const toggleBtn = container.querySelector('[data-action="toggle-ks"]')
+    const refreshBtn = container.querySelector('[data-action="refresh"]')
+
+    // Click toggle - should set inFlight and disable buttons
+    const clickPromise = toggleBtn.onclick()
+    
+    // Re-query buttons since render() recreates DOM nodes
+    const toggleBtnInFlight = container.querySelector('[data-action="toggle-ks"]')
+    const refreshBtnInFlight = container.querySelector('[data-action="refresh"]')
+    
+    // Buttons should be disabled while inFlight
+    expect(toggleBtnInFlight?.disabled).toBe(true)
+    expect(refreshBtnInFlight?.disabled).toBe(true)
+
+    // Resolve the stop call
+    resolveStop({ ok: true })
+    await clickPromise
+
+    // After completion, buttons should be enabled again
+    expect(toggleBtn.disabled).toBe(false)
+    expect(refreshBtn.disabled).toBe(false)
+
     handle.destroy()
   })
 })
