@@ -56,7 +56,9 @@ export async function mountSwarmPanel(container, { client = createSwarmGuiClient
     lastEvent: null,
     inFlight: false,
     errors: {},
-    error: null
+    error: null,
+    actionErrors: {},
+    sseError: null
   }
 
   function render() {
@@ -82,13 +84,14 @@ export async function mountSwarmPanel(container, { client = createSwarmGuiClient
     toggleBtn.disabled = state.inFlight || !ksKnown
     toggleBtn.onclick = async () => {
       state.inFlight = true
+      delete state.actionErrors.toggleKs
       render()
       try {
         if (state.status?.killSwitch === 'ARMED') await client.resume()
         else await client.stop()
         await refresh()
       } catch (e) {
-        state.error = e.message
+        state.actionErrors.toggleKs = e.message
       } finally {
         state.inFlight = false
         render()
@@ -99,7 +102,19 @@ export async function mountSwarmPanel(container, { client = createSwarmGuiClient
     refreshBtn.type = 'button'
     refreshBtn.dataset.action = 'refresh'
     refreshBtn.disabled = state.inFlight
-    refreshBtn.onclick = () => refresh()
+    refreshBtn.onclick = async () => {
+      state.inFlight = true
+      delete state.actionErrors.refresh
+      render()
+      try {
+        await refresh()
+      } catch (e) {
+        state.actionErrors.refresh = e.message
+      } finally {
+        state.inFlight = false
+        render()
+      }
+    }
 
     actions.append(toggleBtn, refreshBtn)
     header.append(left, actions)
@@ -147,14 +162,20 @@ export async function mountSwarmPanel(container, { client = createSwarmGuiClient
             vBtn.dataset.verdict = v
             vBtn.dataset.taskId = t.taskId || ''
             vBtn.disabled = state.inFlight
+            const verdictKey = `verdict:${t.taskId}:${v}`
+            if (state.actionErrors[verdictKey]) {
+              vBtn.title = state.actionErrors[verdictKey]
+              vBtn.classList.add('swarm-btn-error')
+            }
             vBtn.onclick = async () => {
               state.inFlight = true
+              delete state.actionErrors[verdictKey]
               render()
               try {
                 await client.setVerdict(t.taskId, v)
                 await refresh()
               } catch (e) {
-                state.error = e.message
+                state.actionErrors[verdictKey] = e.message
               } finally {
                 state.inFlight = false
                 render()
@@ -170,6 +191,16 @@ export async function mountSwarmPanel(container, { client = createSwarmGuiClient
 
     if (state.error) {
       section.append(el('div', 'swarm-error', state.error))
+    }
+    if (state.sseError) {
+      section.append(el('div', 'swarm-error swarm-sse-error', `SSE: ${state.sseError}`))
+    }
+    if (Object.keys(state.actionErrors).length > 0) {
+      const actionErrorDiv = el('div', 'swarm-action-errors')
+      for (const [key, msg] of Object.entries(state.actionErrors)) {
+        actionErrorDiv.append(el('div', 'swarm-action-error', `${key}: ${msg}`))
+      }
+      section.append(actionErrorDiv)
     }
     container.append(section)
   }
@@ -214,10 +245,17 @@ export async function mountSwarmPanel(container, { client = createSwarmGuiClient
   }
 
   await refresh()
-  const unsubscribe = client.subscribeEvents((ev) => {
-    state.lastEvent = `${ev.type} ${JSON.stringify(ev.data)}`
-    refresh()
-  })
+  let unsubscribe = () => {}
+  try {
+    unsubscribe = client.subscribeEvents((ev) => {
+      state.lastEvent = `${ev.type} ${JSON.stringify(ev.data)}`
+      state.sseError = null
+      refresh()
+    })
+  } catch (e) {
+    state.sseError = e.message
+    render()
+  }
 
   return { refresh, destroy: unsubscribe }
 }

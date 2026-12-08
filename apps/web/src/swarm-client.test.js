@@ -75,4 +75,33 @@ describe('swarm-gui client & panel', () => {
     expect(container.querySelectorAll('.swarm-btn-verdict').length).toBe(2)
     handle.destroy()
   })
+
+  it('client request throws on non-ok HTTP with error message', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: false,
+      status: 500,
+      json: async () => ({ error: { message: 'internal_server_error' } })
+    }))
+
+    const client = createSwarmGuiClient({ baseUrl: 'http://127.0.0.1:4100', fetchImpl: fetchMock, EventSourceImpl: null })
+    await expect(client.getStatus()).rejects.toThrow('swarm-api GET /status failed: internal_server_error')
+  })
+
+  it('client request throws on non-ok HTTP without error payload', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: false,
+      status: 503,
+      json: async () => ({})
+    }))
+
+    const client = createSwarmGuiClient({ baseUrl: 'http://127.0.0.1:4100', fetchImpl: fetchMock, EventSourceImpl: null })
+    await expect(client.getStatus()).rejects.toThrow('swarm-api GET /status failed: HTTP 503')
+  })
+
+  it('subscribeEvents returns noop unsubscribe when EventSourceImpl is null', () => {
+    const client = createSwarmGuiClient({ baseUrl: 'http://127.0.0.1:4100', EventSourceImpl: null })
+    const unsubscribe = client.subscribeEvents(() => {})
+    expect(typeof unsubscribe).toBe('function')
+    unsubscribe() // should not throw
+  })
 })
