@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import express from 'express'
-import { after, before, test } from 'node:test'
+import { after, before, test, mock } from 'node:test'
 import { createApp } from '../src/app.js'
 import { createDatabase } from '../src/database.js'
 import { createSwarmLiveRouter } from '../src/routes/swarmLive.js'
@@ -44,6 +44,7 @@ before(async () => {
     join(stateRoot, 'relay'),
     join(stateRoot, 'overnight'),
     join(stateRoot, 'repo-checkpoints'),
+    join(stateRoot, 'queue/active'),
     emptyRoot
   ]) {
     await mkdir(dir, { recursive: true })
@@ -176,4 +177,131 @@ test('createSwarmLiveRouter injects now and caps the ledger at 50 recent rows', 
   } finally {
     await new Promise((resolve) => localServer.close(resolve))
   }
+})
+
+test('GET /api/swarm/status/last-tick returns parsed last-tick-status.txt', async () => {
+  await writeFile(join(stateRoot, 'overnight', 'last-tick-status.txt'), 'completed successfully')
+  const { status, body } = await get('/api/swarm/status/last-tick')
+  assert.equal(status, 200)
+  assert.equal(body.schema, 'swarm.last-tick/v1')
+  assert.equal(body.readOnly, true)
+  assert.equal(body.content, 'completed successfully')
+  assert.equal(body.status, 'done')
+  assert.equal(body.present, true)
+  assert.ok(!Number.isNaN(Date.parse(body.generatedAt)))
+})
+
+test('GET /api/swarm/status/last-tick handles missing file', async () => {
+  await rm(join(stateRoot, 'overnight', 'last-tick-status.txt'), { force: true })
+  const { status, body } = await get('/api/swarm/status/last-tick')
+  assert.equal(status, 200)
+  assert.equal(body.content, null)
+  assert.equal(body.present, false)
+})
+
+test('GET /api/swarm/status/last-tick handles malformed status line', async () => {
+  await writeFile(join(stateRoot, 'overnight', 'last-tick-status.txt'), '  ')
+  const { status, body } = await get('/api/swarm/status/last-tick')
+  assert.equal(status, 200)
+  assert.equal(body.content, null)
+  assert.equal(body.present, true)
+  assert.equal(body.error, 'malformed')
+})
+
+test('GET /api/swarm/schedule/timer returns timer info', async () => {
+  const { status, body } = await get('/api/swarm/schedule/timer')
+  assert.equal(status, 200)
+  assert.equal(body.schema, 'swarm.timer/v1')
+  assert.equal(body.readOnly, true)
+  assert.ok(['active', 'inactive', 'unknown'].includes(body.timerState))
+  assert.ok(typeof body.timerEnabled === 'boolean')
+  assert.ok(!Number.isNaN(Date.parse(body.generatedAt)))
+})
+
+test('GET /api/swarm/health/dropbox returns dropbox health', async () => {
+  const { status, body } = await get('/api/swarm/health/dropbox')
+  assert.equal(status, 200)
+  assert.equal(body.schema, 'swarm.dropbox-health/v1')
+  assert.equal(body.readOnly, true)
+  assert.ok(['active', 'inactive', 'unknown'].includes(body.status))
+  assert.ok(typeof body.healthy === 'boolean')
+  assert.ok(!Number.isNaN(Date.parse(body.generatedAt)))
+})
+
+test('GET /api/swarm/queue/active returns active queue tasks', async () => {
+  const { status, body } = await get('/api/swarm/queue/active')
+  assert.equal(status, 200)
+  assert.equal(body.schema, 'swarm.queue-active/v1')
+  assert.equal(body.readOnly, true)
+  assert.ok(Array.isArray(body.tasks))
+  assert.ok(body.stats && typeof body.stats.total === 'number')
+  assert.ok(!Number.isNaN(Date.parse(body.generatedAt)))
+})
+
+test('POST /api/swarm/queue/:taskId/verdict applies verdict', async () => {
+  const taskId = 'test-task-verdict'
+  const taskFile = join(stateRoot, 'queue/active', `${taskId}.json`)
+  await writeFile(taskFile, JSON.stringify({
+    taskId,
+    state: 'review_plan',
+    queue: { revision: 1 },
+    jobs: [
+      { id: 'job-1', type: 'plan', status: 'pending' },
+      { id: 'job-2', type: 'review', status: 'pending' }
+    ]
+  }))
+
+  const res = await fetch(`${baseUrl}/api/swarm/queue/${taskId}/verdict`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ verdict: 'ACCEPT', reason: 'looks good', expectedRevision: 1, apply: true })
+  })
+  const body = await res.json()
+
+  assert.equal(res.status, 200)
+  assert.equal(body.schema, 'swarm.verdict/v1')
+  assert.equal(body.ok, true)
+  assert.equal(body.verdict, 'ACCEPT')
+  assert.equal(body.applied, true)
+  assert.ok(body.task && body.task.taskId === taskId)
+  assert.ok(!Number.isNaN(Date.parse(body.generatedAt)))
+})
+
+test('POST /api/swarm/queue/:taskId/verdict rejects invalid verdict', async () => {
+  const taskId = 'test-task-verdict-2'
+  const taskFile = join(stateRoot, 'queue/active', `${taskId}.json`)
+  await writeFile(taskFile, JSON.stringify({
+    taskId,
+    state: 'review_plan',
+    queue: { revision: 1 },
+    jobs: [
+      { id: 'job-1', type: 'plan', status: 'pending' },
+      { id: 'job-2', type: 'review', status: 'pending' }
+    ]
+  }))
+
+  const res = await fetch(`${baseUrl}/api/swarm/queue/${taskId}/verdict`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ verdict: 'invalid', reason: 'bad', expectedRevision: 1, apply: true })
+  })
+  const body = await res.json()
+
+  assert.equal(res.status, 400)
+  assert.equal(body.schema, 'swarm.verdict/v1')
+  assert.equal(body.ok, false)
+  assert.ok(body.error)
+})
+
+test('POST /api/swarm/queue/:taskId/verdict handles missing task', async () => {
+  const res = await fetch(`${baseUrl}/api/swarm/queue/nonexistent/verdict`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ verdict: 'ACCEPT', reason: 'test', expectedRevision: 1, apply: true })
+  })
+  const body = await res.json()
+
+  assert.equal(res.status, 400)
+  assert.equal(body.ok, false)
+  assert.ok(body.error)
 })
