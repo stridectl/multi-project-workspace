@@ -37,6 +37,7 @@ import { createMcpRouter } from './routes/mcp.js'
 import { createProposalsRouter } from './routes/proposals.js'
 import { createSensorsRouter } from './routes/sensors.js'
 import { createSwarmLiveRouter } from './routes/swarmLive.js'
+import { createCaseTaskLinksRouter } from './routes/caseTaskLinks.js'
 import { createAgentBus } from './agentBus.js'
 import { createAgentsRouter } from './routes/agents.js'
 import { createSwarmRunner } from './swarmRunner.js'
@@ -200,6 +201,8 @@ export function createApp(database, {
   })
 
   app.use(createSwarmLiveRouter())
+
+  app.use(createCaseTaskLinksRouter({ database }))
 
   app.use(createVerifyRouter({ getVerifier }))
   app.use(createTasksRouter({ database, jobStore, getTaskWorktrees }))
