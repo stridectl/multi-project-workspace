@@ -69,6 +69,7 @@ function mapErrorToResponse(error, response) {
   // Validation errors -> 400
   if (
     message === 'case_task_link_case_id_invalid' ||
+    message === 'case_id_invalid' ||
     message === 'case_task_link_task_id_invalid' ||
     message === 'case_task_link_id_invalid' ||
     message === 'case_promotion_idempotency_key_required' ||

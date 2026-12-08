@@ -429,8 +429,7 @@ test('case task links POST routes - auth, validation, demote success, idempotenc
       'viewer-token': { id: 'tok-v', subject: 'viewer-1', roles: ['viewer'], scopes: ['read'] }
     })
   })
-  const authApp = createApp({
-    database,
+  const authApp = createApp(database, {
     models: LOCAL_MODELS,
     authMiddleware: createAuthMiddleware({ tokenStore, requireAuth: true })
   })
@@ -470,7 +469,7 @@ test('case task links POST routes - auth, validation, demote success, idempotenc
       headers: opHeaders,
       body: JSON.stringify({
         idempotencyKey: 'demote-missing-1',
-        caseId: 'CASE-DEMOTE-MISSING',
+        caseId: 'CTL-C-999',
         projectId: 'test-project',
         title: 'Missing task case',
         problemStatement: 'Task does not exist',
@@ -483,7 +482,7 @@ test('case task links POST routes - auth, validation, demote success, idempotenc
     const sourceTask = createTask(database, { title: 'Source task to demote', project: 'test-project' })
     const demotePayload = {
       idempotencyKey: 'demote-ok-1',
-      caseId: 'CASE-DEMOTE-OK-1',
+      caseId: 'CTL-C-101',
       projectId: 'test-project',
       title: 'Demoted case from task',
       problemStatement: 'Needs multi-option architecture decision',
@@ -527,7 +526,7 @@ test('case task links POST routes - auth, validation, demote success, idempotenc
       body: JSON.stringify({
         ...demotePayload,
         idempotencyKey: 'demote-cross-proj',
-        caseId: 'CASE-DEMOTE-CROSS',
+        caseId: 'CTL-C-102',
         projectId: 'other-project'
       })
     })
