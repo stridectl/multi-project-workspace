@@ -21,6 +21,8 @@
  * This module is pure: no filesystem or database access.
  */
 import {
+  canonicalContentHash,
+  createTrioItem,
   promoteCaseToTask,
   demoteTaskToCase,
   promoteDiscoveryToTask,
@@ -33,6 +35,8 @@ export const TIERS = Object.freeze({
   DISCOVERY: 'discovery',
   CASE: 'case',
   TASK: 'task',
+  TODO: 'todo',
+  NEXT_STEP: 'next-step',
   JOB: 'job',
   WORK_ITEM: 'work-item'
 })
@@ -45,6 +49,16 @@ export const TRANSITIONS = Object.freeze({
   'case>discovery': { authority: false },
   'case>task': { authority: false },
   'task>case': { authority: false },
+  'task>todo': { authority: false },
+  'todo>task': { authority: false },
+  'todo>case': { authority: false },
+  'todo>discovery': { authority: false },
+  'task>next-step': { authority: false },
+  'todo>next-step': { authority: false },
+  'next-step>discovery': { authority: false },
+  'next-step>task': { authority: false },
+  'next-step>case': { authority: false },
+  'next-step>todo': { authority: false },
   'task>job': { authority: true },
   'job>task': { authority: false },
   'job>work-item': { authority: true },
@@ -59,6 +73,16 @@ const LEGAL_SOURCE_STATES = Object.freeze({
   'case>discovery': Object.freeze(['open_case']),
   'case>task': Object.freeze(['open_case']),
   'task>case': Object.freeze(['queued', 'awaiting_verification', 'failed']),
+  'task>todo': Object.freeze(['queued', 'awaiting_verification', 'failed']),
+  'todo>task': Object.freeze(['pending', 'claimed', 'blocked']),
+  'todo>case': Object.freeze(['pending', 'claimed', 'blocked']),
+  'todo>discovery': Object.freeze(['pending', 'claimed', 'blocked']),
+  'task>next-step': Object.freeze(['done', 'completed']),
+  'todo>next-step': Object.freeze(['done', 'blocked']),
+  'next-step>discovery': Object.freeze(['suggested']),
+  'next-step>task': Object.freeze(['suggested']),
+  'next-step>case': Object.freeze(['suggested']),
+  'next-step>todo': Object.freeze(['suggested']),
   'task>job': Object.freeze(['queued']),
   'job>task': Object.freeze(['queued']),
   'job>work-item': Object.freeze(['queued']),
@@ -149,6 +173,228 @@ export function demoteTaskToDiscoveryRecord(item, ctx = {}) {
 /** case -> discovery: all case options rejected or inconclusive. Owned by SP-009. */
 export function demoteCaseToDiscoveryRecord(item, ctx = {}) {
   return demoteCaseToDiscovery(item, { reason: ctx.reason || null, objective: ctx.objective, goal: ctx.goal, evidenceRefs: ctx.evidenceRefs, evidence: ctx.evidence, acceptanceCriteria: ctx.acceptanceCriteria, constraints: ctx.constraints, assumptions: ctx.assumptions })
+}
+
+function inferredTier(record) {
+  if (record?.kind && Object.values(TIERS).includes(record.kind)) return record.kind
+  if (record?.todoId || record?.todo_id) return TIERS.TODO
+  if (record?.suggestion && record?.source) return TIERS.NEXT_STEP
+  return null
+}
+
+function recordId(record) {
+  return record?.id ?? record?.taskId ?? record?.todoId ?? record?.todo_id ?? record?.workItemId ?? null
+}
+
+function recordHistory(record) {
+  if (Array.isArray(record?.history)) return record.history
+  if (Array.isArray(record?.metadata?.history)) return record.metadata.history
+  return []
+}
+
+function lifecycleMetadata(record, ctx = {}) {
+  const metadata = record?.metadata && typeof record.metadata === 'object' ? record.metadata : {}
+  return {
+    objective: ctx.objective ?? record?.objective ?? record?.intent?.objective ?? metadata.objective,
+    goal: ctx.goal ?? record?.goal ?? record?.intent?.goal ?? metadata.goal,
+    reason: ctx.reason ?? record?.reason ?? record?.intent?.reason ?? metadata.reason,
+    evidence: ctx.evidence ?? record?.evidence ?? metadata.evidence,
+    evidenceRefs: ctx.evidenceRefs ?? record?.evidenceRefs ?? metadata.evidenceRefs,
+    acceptanceCriteria: ctx.acceptanceCriteria ?? record?.acceptanceCriteria ?? metadata.acceptanceCriteria,
+    constraints: ctx.constraints ?? record?.constraints ?? metadata.constraints,
+    assumptions: ctx.assumptions ?? record?.assumptions ?? metadata.assumptions,
+    scope: ctx.scope ?? record?.scope ?? metadata.scope,
+    provenance: ctx.provenance ?? record?.provenance ?? metadata.provenance
+  }
+}
+
+function nextStepSuggestion(record, ctx) {
+  const suggestion = ctx.nextStepSuggestion
+    ?? record?.nextStepSuggestion
+    ?? record?.externalCompletion?.nextStepSuggestion
+    ?? record?.history?.at?.(-1)?.nextStepSuggestion
+    ?? record?.metadata?.history?.at?.(-1)?.nextStepSuggestion
+  if (typeof suggestion !== 'string' || !suggestion.trim()) {
+    throw new Error('next_step_suggestion_required')
+  }
+  return suggestion.trim()
+}
+
+function createNextStepRecord(record, fromTier, ctx = {}) {
+  const suggestion = nextStepSuggestion(record, ctx)
+  const sourceId = recordId(record)
+  if (sourceId === null) throw new Error('next_step_source_id_required')
+  const id = ctx.id || `NEXT-${canonicalContentHash({ fromTier, sourceId: String(sourceId), suggestion }).slice(0, 16)}`
+  const at = nowIso()
+  const nextStep = {
+    id,
+    kind: TIERS.NEXT_STEP,
+    state: 'suggested',
+    title: suggestion,
+    suggestion,
+    source: { tier: fromTier, id: String(sourceId) },
+    parentTaskId: fromTier === TIERS.TODO ? (record.taskId ?? record.task_id ?? null) : null,
+    ...lifecycleMetadata(record, ctx),
+    history: [{ event: 'next_step_suggested', sourceTier: fromTier, sourceId: String(sourceId), at }]
+  }
+  return { ...nextStep, contentHash: canonicalContentHash(nextStep) }
+}
+
+function promoteNextStepRecord(record, toTier, ctx = {}) {
+  const options = Array.isArray(ctx.options)
+    ? ctx.options
+    : [{ id: 'opt-1', label: record.suggestion }]
+  const expectedTier = options.length === 0
+    ? TIERS.DISCOVERY
+    : options.length === 1
+      ? (ctx.parentTaskId || record.parentTaskId ? TIERS.TODO : TIERS.TASK)
+      : TIERS.CASE
+  if (toTier !== expectedTier) {
+    throw new Error(`next_step_option_count_routes_to:${expectedTier}:${options.length}`)
+  }
+
+  const at = nowIso()
+  if (toTier === TIERS.TODO) {
+    const parentTaskId = ctx.parentTaskId ?? record.parentTaskId
+    if (!parentTaskId) throw new Error('next_step_todo_parent_task_required')
+    const todoId = ctx.todoId ?? ctx.id
+    if (!todoId) throw new Error('todo_id_required')
+    const todo = {
+      id: todoId,
+      todoId,
+      kind: TIERS.TODO,
+      taskId: String(parentTaskId),
+      seq: ctx.seq ?? null,
+      title: ctx.title || record.suggestion,
+      status: 'pending',
+      ...lifecycleMetadata(record, ctx),
+      sourceNextStepId: record.id,
+      history: [...recordHistory(record), { event: 'promoted_next_step_to_todo', nextStepId: record.id, parentTaskId: String(parentTaskId), at }]
+    }
+    return { ...todo, contentHash: canonicalContentHash(todo) }
+  }
+
+  const created = createTrioItem({
+    id: ctx.id || `${record.id}-${toTier}`,
+    title: ctx.title || record.suggestion,
+    options,
+    priority: ctx.priority || record.priority || 'P2',
+    costTier: ctx.costTier || record.costTier || 'daily',
+    origin: 'system',
+    ...lifecycleMetadata(record, ctx),
+    provenance: {
+      ...(record.provenance || {}),
+      ...(ctx.provenance || {}),
+      sourceNextStepId: record.id,
+      sourceRecord: record.source
+    }
+  })
+  const promoted = {
+    ...created,
+    ...(record.parentTaskId ? { parentTaskId: record.parentTaskId } : {}),
+    sourceNextStepId: record.id,
+    history: [...recordHistory(record), ...created.history, { event: `promoted_next_step_to_${toTier}`, nextStepId: record.id, at }],
+  }
+  return { ...promoted, contentHash: canonicalContentHash(promoted) }
+}
+
+/**
+ * Unified record-level promotion/demotion entrypoint for discoveries, cases,
+ * tasks, todos, and completion next steps. Registry adapters persist the returned
+ * descriptor; every transition carries source identity and appends history.
+ * Next-step routing follows the shared 0/1/>1 option rule: discovery/task-or-todo/case.
+ */
+export function transitionWorkRecord(record, toTier, ctx = {}) {
+  const fromTier = ctx.fromTier || inferredTier(record)
+  if (!fromTier) throw new Error('source_tier_required')
+  assertLegalTransition(fromTier, toTier, record, ctx)
+
+  if (fromTier === TIERS.DISCOVERY && toTier === TIERS.TASK) {
+    return promoteDiscoveryToTaskRecord(record, ctx.option, ctx)
+  }
+  if (fromTier === TIERS.DISCOVERY && toTier === TIERS.CASE) {
+    return promoteDiscoveryToCaseRecord(record, ctx.options, ctx)
+  }
+  if (fromTier === TIERS.CASE && toTier === TIERS.TASK) {
+    return promoteCaseToTaskRecord(record, ctx.optionId, ctx)
+  }
+  if (fromTier === TIERS.TASK && toTier === TIERS.CASE) {
+    return demoteTaskToCaseRecord(record, ctx.options, ctx)
+  }
+  if (fromTier === TIERS.TASK && toTier === TIERS.DISCOVERY) {
+    return demoteTaskToDiscoveryRecord(record, ctx)
+  }
+  if (fromTier === TIERS.CASE && toTier === TIERS.DISCOVERY) {
+    return demoteCaseToDiscoveryRecord(record, ctx)
+  }
+  if (fromTier === TIERS.TASK && toTier === TIERS.TODO) {
+    const todoId = ctx.todoId ?? ctx.id
+    const parentTaskId = ctx.parentTaskId ?? recordId(record)
+    if (!todoId) throw new Error('todo_id_required')
+    if (!parentTaskId) throw new Error('todo_parent_task_required')
+    if (typeof ctx.title !== 'string' || !ctx.title.trim()) throw new Error('todo_title_required')
+    const todo = {
+      id: todoId,
+      todoId,
+      kind: TIERS.TODO,
+      taskId: String(parentTaskId),
+      seq: ctx.seq ?? null,
+      title: ctx.title.trim(),
+      status: 'pending',
+      allowlist: Array.isArray(ctx.allowlist) ? [...new Set(ctx.allowlist)] : [],
+      ...lifecycleMetadata(record, ctx),
+      sourceTaskId: String(parentTaskId),
+      history: [...recordHistory(record), { event: 'task_decomposed_to_todo', taskId: String(parentTaskId), todoId, reason: ctx.reason || null, at: nowIso() }]
+    }
+    return { ...todo, contentHash: canonicalContentHash(todo) }
+  }
+  if (fromTier === TIERS.TODO && toTier === TIERS.TASK) {
+    const todoId = record.todoId ?? record.todo_id ?? record.id
+    const taskId = ctx.id || `TASK-${todoId}`
+    const title = ctx.title || record.title
+    const created = createTrioItem({
+      id: taskId,
+      title,
+      options: [ctx.option || title],
+      priority: ctx.priority || record.priority || 'P2',
+      costTier: ctx.costTier || record.costTier || 'daily',
+      ...lifecycleMetadata(record, ctx)
+    })
+    const promoted = {
+      ...created,
+      parentTaskId: record.taskId ?? record.task_id ?? null,
+      sourceTodoId: String(todoId),
+      history: [...recordHistory(record), ...created.history, { event: 'promoted_todo_to_task', todoId: String(todoId), reason: ctx.reason || null, at: nowIso() }],
+    }
+    return { ...promoted, contentHash: canonicalContentHash(promoted) }
+  }
+  if (fromTier === TIERS.TODO && (toTier === TIERS.CASE || toTier === TIERS.DISCOVERY)) {
+    const options = toTier === TIERS.DISCOVERY ? [] : ctx.options
+    const created = createTrioItem({
+      id: ctx.id || `WORK-${record.todoId ?? record.todo_id ?? record.id}`,
+      title: ctx.title || record.title,
+      options,
+      priority: ctx.priority || record.priority || 'P2',
+      costTier: ctx.costTier || record.costTier || 'daily',
+      ...lifecycleMetadata(record, ctx)
+    })
+    if (created.kind !== toTier) throw new Error(`todo_option_count_routes_to:${created.kind}:${options?.length ?? 0}`)
+    const todoId = record.todoId ?? record.todo_id ?? record.id
+    const promoted = {
+      ...created,
+      parentTaskId: record.taskId ?? record.task_id ?? null,
+      sourceTodoId: String(todoId),
+      history: [...recordHistory(record), ...created.history, { event: `demoted_todo_to_${toTier}`, todoId: String(todoId), reason: ctx.reason || null, at: nowIso() }],
+    }
+    return { ...promoted, contentHash: canonicalContentHash(promoted) }
+  }
+  if ((fromTier === TIERS.TASK || fromTier === TIERS.TODO) && toTier === TIERS.NEXT_STEP) {
+    return createNextStepRecord(record, fromTier, ctx)
+  }
+  if (fromTier === TIERS.NEXT_STEP && [TIERS.DISCOVERY, TIERS.TASK, TIERS.CASE, TIERS.TODO].includes(toTier)) {
+    return promoteNextStepRecord(record, toTier, ctx)
+  }
+  throw new Error(`illegal_transition:${fromTier}>${toTier}`)
 }
 
 function defaultJobPlan() {

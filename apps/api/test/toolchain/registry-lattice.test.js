@@ -4,6 +4,7 @@ import {
   TIERS,
   TRANSITIONS,
   assertLegalTransition,
+  transitionWorkRecord,
   promoteCaseToTaskRecord,
   demoteTaskToCaseRecord,
   prioritizeTaskAsJob,
@@ -202,4 +203,45 @@ test('work-item -> job de-schedules, releases the slot and returns the job to qu
   assert.equal(job.originTier, 'work-item')
   assert.equal(job.history[job.history.length - 1].event, 'descheduled_to_job')
   assert.equal(job.history[job.history.length - 1].releasedSlotRef, 'slot-7')
+})
+
+test('unified lattice carries task metadata and identity into a todo and back', () => {
+  const source = taskItem({ objective: 'Ship feature', evidenceRefs: ['issue:42'], provenance: { run: 'r1' } })
+  const todo = transitionWorkRecord(source, TIERS.TODO, { todoId: 'TODO-1', title: 'Implement API' })
+  assert.equal(todo.taskId, 'TASK-1')
+  assert.equal(todo.sourceTaskId, 'TASK-1')
+  assert.equal(todo.objective, 'Ship feature')
+  assert.deepEqual(todo.evidenceRefs, ['issue:42'])
+  assert.equal(todo.history.at(-1).event, 'task_decomposed_to_todo')
+
+  const promoted = transitionWorkRecord(todo, TIERS.TASK, { title: 'Implement API', id: 'TASK-2' })
+  assert.equal(promoted.sourceTodoId, 'TODO-1')
+  assert.equal(promoted.parentTaskId, 'TASK-1')
+  assert.equal(promoted.intent.objective, 'Ship feature')
+  assert.equal(promoted.history.at(-1).event, 'promoted_todo_to_task')
+})
+
+test('completed todo next step routes to a sibling todo under the same task', () => {
+  const todo = {
+    kind: 'todo', todoId: 'TODO-2', taskId: 'TASK-1', title: 'Run review', status: 'done',
+    objective: 'Ship feature', history: [{ event: 'completed', nextStepSuggestion: 'Address review notes' }]
+  }
+  const next = transitionWorkRecord(todo, TIERS.NEXT_STEP)
+  assert.equal(next.suggestion, 'Address review notes')
+  assert.equal(next.parentTaskId, 'TASK-1')
+  const sibling = transitionWorkRecord(next, TIERS.TODO, { todoId: 'TODO-3' })
+  assert.equal(sibling.taskId, 'TASK-1')
+  assert.equal(sibling.sourceNextStepId, next.id)
+  assert.equal(sibling.title, 'Address review notes')
+})
+
+test('next step applies the shared zero, one, many option routing rule', () => {
+  const next = { kind: 'next-step', id: 'NEXT-1', state: 'suggested', suggestion: 'Investigate alternatives', source: { tier: 'task', id: 'TASK-1' } }
+  const discovery = transitionWorkRecord(next, TIERS.DISCOVERY, { options: [] })
+  assert.equal(discovery.kind, 'discovery')
+  const task = transitionWorkRecord(next, TIERS.TASK, { options: [{ id: 'only', label: 'Do it' }] })
+  assert.equal(task.kind, 'task')
+  const caseRecord = transitionWorkRecord(next, TIERS.CASE, { options: ['A', 'B'] })
+  assert.equal(caseRecord.kind, 'case')
+  assert.equal(caseRecord.sourceNextStepId, 'NEXT-1')
 })
