@@ -13,44 +13,185 @@ export const DEFAULT_DATABASE_PATH = resolve(ROOT_DIR, 'apps/api/data/workspace.
 export const ENV_CONTRACT = Object.freeze(
   JSON.parse(readFileSync(new URL('./env-name-aliases.json', import.meta.url), 'utf8'))
 )
+export const ENV_CONTRACT_VALIDATION = validateEnvContract(ENV_CONTRACT)
 export const ENV_NAME_ALIASES = Object.freeze(ENV_CONTRACT.aliases)
+
+export function validateEnvContract(contract) {
+  const issues = []
+  const envName = /^[A-Za-z_][A-Za-z0-9_]*$/
+  if (contract?.schemaVersion !== 'workspace-env-name-aliases/v1') issues.push('schema_version')
+  const ownedNames = new Map()
+  for (const [canonical, aliases] of Object.entries(contract?.aliases || {})) {
+    if (!envName.test(canonical)) issues.push(`invalid_canonical:${canonical}`)
+    if (!Array.isArray(aliases)) {
+      issues.push(`aliases_not_array:${canonical}`)
+      continue
+    }
+    for (const alias of aliases) {
+      if (!envName.test(alias)) issues.push(`invalid_alias:${canonical}:${alias}`)
+      if (alias === canonical) issues.push(`self_alias:${canonical}`)
+      const previous = ownedNames.get(alias)
+      if (previous) issues.push(`alias_name_collision:${alias}:${previous}:${canonical}`)
+      ownedNames.set(alias, canonical)
+    }
+  }
+  const canonicalNames = new Set(Object.keys(contract?.aliases || {}))
+  for (const [alias, canonical] of ownedNames) {
+    if (canonicalNames.has(alias) && alias !== canonical) {
+      issues.push(`canonical_alias_collision:${alias}:${canonical}`)
+    }
+  }
+  for (const [group, keys] of Object.entries(contract?.canonicalKeys || {})) {
+    if (!Array.isArray(keys)) {
+      issues.push(`keys_not_array:${group}`)
+      continue
+    }
+    if (new Set(keys).size !== keys.length) issues.push(`duplicate_key:${group}`)
+    for (const key of keys) if (!envName.test(key)) issues.push(`invalid_key:${group}:${key}`)
+  }
+  for (const [name, profile] of Object.entries(contract?.loaderProfiles || {})) {
+    if (!profile || typeof profile.defaultFile !== 'string' || !Array.isArray(profile.precedence)) {
+      issues.push(`invalid_loader_profile:${name}`)
+      continue
+    }
+    if (!['workspaceRoot', 'loaderDirectory', 'repositoryRoot'].includes(profile.relativeTo)) {
+      issues.push(`invalid_loader_root:${name}`)
+    }
+    if (profile.selectorRelativeTo && !['workspaceRoot', 'loaderDirectory', 'repositoryRoot'].includes(profile.selectorRelativeTo)) {
+      issues.push(`invalid_selector_root:${name}`)
+    }
+    if (new Set(profile.precedence).size !== profile.precedence.length) {
+      issues.push(`duplicate_precedence_source:${name}`)
+    }
+    if (profile.selector && !envName.test(profile.selector)) issues.push(`invalid_selector:${name}`)
+  }
+  if (issues.length) throw new Error(`env_contract_invalid:${issues.join(',')}`)
+  return { ok: true, schemaVersion: contract.schemaVersion }
+}
+
+export function resolveEnvFilePath(profileName, { baseDir, baseDirs = {}, env = process.env } = {}) {
+  const profile = ENV_CONTRACT.loaderProfiles[profileName]
+  if (!profile) throw new Error(`env_loader_profile_unknown:${profileName}`)
+  const selected = profile.selector ? env[profile.selector] : undefined
+  const requested = selected || profile.defaultFile
+  if (isAbsolute(requested)) return resolve(requested)
+  const rootName = selected ? (profile.selectorRelativeTo || profile.relativeTo) : profile.relativeTo
+  const root = baseDirs[rootName] || baseDir
+  if (!root) throw new Error(`env_loader_base_dir_required:${profileName}:${rootName}`)
+  return resolve(root, requested)
+}
 
 // dotenv is loaded lazily so `./workspace install` still works on a fresh
 // clone before node_modules exists. The fallback covers the simple KEY=value
 // shape that bootstrap needs.
 let dotenvParser
-export function parseDotEnv(contents) {
+function scanDotEnvAssignmentNames(text) {
+  const counts = new Map()
+  const spellings = new Map()
+  let multilineQuote = null
+  const closingQuoteIndex = (line, quote) => {
+    for (let index = 1; index < line.length; index += 1) {
+      if (quote === '"' && line[index] === '\\') {
+        index += 1
+      } else if (line[index] === quote) {
+        return index
+      }
+    }
+    return -1
+  }
+
+  for (const line of text.split(/\r?\n/)) {
+    if (multilineQuote) {
+      if (closingQuoteIndex(line, multilineQuote) >= 0) multilineQuote = null
+      continue
+    }
+    const match = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/)
+    if (!match) continue
+    const key = match[1]
+    counts.set(key, (counts.get(key) || 0) + 1)
+    const folded = key.toUpperCase()
+    if (!spellings.has(folded)) spellings.set(folded, new Set())
+    spellings.get(folded).add(key)
+    const rhs = match[2].trimStart()
+    const quote = rhs[0]
+    if ((quote === '"' || quote === "'") && closingQuoteIndex(rhs, quote) < 0) {
+      multilineQuote = quote
+    }
+  }
+  return {
+    duplicateKeys: [...counts].filter(([, count]) => count > 1).map(([key]) => key),
+    caseCollisions: [...spellings.values()].filter((keys) => keys.size > 1).map((keys) => [...keys].sort())
+  }
+}
+
+export function parseDotEnvDocument(contents) {
   if (dotenvParser === undefined) {
     try {
       dotenvParser = require('dotenv').parse
     } catch {
-      dotenvParser = parseEnvFallback
+      dotenvParser = parseDotEnvFallback
     }
   }
-  const parsed = dotenvParser(String(contents ?? ''))
+  const text = String(contents ?? '').replace(/^\uFEFF/, '')
+  const parsed = dotenvParser(text)
   for (const [key, value] of Object.entries(parsed)) {
     if (typeof value === 'string') {
       parsed[key] = value.replace(/\\"/g, '"').replace(/\\\\/g, '\\')
     }
   }
-  return parsed
+  const { duplicateKeys, caseCollisions } = scanDotEnvAssignmentNames(text)
+  return {
+    values: parsed,
+    duplicateKeys,
+    caseCollisions
+  }
 }
 
-function parseEnvFallback(contents) {
+export function parseDotEnv(contents) {
+  return parseDotEnvDocument(contents).values
+}
+
+export function parseDotEnvFallback(contents) {
   const parsed = {}
-  for (const rawLine of contents.split(/\r?\n/)) {
+  const lines = String(contents ?? '').replace(/^\uFEFF/, '').split(/\r?\n/)
+  for (let index = 0; index < lines.length; index += 1) {
+    const rawLine = lines[index]
     const line = rawLine.trim()
     if (!line || line.startsWith('#')) continue
     const match = line.replace(/^export\s+/, '').match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/)
     if (!match) continue
-    let value = match[2]
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1)
+    const key = match[1]
+    let value = match[2].trimStart()
+    const quote = value[0]
+    if (quote === '"' || quote === "'") {
+      let quoted = value.slice(1)
+      while (true) {
+        let close = -1
+        for (let cursor = 0; cursor < quoted.length; cursor += 1) {
+          if (quote === '"' && quoted[cursor] === '\\') {
+            cursor += 1
+          } else if (quoted[cursor] === quote) {
+            close = cursor
+            break
+          }
+        }
+        if (close >= 0) {
+          value = quoted.slice(0, close)
+          break
+        }
+        if (index + 1 >= lines.length) {
+          value = quoted
+          break
+        }
+        quoted += `\n${lines[++index]}`
+      }
+      if (quote === '"') {
+        value = value.replace(/\\n/g, '\n').replace(/\\r/g, '\r').replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+      }
+    } else {
+      value = value.replace(/\s+#.*$/, '').trim()
     }
-    parsed[match[1]] = value
+    parsed[key] = value
   }
   return parsed
 }
@@ -96,15 +237,19 @@ function decryptEnv(contents, key) {
 
 export function loadWorkspaceEnv({
   env = process.env,
-  envFile = DEFAULT_ENV_FILE
+  envFile = null
 } = {}) {
   let contents
-  let path = envFile
+  let path = envFile == null
+    ? resolveEnvFilePath('workspace', { baseDir: ROOT_DIR, env })
+    : resolve(envFile)
   try {
-    contents = readFileSync(envFile, 'utf8')
+    contents = readFileSync(path, 'utf8')
   } catch (error) {
     if (error.code !== 'ENOENT') throw error
-    const encryptedPath = `${envFile}.enc`
+    const encryptedPath = envFile == null
+      ? resolve(ROOT_DIR, ENV_CONTRACT.loaderProfiles.workspace.encryptedFallback)
+      : `${path}.enc`
     try {
       const encrypted = readFileSync(encryptedPath, 'utf8')
       const key = env.WORKSPACE_ENV_KEY
@@ -119,7 +264,8 @@ export function loadWorkspaceEnv({
     }
   }
 
-  const parsed = parseDotEnv(contents)
+  const parsedDocument = parseDotEnvDocument(contents)
+  const parsed = parsedDocument.values
   const normalizedFile = normalizeEnvNames(parsed)
   const normalizedProcess = normalizeEnvNames(env)
   const collisions = Object.entries(normalizedFile.values)
@@ -128,6 +274,10 @@ export function loadWorkspaceEnv({
       normalizedProcess.values[key] !== value
     ))
     .map(([key]) => ({ key, winner: 'process.env', shadowedSource: path }))
+  collisions.push(
+    ...parsedDocument.duplicateKeys.map((key) => ({ type: 'duplicate_key', key, source: path })),
+    ...parsedDocument.caseCollisions.map((keys) => ({ type: 'case_collision', keys, source: path }))
+  )
   for (const canonical of Object.keys(ENV_NAME_ALIASES)) {
     if (env[canonical] === undefined && normalizedProcess.values[canonical] !== undefined) {
       env[canonical] = normalizedProcess.values[canonical]

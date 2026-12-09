@@ -1,6 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { normalizeEnvNames, parseDotEnv as parseWorkspaceDotEnv } from '../../../../../scripts/env.mjs'
+import {
+  ENV_CONTRACT,
+  normalizeEnvNames,
+  parseDotEnvDocument as parseWorkspaceDotEnvDocument
+} from '../../../../../scripts/env.mjs'
 
 /**
  * Strictly allowlisted toolchain/environment keys that the portable loader will
@@ -59,7 +63,7 @@ export function isSafeSingleLineValue(value) {
 }
 
 export function parseDotEnv(content) {
-  const parsed = normalizeEnvNames(parseWorkspaceDotEnv(content)).values
+  const parsed = normalizeEnvNames(parseWorkspaceDotEnvDocument(content).values).values
   return Object.fromEntries(
     Object.entries(parsed).filter(([key, value]) => (
       ALLOWLIST_SET.has(key) && isSafeSingleLineValue(value)
@@ -91,8 +95,10 @@ export function loadToolchainEnvConfig({
   const dotEnvPath = path.join(cwd, '.env')
   const dotEnvLocalPath = path.join(cwd, '.env.local')
 
-  const fromDotEnv = parseDotEnv(readText(dotEnvPath))
-  const fromDotEnvLocal = parseDotEnv(readText(dotEnvLocalPath))
+  const dotEnvDocument = parseWorkspaceDotEnvDocument(readText(dotEnvPath))
+  const dotEnvLocalDocument = parseWorkspaceDotEnvDocument(readText(dotEnvLocalPath))
+  const fromDotEnv = parseDotEnvDocument(dotEnvDocument)
+  const fromDotEnvLocal = parseDotEnvDocument(dotEnvLocalDocument)
 
   const fromProcessEnv = {}
   for (const key of TOOLCHAIN_ENV_ALLOWLIST) {
@@ -136,33 +142,43 @@ export function loadToolchainEnvConfig({
   const values = {}
   const sources = {}
   const collisions = []
+  const sourceValues = {
+    'process.env': fromProcessEnv,
+    '.env.local': fromDotEnvLocal,
+    '.env': fromDotEnv,
+    discovery: fromDiscovery
+  }
+  const precedence = ENV_CONTRACT.loaderProfiles.workspace.precedence
   for (const key of TOOLCHAIN_ENV_ALLOWLIST) {
-    if (key in fromProcessEnv) {
-      values[key] = fromProcessEnv[key]
-      sources[key] = 'process.env'
-    } else if (key in fromDotEnvLocal) {
-      values[key] = fromDotEnvLocal[key]
-      sources[key] = '.env.local'
-    } else if (key in fromDotEnv) {
-      values[key] = fromDotEnv[key]
-      sources[key] = '.env'
-    } else if (key in fromDiscovery) {
-      values[key] = fromDiscovery[key]
-      sources[key] = 'discovery'
+    const winner = precedence.find((source) => key in sourceValues[source])
+    if (winner) {
+      values[key] = sourceValues[winner][key]
+      sources[key] = winner
     }
 
-    const candidates = [
-      ['process.env', fromProcessEnv[key]],
-      ['.env.local', fromDotEnvLocal[key]],
-      ['.env', fromDotEnv[key]],
-      ['discovery', fromDiscovery[key]]
-    ].filter(([, value]) => value !== undefined)
+    const candidates = precedence
+      .filter((source) => key in sourceValues[source])
+      .map((source) => [source, sourceValues[source][key]])
     if (new Set(candidates.map(([, value]) => value)).size > 1) {
       collisions.push({
+        type: 'source_precedence',
         key,
         winner: sources[key],
         shadowedSources: candidates.map(([source]) => source).filter((source) => source !== sources[key])
       })
+    }
+  }
+
+  for (const [source, document] of [
+    ['.env', dotEnvDocument],
+    ['.env.local', dotEnvLocalDocument]
+  ]) {
+    for (const key of document.duplicateKeys) {
+      if (ALLOWLIST_SET.has(key)) collisions.push({ type: 'duplicate_key', key, source })
+    }
+    for (const keys of document.caseCollisions) {
+      const allowed = keys.filter((key) => ALLOWLIST_SET.has(key))
+      if (allowed.length > 1) collisions.push({ type: 'case_collision', keys: allowed, source })
     }
   }
 
@@ -177,4 +193,13 @@ export function loadToolchainEnvConfig({
       ...(Object.keys(fromDotEnvLocal).length > 0 ? ['.env.local'] : [])
     ]
   }
+}
+
+function parseDotEnvDocument(document) {
+  const parsed = normalizeEnvNames(document.values).values
+  return Object.fromEntries(
+    Object.entries(parsed).filter(([key, value]) => (
+      ALLOWLIST_SET.has(key) && isSafeSingleLineValue(value)
+    ))
+  )
 }

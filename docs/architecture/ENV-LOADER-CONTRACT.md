@@ -3,6 +3,9 @@
 The canonical variable names and declared legacy aliases live in
 [`scripts/env-name-aliases.json`](../../scripts/env-name-aliases.json). Update
 that file when a name is renamed; loaders must not invent local aliases.
+The same file declares loader profiles: root directory, default filename,
+selector variable, key group, and source precedence. This is where path and
+precedence disagreements are reconciled.
 
 ## Shared behavior
 
@@ -13,16 +16,25 @@ that file when a name is renamed; loaders must not invent local aliases.
   non-secret allowlist and precedence: process environment, `.env.local`,
   `.env`, discovery. It reports conflicting variable names and winning sources
   without returning values.
+- Loader reports distinguish source-precedence collisions, repeated assignments
+  in one file, case-only key collisions, and declared alias conflicts. They
+  report names and source labels only.
 - Cloudflare Python helpers use `entry/AI/cloudflare-ai/env_loader.py`; their
   canonical variable list comes from the same JSON contract and process values
   override the adjacent `.env` file.
 - Python service startup and Bash loaders retain their runtime-native parsers.
   Keep their process-over-file precedence and make any new aliases reference the
   shared contract rather than adding another local rename table.
+- The bridge's Node and Bash entrypoints resolve default and relative
+  `BRIDGE_ENV_FILE` paths from the repository root. Absolute selectors remain
+  absolute. The Node entrypoint falls back to Node's built-in loader when the
+  workspace sibling is absent.
 
 ## Resolving a collision
 
 Add the canonical spelling and old spelling(s) under `aliases` in the JSON
 contract. The canonical spelling wins if both are present. Loader diagnostics
-list the conflicting names and winning source, never the values. Add or update
-the shared loader tests when changing precedence or aliases.
+list the conflicting names and winning source, never the values. Contract
+validation rejects a legacy spelling claimed by multiple canonical names,
+invalid key names, and duplicate precedence sources. Add or update the shared
+loader tests when changing precedence, paths, or aliases.

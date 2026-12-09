@@ -7,6 +7,27 @@
       "CLOUDFLARE_API_MODEL"
     ]
   },
+  "loaderProfiles": {
+    "workspace": {
+      "defaultFile": ".env",
+      "relativeTo": "workspaceRoot",
+      "precedence": ["process.env", ".env.local", ".env", "discovery"],
+      "encryptedFallback": ".env.enc"
+    },
+    "cloudflare": {
+      "defaultFile": ".env",
+      "relativeTo": "loaderDirectory",
+      "precedence": ["process.env", ".env"],
+      "keyGroup": "cloudflare"
+    },
+    "bridge": {
+      "defaultFile": ".env",
+      "relativeTo": "repositoryRoot",
+      "selector": "BRIDGE_ENV_FILE",
+      "selectorRelativeTo": "repositoryRoot",
+      "precedence": ["process.env", ".env"]
+    }
+  },
   "aliases": {
     "SWARM_DEFAULT_PROJECT": ["WORKSPACE_DEFAULT_PROJECT"]
   }

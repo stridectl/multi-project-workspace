@@ -65,11 +65,26 @@ test('loadToolchainEnvConfig enforces precedence: process.env > .env.local > .en
   assert.equal('SECRET_TOKEN' in config.values, false)
   const uvCollision = config.collisions.find((collision) => collision.key === 'UV_BIN')
   assert.deepEqual(uvCollision, {
+    type: 'source_precedence',
     key: 'UV_BIN',
     winner: 'process.env',
     shadowedSources: ['.env.local', '.env', 'discovery']
   })
   assert.equal('values' in uvCollision, false)
+})
+
+test('toolchain env reports same-file duplicates by allowlisted key without values', () => {
+  const config = loadToolchainEnvConfig({
+    cwd: '/proj',
+    env: {},
+    readText: (target) => target.endsWith('.env.local')
+      ? null
+      : 'UV_BIN=/first-private-path\nUV_BIN=/second-private-path\n'
+  })
+  assert.ok(config.collisions.some((collision) => (
+    collision.type === 'duplicate_key' && collision.key === 'UV_BIN' && collision.source === '.env'
+  )))
+  assert.equal(JSON.stringify(config.collisions).includes('/first-private-path'), false)
 })
 
 test('runToolchainDoctor flags broken symlinks, missing Node/git, and inactive .venv', () => {
