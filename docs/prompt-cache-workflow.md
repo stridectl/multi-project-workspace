@@ -49,3 +49,28 @@ window to hit the provider prefix cache.
   returns `{ input_tokens: 7510, output_tokens: 13, cached_input_tokens: 7424, cache_write_tokens: 0 }`.
 - Tests: `apps/api/test/prompt-cache.test.js` (13 tests, 0 fail) covers cache profiles,
   advisory, static-prefix prompt ordering, usage harvest, session reuse, and telemetry.
+
+## Prompt and routing change canary
+
+Before changing a reusable prompt prefix, model, effort, or routing rule, capture a
+recent same-pool baseline and change one variable at a time. Compare like-for-like
+work items from the existing scheduled workload; do not issue extra provider probes
+just to manufacture a sample. Keep the invariant prefix, model, agent, effort, and
+quota pool fixed while evaluating a prefix-only change.
+
+Use existing evidence with explicit coverage:
+
+- Cache reuse: `cachedInputTokens / inputTokens` from `swarm measure` per pool;
+  report the attempts with usage and leave the rate unknown when usage is absent.
+- Runtime and retries: `elapsedMs` and attempt count from relay reports / shadow
+  segment telemetry. Treat the shadow scheduler output as observational only.
+- Completion: use the reviewed artifact and acceptance criteria. Exit status or
+  `ok_no_findings` alone is not a quality score.
+- Quota: compare the same pool's recorded burn state before and after; do not spend
+  extra quota solely to qualify a prompt change.
+
+Retain a change only when the matched evidence shows acceptable completion quality
+and no material regression in latency, retries, cache reuse, or quota burn. Record
+sample size, time window, missing telemetry, and the decision in an append-only
+lesson or finding. If the sample is sparse or incomparable, keep the result
+inconclusive and do not promote the change as a production improvement.

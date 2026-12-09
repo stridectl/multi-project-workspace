@@ -94,6 +94,29 @@ describe('swarm brief: buildExecutiveBrief', () => {
     assert.match(res.markdown, /## Historical Session Matches \(0\)\n- none/);
   });
 
+  test('warmup mode omits transcript history and respects its character budget', (t) => {
+    const state = makeState();
+    const home = makeHome();
+    writeTranscript(home.home, 'history-session', ['warmup-regression-query']);
+    t.after(() => rmSync(state.root, { recursive: true, force: true }));
+    t.after(() => rmSync(home.home, { recursive: true, force: true }));
+
+    const res = buildExecutiveBrief({
+      goal: 'warmup-regression-query',
+      stateRoot: state.root,
+      handoffDir: state.handoffDir,
+      homeDir: home.home,
+      mpwDir: SHARED_REPO,
+      maxChars: 900,
+      includeHistory: false
+    });
+
+    assert.equal(res.historyIncluded, false);
+    assert.equal(res.historyMatchCount, 0);
+    assert.ok(res.chars <= 900);
+    assert.ok(!res.markdown.includes('Historical Session Matches'));
+  });
+
   test('lists active tasks with id, priority and state, ignoring malformed and non-json files', (t) => {
     const state = makeState({
       tasks: [
@@ -293,8 +316,25 @@ describe('swarm brief CLI', () => {
   test('prints usage and exits successfully for --help and -h', () => {
     for (const flag of ['--help', '-h']) {
       const out = runCli([flag], { PATH: process.env.PATH });
-      assert.match(out, /Usage: swarm brief "<goal>" \[--max-chars 4000\] \[--json\]/);
+      assert.match(out, /Usage: swarm brief "<goal>" \[--warmup\] \[--max-chars 4000\] \[--json\]/);
     }
+  });
+
+  test('--warmup omits transcript history and uses the smaller default bound', (t) => {
+    const state = tmpRoot();
+    const home = tmpRoot();
+    t.after(() => rmSync(state, { recursive: true, force: true }));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    const out = runCli(
+      ['warmup', 'topic', '--warmup', '--json'],
+      { ...process.env, HOME: home, SWARM_STATE_ROOT: state, SWARM_STATE_DIR: state, MPW_DIR: SHARED_REPO }
+    );
+    const res = JSON.parse(out);
+    assert.equal(res.goal, 'warmup topic');
+    assert.equal(res.historyIncluded, false);
+    assert.equal(res.historyMatchCount, 0);
+    assert.ok(res.chars <= 1600);
+    assert.doesNotMatch(res.markdown, /Historical Session Matches/);
   });
 
   test('--json prints a bounded JSON payload with joined positionals', (t) => {

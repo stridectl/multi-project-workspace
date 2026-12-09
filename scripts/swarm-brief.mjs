@@ -25,7 +25,8 @@ export function buildExecutiveBrief({
   mpwDir = process.env.MPW_DIR || resolve(new URL('..', import.meta.url).pathname),
   handoffDir = resolveDefaultHandoffDir(),
   homeDir = homedir(),
-  maxChars = 4000
+  maxChars = 4000,
+  includeHistory = true
 } = {}) {
   let headSha = 'unknown'
   try {
@@ -46,7 +47,7 @@ export function buildExecutiveBrief({
     : []
 
   const handoff = readLatestHandoff(handoffDir)
-  const historyHits = goal
+  const historyHits = includeHistory && goal
     ? grepAllSessionTranscripts({ query: goal, handoffDir, homeDir, maxMatches: 4, maxCharsPerMatch: 160 })
     : { matchCount: 0, matches: [] }
 
@@ -58,10 +59,12 @@ export function buildExecutiveBrief({
     `- open_cases (${openCases.length}): ${openCases.slice(0, 5).join(', ') || 'none'}`,
     '## Latest Handoff',
     ...(handoff.exists ? handoff.content.trim().split('\n').slice(0, 12) : ['- none']),
-    `## Historical Session Matches (${historyHits.matchCount})`,
-    ...(historyHits.matches.length
-      ? historyHits.matches.map((m) => `- [${String(m.sessionId).slice(0, 8)} ${m.source}:${m.line}] ${m.snippet}`)
-      : ['- none'])
+    ...(includeHistory ? [
+      `## Historical Session Matches (${historyHits.matchCount})`,
+      ...(historyHits.matches.length
+        ? historyHits.matches.map((m) => `- [${String(m.sessionId).slice(0, 8)} ${m.source}:${m.line}] ${m.snippet}`)
+        : ['- none'])
+    ] : [])
   ]
 
   let markdown = `${lines.join('\n')}\n`
@@ -77,6 +80,7 @@ export function buildExecutiveBrief({
     openCaseCount: openCases.length,
     handoffSessionId: handoff.sessionId,
     historyMatchCount: historyHits.matchCount,
+    historyIncluded: includeHistory,
     chars: markdown.length,
     markdown
   }
@@ -86,13 +90,15 @@ const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(imp
 if (isMain) {
   const argv = process.argv.slice(2)
   if (argv.includes('--help') || argv.includes('-h')) {
-    console.log('Usage: swarm brief "<goal>" [--max-chars 4000] [--json]')
+    console.log('Usage: swarm brief "<goal>" [--warmup] [--max-chars 4000] [--json]\n  --warmup  omit transcript history and cap the default brief at 1600 characters')
     process.exit(0)
   }
   const flag = (n, fb) => { const i = argv.indexOf(n); return i >= 0 && i + 1 < argv.length ? argv[i + 1] : fb }
-  const maxChars = Number(flag('--max-chars', '4000')) || 4000
+  const warmup = argv.includes('--warmup')
+  const defaultMaxChars = warmup ? 1600 : 4000
+  const maxChars = Number(flag('--max-chars', String(defaultMaxChars))) || defaultMaxChars
   const positionals = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--max-chars')
-  const res = buildExecutiveBrief({ goal: positionals.join(' ').trim(), maxChars })
+  const res = buildExecutiveBrief({ goal: positionals.join(' ').trim(), maxChars, includeHistory: !warmup })
   if (argv.includes('--json')) console.log(JSON.stringify(res, null, 2))
   else process.stdout.write(res.markdown)
 }
