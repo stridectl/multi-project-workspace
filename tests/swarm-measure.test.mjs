@@ -584,7 +584,7 @@ describe('aggregateRelayTelemetry', () => {
     });
   });
 
-  test('derived summary and findings artifacts do not duplicate or inflate telemetry gaps', (t) => {
+  test('derived artifacts and mirrored attempts do not duplicate or inflate telemetry gaps', (t) => {
     const dir = tmpDir(t, 'swarm-measure-derived-');
     const attempts = [{ status: 'ok', model: 'hermes-test' }, { status: 'exit_null', model: 'cline-test' }];
     writeReport(dir, 'relay-pipeline-run-r1-w1-hermes.json', { attemptedModels: attempts }, NOW);

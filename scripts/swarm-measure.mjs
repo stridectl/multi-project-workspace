@@ -264,10 +264,11 @@ export function aggregateRelayTelemetry(reportsDir, { recentWindowMs = DEFAULT_R
     // MEAS-C-311: per-window reports carry attemptedModels at the TOP level
     // (flushWindowReport merges windowTelemetry into the entry), not only under
     // doc.windows. Scan both shapes or the recent attempts are invisible.
-    const windows = [
-      ...(Array.isArray(doc?.windows) ? doc.windows : []),
-      ...(Array.isArray(doc?.attemptedModels) ? [{ attemptedModels: doc.attemptedModels }] : [])
-    ]
+    // Prefer the canonical top-level attempt list when present; some report
+    // versions mirror those same attempts under windows, which would double count.
+    const windows = Array.isArray(doc?.attemptedModels)
+      ? [{ attemptedModels: doc.attemptedModels }]
+      : (Array.isArray(doc?.windows) ? doc.windows : [])
     let sawAttempt = false
     for (const w of windows) {
       for (const a of Array.isArray(w?.attemptedModels) ? w.attemptedModels : []) {
