@@ -39,6 +39,7 @@ Options:
   --state-dir <dir>         State root for orchestrator lease (default: statePaths().root)
   --task-id <id>            Exact task ID to close externally (required)
   --evidence <text>         Verification/completion evidence (required)
+  --next-step-suggestion <text>  Required suggested follow-up
   --commit <ref>            Optional commit hash or ref
   --reason <text>           Optional closeout reason
   --completed-at <iso>      Optional ISO-8601 completion timestamp
@@ -67,16 +68,22 @@ const queueDir = resolve(opts['queue-dir'] || paths.queueActiveDir)
 const stateDir = resolve(opts['state-dir'] || paths.root)
 const taskId = opts['task-id']
 const evidence = opts.evidence
+const nextStepSuggestion = opts['next-step-suggestion']
 const commitRef = opts.commit ?? null
 const reason = opts.reason ?? null
 const completedAt = opts['completed-at'] ?? undefined
 const expectedRevision = opts['expected-revision'] !== undefined ? Number(opts['expected-revision']) : null
 const apply = Boolean(opts.apply)
 
+if (typeof nextStepSuggestion !== 'string' || !nextStepSuggestion.trim()) {
+  emit({ ok: false, error: 'external_closeout_next_step_suggestion_required' }, 2)
+}
+
 if (!apply) {
   try {
     const res = closeTaskExternally(queueDir, taskId, {
       evidence,
+      nextStepSuggestion,
       commitRef,
       reason,
       ...(completedAt !== undefined ? { completedAt } : {}),
@@ -144,6 +151,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
 try {
   const res = closeTaskExternally(queueDir, taskId, {
     evidence,
+    nextStepSuggestion,
     commitRef,
     reason,
     ...(completedAt !== undefined ? { completedAt } : {}),

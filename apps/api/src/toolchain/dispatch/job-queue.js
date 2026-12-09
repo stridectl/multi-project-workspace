@@ -392,6 +392,7 @@ function isValidIsoTimestamp(value) {
  */
 export function closeTaskExternally(dir, taskId, {
   evidence,
+  nextStepSuggestion,
   commitRef = null,
   reason = null,
   completedAt = nowIso(),
@@ -403,6 +404,12 @@ export function closeTaskExternally(dir, taskId, {
   }
   if (typeof evidence !== 'string' || !evidence.trim()) {
     throw new Error('external_closeout_evidence_required')
+  }
+  if (typeof nextStepSuggestion !== 'string' || !nextStepSuggestion.trim()) {
+    throw new Error('external_closeout_next_step_suggestion_required')
+  }
+  if (nextStepSuggestion.length > 4000 || nextStepSuggestion.includes('\0')) {
+    throw new Error('external_closeout_next_step_suggestion_invalid')
   }
   if (!isValidIsoTimestamp(completedAt)) {
     throw new Error('external_closeout_timestamp_invalid')
@@ -465,6 +472,7 @@ export function closeTaskExternally(dir, taskId, {
     externalCompletion: {
       completedOutsideSwarm: true,
       evidence: evidence.trim(),
+      nextStepSuggestion: nextStepSuggestion.trim(),
       commitRef: typeof commitRef === 'string' && commitRef.trim() ? commitRef.trim() : null,
       reason: typeof reason === 'string' && reason.trim() ? reason.trim() : null,
       completedAt

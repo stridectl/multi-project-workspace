@@ -525,6 +525,7 @@ test('closeTaskExternally defaults to dry-run, preserves job history, enforces C
     // Default apply=false does not mutate disk
     const dry = closeTaskExternally(dir, 'T-EXT-1', {
       evidence: 'Verified locally with 29/29 tests',
+      nextStepSuggestion: 'Run the review job next.',
       commitRef: '25b3acc',
       completedAt: '2026-12-03T13:00:00.000Z'
     })
@@ -536,6 +537,7 @@ test('closeTaskExternally defaults to dry-run, preserves job history, enforces C
     // Applied closeout records metadata, marks pending jobs skipped, preserves done job, increments revision
     const applied = closeTaskExternally(dir, 'T-EXT-1', {
       evidence: 'Verified locally with 29/29 tests',
+      nextStepSuggestion: 'Run the review job next.',
       commitRef: '25b3acc',
       reason: 'Completed outside Swarm',
       completedAt: '2026-12-03T13:00:00.000Z',
@@ -549,6 +551,7 @@ test('closeTaskExternally defaults to dry-run, preserves job history, enforces C
     assert.deepEqual(saved.externalCompletion, {
       completedOutsideSwarm: true,
       evidence: 'Verified locally with 29/29 tests',
+      nextStepSuggestion: 'Run the review job next.',
       commitRef: '25b3acc',
       reason: 'Completed outside Swarm',
       completedAt: '2026-12-03T13:00:00.000Z'
@@ -567,6 +570,7 @@ test('closeTaskExternally defaults to dry-run, preserves job history, enforces C
     // Idempotent repeat does not bump revision
     const repeat = closeTaskExternally(dir, 'T-EXT-1', {
       evidence: 'Verified locally with 29/29 tests',
+      nextStepSuggestion: 'Run the review job next.',
       commitRef: '25b3acc',
       completedAt: '2026-12-03T13:00:00.000Z',
       apply: true
@@ -576,10 +580,11 @@ test('closeTaskExternally defaults to dry-run, preserves job history, enforces C
     assert.equal(readTask(dir, 'T-EXT-1').queue.revision, 2)
 
     // Fail-closed validations
-    assert.throws(() => closeTaskExternally(dir, 'MISSING', { evidence: 'ok', apply: true }), /queue_task_not_found/)
-    assert.throws(() => closeTaskExternally(dir, 'T-EXT-1', { evidence: '   ', apply: true }), /external_closeout_evidence_required/)
-    assert.throws(() => closeTaskExternally(dir, 'T-EXT-1', { evidence: 'ok', completedAt: 'not-iso', apply: true }), /external_closeout_timestamp_invalid/)
-    assert.throws(() => closeTaskExternally(dir, 'T-EXT-1', { evidence: 'ok', expectedRevision: 99, apply: true }), /queue_revision_conflict/)
+    assert.throws(() => closeTaskExternally(dir, 'MISSING', { evidence: 'ok', nextStepSuggestion: 'Review follow-up.', apply: true }), /queue_task_not_found/)
+    assert.throws(() => closeTaskExternally(dir, 'T-EXT-1', { evidence: 'ok', apply: true }), /external_closeout_next_step_suggestion_required/)
+    assert.throws(() => closeTaskExternally(dir, 'T-EXT-1', { evidence: '   ', nextStepSuggestion: 'Review follow-up.', apply: true }), /external_closeout_evidence_required/)
+    assert.throws(() => closeTaskExternally(dir, 'T-EXT-1', { evidence: 'ok', nextStepSuggestion: 'Review follow-up.', completedAt: 'not-iso', apply: true }), /external_closeout_timestamp_invalid/)
+    assert.throws(() => closeTaskExternally(dir, 'T-EXT-1', { evidence: 'ok', nextStepSuggestion: 'Review follow-up.', expectedRevision: 99, apply: true }), /queue_revision_conflict/)
 
     // Missing revision fails closed
     writeFileSync(join(dir, 'T-NO-REV.json'), JSON.stringify({
@@ -588,17 +593,17 @@ test('closeTaskExternally defaults to dry-run, preserves job history, enforces C
       priority: 'P1',
       jobs: [{ id: 'j1', type: 'plan', status: 'pending', attempts: 0, result: {} }]
     }))
-    assert.throws(() => closeTaskExternally(dir, 'T-NO-REV', { evidence: 'ok', apply: true }), /external_closeout_revision_missing/)
+    assert.throws(() => closeTaskExternally(dir, 'T-NO-REV', { evidence: 'ok', nextStepSuggestion: 'Review follow-up.', apply: true }), /external_closeout_revision_missing/)
 
     // Non-external terminal states fail closed
     for (const st of ['done', 'parked', 'ready_to_publish', 'waiting_remote']) {
       createTask(dir, { taskId: `T-TERM-${st}`, state: st, jobs: [{ id: 'j1', type: 'plan', status: 'pending' }] })
-      assert.throws(() => closeTaskExternally(dir, `T-TERM-${st}`, { evidence: 'ok', apply: true }), /external_closeout_terminal_state/)
+      assert.throws(() => closeTaskExternally(dir, `T-TERM-${st}`, { evidence: 'ok', nextStepSuggestion: 'Review follow-up.', apply: true }), /external_closeout_terminal_state/)
     }
 
     // Running job fails closed
     createTask(dir, { taskId: 'T-RUN', state: 'building', jobs: [{ id: 'j1', type: 'build', status: 'running' }] })
-    assert.throws(() => closeTaskExternally(dir, 'T-RUN', { evidence: 'ok', apply: true }), /external_closeout_job_running/)
+    assert.throws(() => closeTaskExternally(dir, 'T-RUN', { evidence: 'ok', nextStepSuggestion: 'Review follow-up.', apply: true }), /external_closeout_job_running/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -617,14 +622,24 @@ test('swarm-queue-closeout CLI is dry-run by default, fails closed on orchestrat
     // Dry-run acquires no lease and does not mutate disk
     const dryRes = spawnSync(process.execPath, [
       CLOSEOUT_CLI, '--queue-dir', dir, '--state-dir', dir,
-      '--task-id', 'T-CLI-1', '--evidence', 'dry-run check', '--json'
+      '--task-id', 'T-CLI-1', '--evidence', 'dry-run check', '--next-step-suggestion', 'Inspect the review job.', '--json'
     ], { cwd: REPO, encoding: 'utf8' })
     assert.equal(dryRes.status, 0, dryRes.stderr)
     const dryOut = JSON.parse(dryRes.stdout)
     assert.equal(dryOut.dryRun, true)
     assert.equal(dryOut.applied, false)
+    assert.equal(dryOut.task.externalCompletion.nextStepSuggestion, 'Inspect the review job.')
     assert.equal(readTask(dir, 'T-CLI-1').state, 'queued')
     const lockFile = orchestratorLockPath(dir, { resource: 'orchestrator' })
+    assert.equal(readOrchestratorLock(lockFile), null)
+
+    const missingSuggestionRes = spawnSync(process.execPath, [
+      CLOSEOUT_CLI, '--queue-dir', dir, '--state-dir', dir,
+      '--task-id', 'T-CLI-1', '--evidence', 'missing suggestion', '--apply', '--json'
+    ], { cwd: REPO, encoding: 'utf8' })
+    assert.equal(missingSuggestionRes.status, 2)
+    assert.match(JSON.parse(missingSuggestionRes.stdout).error, /next_step_suggestion_required/)
+    assert.equal(readTask(dir, 'T-CLI-1').state, 'queued')
     assert.equal(readOrchestratorLock(lockFile), null)
 
     // Hold shared orchestrator lease -> --apply must fail closed (exit 3) without mutating task or holder's lease
@@ -632,7 +647,7 @@ test('swarm-queue-closeout CLI is dry-run by default, fails closed on orchestrat
     assert.equal(held.ok, true)
     const conflictRes = spawnSync(process.execPath, [
       CLOSEOUT_CLI, '--queue-dir', dir, '--state-dir', dir,
-      '--task-id', 'T-CLI-1', '--evidence', 'blocked by lease', '--apply', '--json'
+      '--task-id', 'T-CLI-1', '--evidence', 'blocked by lease', '--next-step-suggestion', 'Retry after the other lease holder finishes.', '--apply', '--json'
     ], { cwd: REPO, encoding: 'utf8' })
     assert.equal(conflictRes.status, 3, conflictRes.stderr)
     const conflictOut = JSON.parse(conflictRes.stdout)
@@ -644,11 +659,12 @@ test('swarm-queue-closeout CLI is dry-run by default, fails closed on orchestrat
     releaseOrchestratorLock({ stateDir: dir, runId: 'other-runner-1', generation: held.lock.generation, resource: 'orchestrator' })
     const applyRes = spawnSync(process.execPath, [
       CLOSEOUT_CLI, '--queue-dir', dir, '--state-dir', dir,
-      '--task-id', 'T-CLI-1', '--evidence', 'applied cleanly', '--commit', '25b3acc', '--apply', '--json'
+      '--task-id', 'T-CLI-1', '--evidence', 'applied cleanly', '--next-step-suggestion', 'Run the normal queue tick for the next task.', '--commit', '25b3acc', '--apply', '--json'
     ], { cwd: REPO, encoding: 'utf8' })
     assert.equal(applyRes.status, 0, applyRes.stderr)
     const applyOut = JSON.parse(applyRes.stdout)
     assert.equal(applyOut.applied, true)
+    assert.equal(applyOut.task.externalCompletion.nextStepSuggestion, 'Run the normal queue tick for the next task.')
     assert.equal(readTask(dir, 'T-CLI-1').state, 'done')
     assert.equal(readTask(dir, 'T-CLI-1').jobs[0].status, 'skipped')
     assert.equal(readOrchestratorLock(lockFile), null)
@@ -675,6 +691,7 @@ test('swarm-queue-closeout CLI resolves the default active queue from isolated S
       CLOSEOUT_CLI,
       '--task-id', 'T-DEFAULT-PATH',
       '--evidence', 'isolated default-path regression',
+      '--next-step-suggestion', 'Review the next queued task.',
       '--json'
     ], {
       cwd: REPO,
