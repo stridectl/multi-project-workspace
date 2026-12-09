@@ -65,7 +65,7 @@ export function parseDurationSeconds(raw) {
   return Math.round(totalSeconds)
 }
 
-function parsePercent(raw, flag) {
+export function parsePercent(raw, flag) {
   if (raw === undefined) return undefined
   const num = Number(raw)
   if (!Number.isFinite(num) || num < 0 || num > 100) {
@@ -84,7 +84,7 @@ export function formatDuration(seconds) {
   return `${rounded}s`
 }
 
-function parseCliArgs(argv) {
+export function parseCliArgs(argv) {
   const options = {}
   const positionals = []
   for (let index = 0; index < argv.length; index += 1) {
@@ -134,10 +134,11 @@ function usageText() {
   ].join('\n')
 }
 
-function summarizePool(budget, id, scope, label) {
+export function summarizePool(budget, id, scope, label) {
   const hr = budget.headroom(id, scope)
   const snap = hr.budget ?? {}
   const limiters = snap.limiters ?? []
+  const retryAfter = hr.retryAfter
   const weekLimiter = limiters.find((entry) => entry.window === 'week' && entry.unit === 'requests')
     ?? limiters.find((entry) => entry.window === 'week')
   const sessionLimiter = limiters.find((entry) => entry.window === 'session' && entry.unit === 'requests')
@@ -252,7 +253,8 @@ function summarizePool(budget, id, scope, label) {
         }
       }
       : {}),
-    roleAdvice
+    roleAdvice,
+    ...(!hr.ok && retryAfter !== undefined && retryAfter !== null ? { retryAfter } : {})
   }
 }
 
