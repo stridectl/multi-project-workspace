@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { strictEqual, ok } from 'node:assert'
 import { describe, test } from 'node:test'
 import { homedir } from 'node:os'
-import { evaluateSwarmReadiness, collectSwarmReadiness } from '../scripts/swarm-readiness.mjs'
+import { evaluateSwarmReadiness, collectSwarmReadiness, canBootstrapProviderHealth, parseAgyUsage } from '../scripts/swarm-readiness.mjs'
 
 const TMP_DIR = '/tmp/swarm-readiness-test-' + Date.now()
 
@@ -71,6 +71,55 @@ describe('evaluateSwarmReadiness', () => {
     ok(killCheck)
     strictEqual(killCheck.state, 'BLOCKED')
     strictEqual(killCheck.detail, 'STOP_SWARM is present')
+  })
+
+  test('allows an explicit provider bootstrap only after AGY auth and live quota pass', () => {
+    const result = evaluateSwarmReadiness({
+      cliAvailable: true,
+      sessionMode: 'select_or_create',
+      modelFallbackPolicy: { state: 'strict' },
+      auth: { state: 'authenticated' },
+      provider: { state: 'bootstrap', detail: 'first bounded plan establishes health' },
+      quota: { state: 'healthy' },
+      allowProviderBootstrap: true,
+      authority: { state: 'valid' },
+      workspace: { state: 'valid' },
+      killSwitchArmed: false
+    })
+    strictEqual(result.checks.find(check => check.id === 'provider_model_health').state, 'PASS')
+    strictEqual(result.dispatchEligible, true)
+  })
+})
+
+describe('AGY readiness bootstrap', () => {
+  test('parses both live quota windows for the requested AGY pool', () => {
+    const usage = [
+      'Gemini Models Weekly Limit Remaining 6% 2026-12-13 14:00 IST',
+      'Gemini Models Five Hour Limit Remaining 100% 2026-12-10 02:00 IST',
+      'Claude and GPT models Weekly Limit Remaining 38% 2026-12-13 14:00 IST',
+      'Claude and GPT models Five Hour Limit Remaining 98% 2026-12-10 02:00 IST'
+    ].join('\n')
+    const result = parseAgyUsage(usage, 'agy-claude-gpt', '2026-12-09T16:00:00.000Z')
+    strictEqual(result.weeklyRemainingPct, 38)
+    strictEqual(result.fiveHourRemainingPct, 98)
+    strictEqual(result.healthy, true)
+    strictEqual(parseAgyUsage(usage, 'agy-gemini').weeklyRemainingPct, 6)
+  })
+
+  test('bootstrap is limited to unpinned AGY work with healthy auth and quota and no prior observations', () => {
+    const base = {
+      allowed: true,
+      cli: 'agy',
+      sessionMode: 'select_or_create',
+      auth: { state: 'authenticated' },
+      quota: { state: 'healthy' },
+      modelState: 'missing',
+      providerState: 'missing'
+    }
+    strictEqual(canBootstrapProviderHealth(base), true)
+    strictEqual(canBootstrapProviderHealth({ ...base, sessionMode: 'pinned' }), false)
+    strictEqual(canBootstrapProviderHealth({ ...base, quota: { state: 'unknown' } }), false)
+    strictEqual(canBootstrapProviderHealth({ ...base, modelState: 'unhealthy' }), false)
   })
 })
 

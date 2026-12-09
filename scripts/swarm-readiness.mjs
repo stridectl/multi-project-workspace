@@ -10,9 +10,33 @@ import { loadAuthorityState, evaluateAuthorization } from '../apps/api/src/toolc
 
 export const READINESS_SCHEMA = 'swarm.readiness/v1'
 export const DEFAULT_MAX_OBSERVATION_AGE_MS = 6 * 60 * 60 * 1000
+const AGY_USAGE_LABELS = Object.freeze({ 'agy-gemini': 'gemini models', 'agy-claude-gpt': 'claude and gpt models' })
 const parseJson = p => { try { return JSON.parse(readFileSync(p, 'utf8')) } catch { return null } }
 const time = v => { const n = Date.parse(v || ''); return Number.isFinite(n) ? n : null }
 const commandExists = name => spawnSync('which', [name], { encoding: 'utf8' }).status === 0
+
+export function parseAgyUsage(text, pool, observedAt = new Date().toISOString()) {
+  const label = AGY_USAGE_LABELS[pool]
+  if (!label || typeof text !== 'string') return null
+  const values = {}
+  const row = /^(.*?)\s+(Weekly Limit Remaining|Five Hour Limit Remaining)\s+(\d{1,3})\s*%\s+(.+)$/i
+  for (const line of text.split(/\r?\n/)) {
+    const match = line.trim().match(row)
+    if (!match || match[1].trim().toLowerCase() !== label) continue
+    const pct = Number(match[3])
+    if (Number.isInteger(pct) && pct >= 0 && pct <= 100 && match[4].trim()) {
+      values[match[2].toLowerCase().startsWith('weekly') ? 'weeklyRemainingPct' : 'fiveHourRemainingPct'] = pct
+    }
+  }
+  if (values.weeklyRemainingPct === undefined || values.fiveHourRemainingPct === undefined) return null
+  return { ...values, observedAt, healthy: values.weeklyRemainingPct > 0 && values.fiveHourRemainingPct > 0 }
+}
+
+export function canBootstrapProviderHealth({ allowed = false, cli, sessionMode, auth, quota, modelState, providerState } = {}) {
+  return allowed === true && cli === 'agy' && sessionMode === 'select_or_create' &&
+    auth?.state === 'authenticated' && quota?.state === 'healthy' &&
+    modelState === 'missing' && providerState === 'missing'
+}
 
 export function evaluateSwarmReadiness(input = {}) {
   const checks = []
@@ -23,7 +47,8 @@ export function evaluateSwarmReadiness(input = {}) {
   add('session_binding', canSelectOrCreate || input.sessionBinding?.valid === true, canSelectOrCreate ? 'No existing session is being asserted; dispatcher must enforce the exact CLI/provider/model/pool during selection or creation' : input.sessionBinding?.detail || 'Pinned CLI/provider/model/pool do not match the registered session')
   add('model_fallback_policy', input.modelFallbackPolicy?.state === 'strict', input.modelFallbackPolicy?.detail || 'Model fallback policy is unverified')
   add('authentication', input.auth?.state === 'authenticated', input.auth?.detail || 'Authentication unverified')
-  add('provider_model_health', input.provider?.state === 'healthy', input.provider?.detail || 'Provider/model health unverified')
+  const providerHealthy = input.provider?.state === 'healthy' || (input.provider?.state === 'bootstrap' && input.allowProviderBootstrap === true)
+  add('provider_model_health', providerHealthy, input.provider?.detail || 'Provider/model health unverified')
   add('quota_freshness', input.quota?.state === 'healthy', input.quota?.detail || 'Quota observation missing or stale')
   add('operator_authority', input.authority?.state === 'valid', input.authority?.detail || 'Operator authority unverified')
   add('workspace_identity', input.workspace?.state === 'valid', input.workspace?.detail || 'Workspace identity unverified')
@@ -57,7 +82,11 @@ function readHermesFallbackPolicy() {
     : { state: 'strict', detail: 'Hermes fallback chain is empty; invocation remains on the task-pinned model', models }
 }
 
-function nativeAuth(cli, home, provider = null) {
+function readAgyFallbackPolicy() {
+  return { state: 'strict', detail: 'AGY dispatch pins the selected model and does not switch model pools', models: [] }
+}
+
+function nativeAuth(cli, home, provider = null, pool = null) {
   if (cli === 'codex') {
     const r = spawnSync('codex', ['login', 'status'], { encoding: 'utf8', timeout: 10000 })
     const s = (r.stdout || '') + (r.stderr || '')
@@ -66,7 +95,7 @@ function nativeAuth(cli, home, provider = null) {
   if (cli === 'opencode') {
     const doc = parseJson(home + '/.local/share/opencode/auth.json')
     if (doc && Object.keys(doc).length) return { state: 'authenticated', detail: 'OpenCode auth store has provider entries; credential values not read' }
-    const r = spawnSync('opencode', ['auth', 'list'], { encoding: 'utf8', timeout: 10000 })
+    const r = spawnSync('opencode', ['auth', 'list'], { encoding: 'utf8', timeout: 10000, env: { ...process.env, HOME: home } })
     const s = (r.stdout || '') + (r.stderr || '')
     return r.status === 0 && /\b(stored|environment)\b/i.test(s)
       ? { state: 'authenticated', detail: 'OpenCode native auth list confirmed stored/environment credentials' }
@@ -80,6 +109,14 @@ function nativeAuth(cli, home, provider = null) {
     return r.status === 0 && /logged in|authenticated/i.test(s)
       ? { state: 'authenticated', detail: 'Hermes native auth status confirms login for ' + authProvider }
       : { state: 'unknown', detail: 'Hermes native auth status did not confirm login for ' + authProvider }
+  }
+  if (cli === 'agy') {
+    const r = spawnSync('agy', ['usage'], { encoding: 'utf8', timeout: 15000, env: { ...process.env, HOME: home } })
+    const output = (r.stdout || '') + '\n' + (r.stderr || '')
+    const liveQuota = r.status === 0 ? parseAgyUsage(output, pool) : null
+    return liveQuota
+      ? { state: 'authenticated', detail: 'AGY usage confirms account access and live quota windows for ' + pool, liveQuota }
+      : { state: 'unknown', detail: 'AGY usage did not confirm authentication and both quota windows for ' + (pool || 'the selected pool') }
   }
   return { state: 'unknown', detail: 'No CLI-native auth adapter for ' + cli }
 }
@@ -182,7 +219,7 @@ function evaluateProviderObservation({ scope, target, leaseStoreObservations, se
   }
 }
 
-export function collectSwarmReadiness({ task, rootDir = process.cwd(), env = process.env, registryPath = null, stateDir = null, leaseStoreObservations = null, nowMs = Date.now(), maxAgeMs = DEFAULT_MAX_OBSERVATION_AGE_MS, maxFutureSkewMs = 0 } = {}) {
+export function collectSwarmReadiness({ task, rootDir = process.cwd(), env = process.env, registryPath = null, stateDir = null, leaseStoreObservations = null, allowProviderBootstrap = false, nowMs = Date.now(), maxAgeMs = DEFAULT_MAX_OBSERVATION_AGE_MS, maxFutureSkewMs = 0 } = {}) {
   const paths = statePaths(env)
   const registrySourcePath = registryPath || paths.sessionsRegistryPath
   const registry = parseJson(registrySourcePath)
@@ -218,9 +255,9 @@ export function collectSwarmReadiness({ task, rootDir = process.cwd(), env = pro
       : 'Pinned CLI/provider/model/quota pool match the registered session'
   }
   const cliAvailable = Boolean(cli && (cli === 'opencode' ? isCliBinaryAvailable(cli, env) : commandExists(cli)))
-  const auth = cliAvailable ? nativeAuth(cli, env.HOME || process.env.HOME || '', task?.pinned?.provider || session?.provider || null) : { state: 'unknown', detail: 'CLI unavailable or unspecified' }
+  const auth = cliAvailable ? nativeAuth(cli, env.HOME || process.env.HOME || '', task?.pinned?.provider || session?.provider || null, pool) : { state: 'unknown', detail: 'CLI unavailable or unspecified' }
   const sessionMode = sessionId ? 'pinned' : 'select_or_create'
-  const modelFallbackPolicy = cli === 'hermes' ? readHermesFallbackPolicy() : cli === 'opencode' ? readOpenCodeFallbackPolicy() : { state: 'unknown', detail: 'No local model-fallback policy adapter exists for ' + (cli || 'unspecified'), models: [] }
+  const modelFallbackPolicy = cli === 'hermes' ? readHermesFallbackPolicy() : cli === 'opencode' ? readOpenCodeFallbackPolicy() : cli === 'agy' ? readAgyFallbackPolicy() : { state: 'unknown', detail: 'No local model-fallback policy adapter exists for ' + (cli || 'unspecified'), models: [] }
   const observationStateDir = stateDir || env.DISPATCH_STATE_DIR || null
   const canonicalLeaseObservations = Array.isArray(leaseStoreObservations)
     ? leaseStoreObservations
@@ -234,7 +271,7 @@ export function collectSwarmReadiness({ task, rootDir = process.cwd(), env = pro
       observedAt: health.observedAt || candidate?.lastProbeAt || candidate?.providerObservedAt || null,
       kind: candidate?.lastProbeError ? 'unhealthy' : (health.kind || (health.state === 'healthy' ? 'ok' : health.state || 'unhealthy'))
     }
-  })
+  }).filter(observation => time(observation.observedAt) !== null)
   const modelHealth = evaluateProviderObservation({
     scope: 'model', target: targetModel, leaseStoreObservations: canonicalLeaseObservations,
     sessionObservations: sessionHealthObservations, registrySessions, targetProvider, targetModel, cli, pool, sessionId,
@@ -249,7 +286,7 @@ export function collectSwarmReadiness({ task, rootDir = process.cwd(), env = pro
   const providerDetail = providerOk
     ? 'Fresh healthy lease-store/session-registry observations for exact model and provider targets'
     : `Model: ${modelHealth.detail}; provider: ${providerHealth.detail}`
-  const provider = { state: providerOk ? 'healthy' : 'unknown', detail: providerDetail }
+  let provider = { state: providerOk ? 'healthy' : 'unknown', detail: providerDetail }
   const latestProviderEvidence = [modelHealth, providerHealth]
     .filter(evidence => evidence.observedAt)
     .sort((a, b) => (time(b.observedAt) || 0) - (time(a.observedAt) || 0))[0] || null
@@ -271,7 +308,26 @@ export function collectSwarmReadiness({ task, rootDir = process.cwd(), env = pro
           : quotaPolicyRestrictive
             ? 'Quota observation is restrictive for ' + pool + ': policy=' + (quotaObs.policy || 'unknown') + '; exhausted=' + String(quotaObs.exhausted === true)
             : 'Quota observation stale: pool=' + pool + '; observedAt=' + new Date(quotaAt).toISOString() + '; ageMs=' + quotaAgeMs + '; maxAgeMs=' + maxAgeMs
-  const quota = { state: quotaOk ? 'healthy' : 'unknown', detail: quotaDetail }
+  const liveAgyQuota = cli === 'agy' ? auth.liveQuota : null
+  const quota = liveAgyQuota
+    ? {
+        state: liveAgyQuota.healthy ? 'healthy' : 'exhausted',
+        detail: `Live AGY quota: weekly=${liveAgyQuota.weeklyRemainingPct}% five_hour=${liveAgyQuota.fiveHourRemainingPct}%`,
+        observedAt: liveAgyQuota.observedAt,
+        source: 'agy-usage'
+      }
+    : { state: quotaOk ? 'healthy' : 'unknown', detail: quotaDetail }
+  if (canBootstrapProviderHealth({
+    allowed: allowProviderBootstrap,
+    cli,
+    sessionMode,
+    auth,
+    quota,
+    modelState: modelHealth.state,
+    providerState: providerHealth.state
+  })) {
+    provider = { state: 'bootstrap', detail: 'No prior exact health samples; this bounded AGY plan establishes the selected model and provider health' }
+  }
   const registryAt = time(registry?.updatedAt)
   const registryAgeMs = registryAt === null ? null : nowMs - registryAt
   const evidenceFreshness = {
@@ -285,7 +341,7 @@ export function collectSwarmReadiness({ task, rootDir = process.cwd(), env = pro
     },
     providerModel: {
       source: [...new Set([modelHealth.source, providerHealth.source].filter(Boolean))].join('+') || null,
-      candidateCount: exactCandidateSessions.length + canonicalLeaseObservations.filter(observation =>
+      candidateCount: sessionHealthObservations.length + canonicalLeaseObservations.filter(observation =>
         (observation?.scope === 'model' && String(observation?.target ?? '') === String(targetModel ?? '')) ||
         (observation?.scope === 'provider' && String(observation?.target ?? '') === String(targetProvider ?? ''))
       ).length,
@@ -315,7 +371,7 @@ export function collectSwarmReadiness({ task, rootDir = process.cwd(), env = pro
   const actualRoot = git.status === 0 ? resolve(git.stdout.trim()) : null
   const expectedRoot = resolve(rootDir)
   const workspace = { state: actualRoot === expectedRoot ? 'valid' : 'invalid', detail: actualRoot === expectedRoot ? 'Git workspace root verified' : 'Git workspace root mismatch or unavailable' }
-  const report = evaluateSwarmReadiness({ nowMs, cliAvailable, sessionMode, sessionFound: Boolean(session), auth, provider, quota, authority, workspace, sessionBinding, modelFallbackPolicy, killSwitchArmed: existsSync(paths.stopSwitchPath) })
+  const report = evaluateSwarmReadiness({ nowMs, cliAvailable, sessionMode, sessionFound: Boolean(session), auth, provider, quota, allowProviderBootstrap, authority, workspace, sessionBinding, modelFallbackPolicy, killSwitchArmed: existsSync(paths.stopSwitchPath) })
   return {
     ...report,
     taskId: task?.taskId || null,

@@ -598,7 +598,8 @@ async function main() {
       task: effectiveTask,
       rootDir: resolveExecutionCwd(opts.repository) || process.cwd(),
       env: stateEnv,
-      registryPath
+      registryPath,
+      allowProviderBootstrap: job.type === 'plan'
     })
     if (!readiness.dispatchEligible) {
       const result = { tick: 'readiness_blocked', taskId: task.taskId, reason: 'readiness_gate_blocked', verdict: readiness.verdict, paths: { stateRoot: stateDir, queueDir, quotaLedgerDir, correction: resolvedRunnerPaths.stateDirCorrection }, ...simTelemetry, readiness }

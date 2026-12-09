@@ -82,12 +82,18 @@ test('an unpinned task may select an exact registered session or create a new on
 })
 
 test('OpenCode headless readiness treats explicit --model dispatch as strict without bypassing auth or health gates', () => {
+  const tempDir = mkdtempSync(join(tmpdir(), 'readiness-opencode-isolated-'))
+  const registryPath = join(tempDir, 'swarm-sessions.json')
+  writeFileSync(registryPath, JSON.stringify({ sessions: [], quotaObservations: [] }))
   const report = collectSwarmReadiness({
     task: { taskId: 'OPENCODE-HEADLESS-EVAL', pinned: {
       cli: 'opencode', provider: 'opencode', model: 'opencode/beam-free', quotaPool: 'opencode-console-opencode'
     } },
     rootDir: process.cwd(),
-    env: { ...process.env, HOME: '/home/sunilkr' }
+    env: { ...process.env, HOME: tempDir, SWARM_STATE_DIR: tempDir, DISPATCH_STATE_DIR: join(tempDir, 'dispatch') },
+    registryPath,
+    stateDir: join(tempDir, 'dispatch'),
+    leaseStoreObservations: []
   })
   assert.equal(report.checks.find(c => c.id === 'cli_runtime').state, 'PASS')
   assert.equal(report.checks.find(c => c.id === 'model_fallback_policy').state, 'PASS')
@@ -95,6 +101,7 @@ test('OpenCode headless readiness treats explicit --model dispatch as strict wit
   assert.equal(report.checks.find(c => c.id === 'provider_model_health').state, 'BLOCKED')
   assert.equal(report.checks.find(c => c.id === 'quota_freshness').state, 'BLOCKED')
   assert.equal(report.dispatchEligible, false)
+  rmSync(tempDir, { recursive: true, force: true })
 })
 
 test('configured Hermes fallback models block strict model pinning', () => {
