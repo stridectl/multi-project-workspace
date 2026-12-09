@@ -58,42 +58,65 @@ function gitOutput(repo, args) {
 function gitSucceeds(repo, args) {
   try { execFileSync('git', ['-c', 'safe.directory=' + repo, '-C', repo, ...args], { stdio: 'ignore' }); return true } catch { return false }
 }
-function verifyCommit({ repo, commit }) {
-  const repoPath = repos[repo]
+function verifyCommit({ repo, commit }, repoPaths) {
+  const repoPath = repoPaths[repo]
   if (!repoPath || !existsSync(join(repoPath, '.git'))) return { repo, commit, localPresent: false, localAncestor: false, remoteAncestor: false }
   const full = gitOutput(repoPath, ['rev-parse', '--verify', commit + '^{commit}'])
   if (!full) return { repo, commit, localPresent: false, localAncestor: false, remoteAncestor: false }
   const remoteRef = repo === 'stridectl' ? 'origin/main' : 'origin/master'
   return { repo, commit: full.slice(0, 12), localPresent: true, localAncestor: gitSucceeds(repoPath, ['merge-base', '--is-ancestor', full, 'HEAD']), remoteAncestor: gitSucceeds(repoPath, ['merge-base', '--is-ancestor', full, remoteRef]) }
 }
-const db = new Database(appDbPath, { readonly: true, fileMustExist: true })
-try {
-  db.pragma('query_only = ON')
-  const cases = db.prepare('SELECT c.case_id,c.project_id,c.title,c.status,c.created_at,c.decided_at,c.decided_by,c.decision_authorization_ref,c.selected_option_key,o.title AS option_title,o.summary AS option_summary,o.expected_task_count,o.governance_mode,(SELECT COUNT(*) FROM case_events e WHERE e.case_id=c.case_id) AS event_count,(SELECT COUNT(*) FROM case_evidence e WHERE e.case_id=c.case_id) AS evidence_count FROM cases c JOIN case_options o ON o.case_id=c.case_id AND o.option_key=c.selected_option_key WHERE o.governance_mode=\'standard_task_promotion\' ORDER BY c.case_id').all()
-  const closedAtQuery = db.prepare('SELECT MAX(occurred_at) AS closed_at FROM case_events WHERE case_id=? AND event_type=?')
-  for (const row of cases) row.closed_at = closedAtQuery.get(row.case_id, 'closed').closed_at
-  const tasks = db.prepare('SELECT id,project,status,title,created_at,updated_at,registered_by,governed,origin_job_id,agent_run_id FROM tasks ORDER BY id').all()
-  const casePromotions = db.prepare('SELECT case_id,task_id,selected_option_key,promoted_at,authorization_ref FROM case_promotions ORDER BY case_id,task_index').all()
-  const evidence = db.prepare('SELECT case_id,source_type,source_ref,hash_status FROM case_evidence ORDER BY case_id,evidence_id').all()
-  const evidenceByCase = new Map()
-  for (const row of evidence) { const list = evidenceByCase.get(row.case_id) ?? []; list.push(row); evidenceByCase.set(row.case_id, list) }
-  for (const row of cases) {
-    const records = evidenceByCase.get(row.case_id) ?? []
-    row.evidence_hash_states = records.reduce((out, item) => { out[item.hash_status] = (out[item.hash_status] ?? 0) + 1; return out }, {})
-  }
-  const commitEvidence = Object.fromEntries(Object.entries(commitMap).map(([caseId, commits]) => [caseId, commits.map((item) => verifyCommit(item))]))
-  const report = buildCasePromotionEvidenceReport({
-    capturedAt: new Date().toISOString(), cases, tasks, casePromotions, assessments, commitEvidence,
-    externalChecks: {
-      'SWARM-C-009': { userCrontabChecked: true, flockGuardFound: false, note: 'sunilkr user crontab contains only the Dropbox keepalive; no flock -n swarm guard was found. Tracked repository search also found no flock cron guard. System-wide scheduler state was not exhaustively inspected.' },
-      'SWARM-C-008': { gitPushesVerified: true, dropboxSyncVerified: false, note: 'Both commits are ancestors of their origin branches; Dropbox synchronization was not inspected.' }
+export function runCasePromotionEvidenceReconcile({
+  databasePath = appDbPath,
+  repoPaths = repos,
+  assessmentMap = assessments,
+  outputDir = resolve(root, 'docs/checkpoints'),
+  writeReport = false,
+  capturedAt = new Date().toISOString()
+} = {}) {
+  const db = new Database(databasePath, { readonly: true, fileMustExist: true })
+  try {
+    db.pragma('query_only = ON')
+    const cases = db.prepare('SELECT c.case_id,c.project_id,c.title,c.status,c.created_at,c.decided_at,c.decided_by,c.decision_authorization_ref,c.selected_option_key,o.title AS option_title,o.summary AS option_summary,o.expected_task_count,o.governance_mode,(SELECT COUNT(*) FROM case_events e WHERE e.case_id=c.case_id) AS event_count,(SELECT COUNT(*) FROM case_evidence e WHERE e.case_id=c.case_id) AS evidence_count FROM cases c JOIN case_options o ON o.case_id=c.case_id AND o.option_key=c.selected_option_key WHERE o.governance_mode=\'standard_task_promotion\' ORDER BY c.case_id').all()
+    const closedAtQuery = db.prepare('SELECT MAX(occurred_at) AS closed_at FROM case_events WHERE case_id=? AND event_type=?')
+    for (const row of cases) row.closed_at = closedAtQuery.get(row.case_id, 'closed').closed_at
+    const tasks = db.prepare('SELECT id,project,status,title,created_at,updated_at,registered_by,governed,origin_job_id,agent_run_id FROM tasks ORDER BY id').all()
+    const casePromotions = db.prepare('SELECT case_id,task_id,selected_option_key,promoted_at,authorization_ref FROM case_promotions ORDER BY case_id,task_index').all()
+    const evidence = db.prepare('SELECT case_id,source_type,source_ref,hash_status FROM case_evidence ORDER BY case_id,evidence_id').all()
+    const evidenceByCase = new Map()
+    for (const row of evidence) { const list = evidenceByCase.get(row.case_id) ?? []; list.push(row); evidenceByCase.set(row.case_id, list) }
+    for (const row of cases) {
+      const records = evidenceByCase.get(row.case_id) ?? []
+      row.evidence_hash_states = records.reduce((out, item) => { out[item.hash_status] = (out[item.hash_status] ?? 0) + 1; return out }, {})
     }
+    const commitEvidence = Object.fromEntries(Object.entries(commitMap).map(([caseId, commits]) => [caseId, commits.map((item) => verifyCommit(item, repoPaths))]))
+    const report = buildCasePromotionEvidenceReport({
+      capturedAt, cases, tasks, casePromotions, assessments: assessmentMap, commitEvidence,
+      externalChecks: {
+        'SWARM-C-009': { userCrontabChecked: true, flockGuardFound: false, note: 'sunilkr user crontab contains only the Dropbox keepalive; no flock -n swarm guard was found. Tracked repository search also found no flock cron guard. System-wide scheduler state was not exhaustively inspected.' },
+        'SWARM-C-008': { gitPushesVerified: true, dropboxSyncVerified: false, note: 'Both commits are ancestors of their origin branches; Dropbox synchronization was not inspected.' }
+      }
+    })
+    const base = join(outputDir, 'SWARM-CONSOLIDATION-004-CASE-PROMOTION-EVIDENCE')
+    if (writeReport) {
+      mkdirSync(dirname(base), { recursive: true })
+      writeFileSync(base + '.json', JSON.stringify(report, null, 2) + '\n', { mode: 0o644 })
+      writeFileSync(base + '.md', renderCasePromotionEvidenceMarkdown(report), { mode: 0o644 })
+    }
+    return { ok: true, report: writeReport ? base + '.json' : null, summary: report.summary, commitVerification: Object.values(commitEvidence).flat(), writesPerformed: report.writesPerformed }
+  } finally { db.close() }
+}
+
+export function main(args = process.argv.slice(2), { stdout = process.stdout, ...dependencies } = {}) {
+  const outputDirFlag = args.indexOf('--output-dir')
+  if (outputDirFlag >= 0 && !args[outputDirFlag + 1]) throw new Error('case_promotion_output_dir_missing')
+  const result = runCasePromotionEvidenceReconcile({
+    ...dependencies,
+    outputDir: outputDirFlag >= 0 ? resolve(args[outputDirFlag + 1]) : resolve(root, 'docs/checkpoints'),
+    writeReport: args.includes('--write-report')
   })
-  const base = join(root, 'docs/checkpoints/SWARM-CONSOLIDATION-004-CASE-PROMOTION-EVIDENCE')
-  if (process.argv.includes('--write-report')) {
-    mkdirSync(dirname(base), { recursive: true })
-    writeFileSync(base + '.json', JSON.stringify(report, null, 2) + '\n', { mode: 0o644 })
-    writeFileSync(base + '.md', renderCasePromotionEvidenceMarkdown(report), { mode: 0o644 })
-  }
-  process.stdout.write(JSON.stringify({ ok: true, report: process.argv.includes('--write-report') ? base + '.json' : null, summary: report.summary, commitVerification: Object.values(commitEvidence).flat(), writesPerformed: report.writesPerformed }, null, 2) + '\n')
-} finally { db.close() }
+  stdout.write(JSON.stringify(result, null, 2) + '\n')
+  return result
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main()
