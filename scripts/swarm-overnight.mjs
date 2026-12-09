@@ -21,6 +21,7 @@ import { readQueue, selectNextTask, queueStats } from '../apps/api/src/toolchain
 import {
   evaluateOvernightGuard,
   evaluateChildExit,
+  resolveChildFailureReason,
   evaluateDiscoveryChild,
   captureSelfImprovementLessons,
   checkPoolFiveHourAdmission,
@@ -377,7 +378,17 @@ while (true) {
   const childStatus = ok
     ? 'ok'
     : (typeof childJson?.status === 'string' ? childJson.status : 'failed')
-  ticks.push({ tick: ticks.length + 1, taskId: nextTask.taskId, pool, ...routingEvidence, status: childStatus, exitCode: res.status })
+  const failureReason = ok ? null : resolveChildFailureReason(res, childJson)
+  ticks.push({
+    tick: ticks.length + 1,
+    taskId: nextTask.taskId,
+    pool,
+    ...routingEvidence,
+    status: childStatus,
+    exitCode: res.status,
+    ...(failureReason ? { reason: failureReason } : {}),
+    ...(res.error?.code ? { errorCode: String(res.error.code) } : {})
+  })
   consecutiveFailures = ok ? 0 : consecutiveFailures + 1
 }
 

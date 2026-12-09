@@ -603,6 +603,19 @@ export function evaluateChildExit(res) {
   return { ok, childJson }
 }
 
+/** Return bounded, useful failure evidence from a queue-runner subprocess. */
+export function resolveChildFailureReason(res = {}, childJson = null) {
+  const candidate = childJson?.reason
+    || childJson?.error
+    || childJson?.message
+    || res.error?.message
+    || res.stderr
+    || res.stdout
+  if (candidate === undefined || candidate === null) return null
+  const reason = String(candidate).trim()
+  return reason ? reason.slice(-1000) : null
+}
+
 /** Fail closed when the bounded discovery subprocess exits badly or emits no valid success report. */
 export function evaluateDiscoveryChild(res = {}) {
   let report = null

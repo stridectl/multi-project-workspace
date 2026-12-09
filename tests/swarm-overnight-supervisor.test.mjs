@@ -38,6 +38,7 @@ import {
   countPoolCallsInWindow,
   captureSelfImprovementLessons,
   evaluateChildExit,
+  resolveChildFailureReason,
   evaluateOvernightGuard,
   killSwitchPath,
   ledgerLockPath,
@@ -741,6 +742,13 @@ describe('evaluateOvernightGuard', () => {
 })
 
 describe('evaluateChildExit', () => {
+  test('resolves bounded failure reason from structured child output before stderr', () => {
+    assert.equal(resolveChildFailureReason({ stderr: 'fallback' }, { reason: 'worker_timeout' }), 'worker_timeout')
+    assert.equal(resolveChildFailureReason({ stderr: 'stderr detail' }, null), 'stderr detail')
+    assert.equal(resolveChildFailureReason({ stderr: ` ${'x'.repeat(1200)} ` }, null).length, 1000)
+    assert.equal(resolveChildFailureReason({}, null), null)
+  })
+
   test('treats exit 0 with ok JSON as success and parses the payload', () => {
     const result = evaluateChildExit({
       status: 0,
