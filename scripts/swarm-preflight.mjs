@@ -144,11 +144,15 @@ export function scanCodebaseMatches(query, rootDir, translatedTerms = []) {
     pool.set(`${item.repo}/${item.relPath}`, item)
   }
   for (const dup of report.duplicates || []) {
-    for (const p of dup.paths || []) {
-      if (!pool.has(p)) {
-        const [repo, ...rest] = p.split('/')
-        pool.set(p, { repo, relPath: rest.join('/'), stem: dup.stem, kind: 'duplicate-stem' })
-      }
+    for (const [index, p] of (dup.paths || []).entries()) {
+      const existing = pool.get(p)
+      // The first sorted path is the original; later paths are the duplicates.
+      if (index === 0 && existing) continue
+      const [repo, ...rest] = p.split('/')
+      pool.set(p, {
+        ...(existing || { repo, relPath: rest.join('/'), stem: dup.stem }),
+        kind: 'duplicate-stem'
+      })
     }
   }
 
