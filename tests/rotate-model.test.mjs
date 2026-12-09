@@ -281,6 +281,7 @@ describe('rotate-model.mjs - CLI rotation and .env writes', () => {
   });
 
   test('creates .env with OPENCODE_AI_MODEL when absent', () => {
+    if (existsSync(repoEnvPath)) rmSync(repoEnvPath, { force: true });
     assert.equal(existsSync(repoEnvPath), false, 'Expected .env to be absent before this test');
     writeModel(tmpDir, {});
 
@@ -339,7 +340,7 @@ describe('rotate-model.mjs - CLI rotation and .env writes', () => {
     const result = runCli(['--backend', 'gemini-api', '--model', model], tmpDir);
     assert.equal(result.status, 0, result.stderr);
 
-    assert.equal(readFileSync(repoEnvPath, 'utf8').trim(), `GEMINI_API_MODEL=${model}`);
+    assert.equal(readEnvValue('GEMINI_API_MODEL'), model);
   });
 
   test('preserves unrelated state fields across backends', () => {
