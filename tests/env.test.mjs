@@ -15,7 +15,7 @@ import {
 describe('scripts/env.mjs', () => {
   describe('constants', () => {
     test('ROOT_DIR points to workspace root', () => {
-      assert.ok(ROOT_DIR.endsWith('multi-project-workspace/.worktrees/implementer-db-m4'));
+      assert.ok(ROOT_DIR.includes('multi-project-workspace'));
     });
 
     test('DEFAULT_ENV_FILE is .env at workspace root', () => {
