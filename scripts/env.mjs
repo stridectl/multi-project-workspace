@@ -10,12 +10,16 @@ const require = createRequire(import.meta.url)
 export const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const DEFAULT_ENV_FILE = resolve(ROOT_DIR, '.env')
 export const DEFAULT_DATABASE_PATH = resolve(ROOT_DIR, 'apps/api/data/workspace.sqlite')
+export const ENV_CONTRACT = Object.freeze(
+  JSON.parse(readFileSync(new URL('./env-name-aliases.json', import.meta.url), 'utf8'))
+)
+export const ENV_NAME_ALIASES = Object.freeze(ENV_CONTRACT.aliases)
 
 // dotenv is loaded lazily so `./workspace install` still works on a fresh
 // clone before node_modules exists. The fallback covers the simple KEY=value
 // shape that bootstrap needs.
 let dotenvParser
-function parseEnvContents(contents) {
+export function parseDotEnv(contents) {
   if (dotenvParser === undefined) {
     try {
       dotenvParser = require('dotenv').parse
@@ -23,7 +27,13 @@ function parseEnvContents(contents) {
       dotenvParser = parseEnvFallback
     }
   }
-  return dotenvParser(contents)
+  const parsed = dotenvParser(String(contents ?? ''))
+  for (const [key, value] of Object.entries(parsed)) {
+    if (typeof value === 'string') {
+      parsed[key] = value.replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+    }
+  }
+  return parsed
 }
 
 function parseEnvFallback(contents) {
@@ -109,13 +119,58 @@ export function loadWorkspaceEnv({
     }
   }
 
-  const parsed = parseEnvContents(contents)
-  for (const [key, value] of Object.entries(parsed)) {
-    if (env[key] === undefined) env[key] = value
+  const parsed = parseDotEnv(contents)
+  const normalizedFile = normalizeEnvNames(parsed)
+  const normalizedProcess = normalizeEnvNames(env)
+  const collisions = Object.entries(normalizedFile.values)
+    .filter(([key, value]) => (
+      typeof value === 'string' && typeof normalizedProcess.values[key] === 'string' &&
+      normalizedProcess.values[key] !== value
+    ))
+    .map(([key]) => ({ key, winner: 'process.env', shadowedSource: path }))
+  for (const canonical of Object.keys(ENV_NAME_ALIASES)) {
+    if (env[canonical] === undefined && normalizedProcess.values[canonical] !== undefined) {
+      env[canonical] = normalizedProcess.values[canonical]
+    }
   }
-  return parsed
+  for (const [key, value] of Object.entries(parsed)) {
+    if (typeof value !== 'string' || env[key] !== undefined) continue
+    // A process-level alias is still higher priority than a file-level
+    // canonical name; normalize before applying either side.
+    if (Object.hasOwn(normalizedProcess.values, key)) continue
+    env[key] = value
+  }
+  for (const [key, value] of Object.entries(normalizedFile.values)) {
+    if (env[key] === undefined && !Object.hasOwn(normalizedProcess.values, key)) env[key] = value
+  }
+  return {
+    ...normalizedFile.values,
+    aliasConflicts: [...normalizedFile.conflicts, ...normalizedProcess.conflicts],
+    collisions
+  }
+}
+
+/** Normalize declared legacy variable names and report conflicting spellings. */
+export function normalizeEnvNames(source = {}, aliases = ENV_NAME_ALIASES) {
+  const values = { ...source }
+  const conflicts = []
+  for (const [canonical, legacyNames] of Object.entries(aliases)) {
+    const present = [canonical, ...legacyNames].filter((key) => (
+      typeof source[key] === 'string' && source[key].trim() !== ''
+    ))
+    if (!present.length) continue
+    const canonicalValue = source[canonical]
+    values[canonical] = typeof canonicalValue === 'string' && canonicalValue.trim() !== ''
+      ? canonicalValue
+      : source[present[0]]
+    if (new Set(present.map((key) => source[key])).size > 1) {
+      conflicts.push({ canonical, names: present })
+    }
+  }
+  return { values, conflicts }
 }
 
 export function resolveDefaultProject(env = process.env) {
-  return String(env.SWARM_DEFAULT_PROJECT || env.WORKSPACE_DEFAULT_PROJECT || 'curl-ai-bridge').trim() || 'curl-ai-bridge'
+  const normalized = normalizeEnvNames(env).values
+  return String(normalized.SWARM_DEFAULT_PROJECT || 'curl-ai-bridge').trim() || 'curl-ai-bridge'
 }

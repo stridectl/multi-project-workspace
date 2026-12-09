@@ -63,6 +63,13 @@ test('loadToolchainEnvConfig enforces precedence: process.env > .env.local > .en
   assert.equal(config.sources.NODE_BIN, 'discovery')
   assert.equal(config.values.AGY_BIN, '/discovered/agy')
   assert.equal('SECRET_TOKEN' in config.values, false)
+  const uvCollision = config.collisions.find((collision) => collision.key === 'UV_BIN')
+  assert.deepEqual(uvCollision, {
+    key: 'UV_BIN',
+    winner: 'process.env',
+    shadowedSources: ['.env.local', '.env', 'discovery']
+  })
+  assert.equal('values' in uvCollision, false)
 })
 
 test('runToolchainDoctor flags broken symlinks, missing Node/git, and inactive .venv', () => {

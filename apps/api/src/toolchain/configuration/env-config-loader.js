@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
+import { normalizeEnvNames, parseDotEnv as parseWorkspaceDotEnv } from '../../../../../scripts/env.mjs'
 
 /**
  * Strictly allowlisted toolchain/environment keys that the portable loader will
@@ -58,29 +59,12 @@ export function isSafeSingleLineValue(value) {
 }
 
 export function parseDotEnv(content) {
-  const result = {}
-  if (!content || typeof content !== 'string') return result
-  for (const rawLine of content.split(/\r?\n/)) {
-    const line = rawLine.trim()
-    if (!line || line.startsWith('#')) continue
-    const eqIndex = line.indexOf('=')
-    if (eqIndex <= 0) continue
-    const key = line.slice(0, eqIndex).trim().replace(/^export\s+/, '')
-    if (!ALLOWLIST_SET.has(key)) continue
-    let value = line.slice(eqIndex + 1).trim()
-    if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
-      value = value.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\')
-    } else if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) {
-      value = value.slice(1, -1)
-    } else {
-      // Strip inline comment preceded by whitespace on unquoted values
-      value = value.replace(/\s+#.*$/, '').trim()
-    }
-    if (isSafeSingleLineValue(value)) {
-      result[key] = value
-    }
-  }
-  return result
+  const parsed = normalizeEnvNames(parseWorkspaceDotEnv(content)).values
+  return Object.fromEntries(
+    Object.entries(parsed).filter(([key, value]) => (
+      ALLOWLIST_SET.has(key) && isSafeSingleLineValue(value)
+    ))
+  )
 }
 
 function defaultReadText(targetPath) {
@@ -151,6 +135,7 @@ export function loadToolchainEnvConfig({
 
   const values = {}
   const sources = {}
+  const collisions = []
   for (const key of TOOLCHAIN_ENV_ALLOWLIST) {
     if (key in fromProcessEnv) {
       values[key] = fromProcessEnv[key]
@@ -165,6 +150,20 @@ export function loadToolchainEnvConfig({
       values[key] = fromDiscovery[key]
       sources[key] = 'discovery'
     }
+
+    const candidates = [
+      ['process.env', fromProcessEnv[key]],
+      ['.env.local', fromDotEnvLocal[key]],
+      ['.env', fromDotEnv[key]],
+      ['discovery', fromDiscovery[key]]
+    ].filter(([, value]) => value !== undefined)
+    if (new Set(candidates.map(([, value]) => value)).size > 1) {
+      collisions.push({
+        key,
+        winner: sources[key],
+        shadowedSources: candidates.map(([source]) => source).filter((source) => source !== sources[key])
+      })
+    }
   }
 
   return {
@@ -172,6 +171,7 @@ export function loadToolchainEnvConfig({
     readOnly: true,
     values,
     sources,
+    collisions,
     loadedFiles: [
       ...(Object.keys(fromDotEnv).length > 0 ? ['.env'] : []),
       ...(Object.keys(fromDotEnvLocal).length > 0 ? ['.env.local'] : [])

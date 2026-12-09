@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "workspace-env-name-aliases/v1",
+  "canonicalKeys": {
+    "cloudflare": [
+      "CLOUDFLARE_API_TOKEN",
+      "CLOUDFLARE_ACCOUNT_ID",
+      "CLOUDFLARE_API_MODEL"
+    ]
+  },
+  "aliases": {
+    "SWARM_DEFAULT_PROJECT": ["WORKSPACE_DEFAULT_PROJECT"]
+  }
+}

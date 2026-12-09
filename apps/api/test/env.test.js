@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { afterEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { loadWorkspaceEnv } from '../../../scripts/env.mjs'
+import { loadWorkspaceEnv, normalizeEnvNames, parseDotEnv } from '../../../scripts/env.mjs'
 
 let temporaryDirectory
 
@@ -32,6 +32,40 @@ test('workspace dotenv loader parses standard values and preserves shell overrid
   assert.equal(parsed.PORT, '3200')
   assert.equal(env.PORT, '4100')
   assert.equal(env.LOCAL_AI_CONTEXT, '1024')
+  assert.deepEqual(parsed.collisions, [{
+    key: 'PORT',
+    winner: 'process.env',
+    shadowedSource: envFile
+  }])
+})
+
+test('workspace env parser is shared and canonical alias conflicts are name-only', () => {
+  assert.deepEqual(parseDotEnv('export A="quoted value"\nB=plain # note'), {
+    A: 'quoted value',
+    B: 'plain'
+  })
+  const normalized = normalizeEnvNames({
+    SWARM_DEFAULT_PROJECT: 'canonical',
+    WORKSPACE_DEFAULT_PROJECT: 'legacy'
+  })
+  assert.equal(normalized.values.SWARM_DEFAULT_PROJECT, 'canonical')
+  assert.deepEqual(normalized.conflicts, [{
+    canonical: 'SWARM_DEFAULT_PROJECT',
+    names: ['SWARM_DEFAULT_PROJECT', 'WORKSPACE_DEFAULT_PROJECT']
+  }])
+  assert.equal(JSON.stringify(normalized.conflicts).includes('canonical"'), true)
+  assert.equal(JSON.stringify(normalized.conflicts).includes('legacy'), false)
+})
+
+test('process alias beats canonical value from .env and is normalized for callers', async () => {
+  temporaryDirectory = await mkdtemp(join(tmpdir(), 'workspace-env-alias-'))
+  const envFile = join(temporaryDirectory, '.env')
+  await writeFile(envFile, 'SWARM_DEFAULT_PROJECT=file-project\n')
+  const env = { WORKSPACE_DEFAULT_PROJECT: 'shell-project' }
+
+  loadWorkspaceEnv({ env, envFile })
+
+  assert.equal(env.SWARM_DEFAULT_PROJECT, 'shell-project')
 })
 
 test('workspace launcher passes shell environment to child processes', () => {
