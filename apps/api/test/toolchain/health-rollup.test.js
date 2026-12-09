@@ -72,6 +72,29 @@ test('split-brain counters come only from real events; uninstrumented ones stay 
   }
 })
 
+test('registry lifecycle rollup measures automated discovery and promotion/demotion by tier', () => {
+  const root = fixtureRoot()
+  try {
+    writeJsonl(join(root, 'lifecycle-transitions.jsonl'), [
+      { event: 'discovery_cycle_completed', candidateCount: 4, taskCount: 1, caseCount: 1, discoveryCount: 2 },
+      { event: 'registry_transition_applied', fromKind: 'discovery', toKind: 'task' },
+      { event: 'registry_transition_applied', fromKind: 'task', toKind: 'case' },
+      { event: 'registry_transition_applied', fromKind: 'case', toKind: 'task' }
+    ])
+    const report = computeHealthRollup({ paths: statePaths({ SWARM_STATE_DIR: root }), nowMs: 2_500 })
+    assert.deepEqual(report.registryLifecycle, {
+      instrumented: true,
+      discoveryCycles: 1,
+      transitions: 3,
+      promotions: 2,
+      demotions: 1,
+      byTransition: { 'discovery>task': 1, 'task>case': 1, 'case>task': 1 }
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('quarantine snapshots under repo-checkpoints are counted; a real tree is untouched', () => {
   const root = fixtureRoot()
   try {

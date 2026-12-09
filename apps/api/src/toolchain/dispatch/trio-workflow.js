@@ -16,6 +16,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { statePaths } from '../../../../../scripts/swarm-state-paths.mjs'
+import { appendLifecycleTransition } from './lifecycle-audit.js'
 import {
   deleteDiscovery,
   getDiscovery,
@@ -47,7 +48,8 @@ function resolveDirs(opts = {}) {
   return {
     discoveriesDir: opts.discoveriesDir || paths.discoveriesDir,
     casesDir: opts.casesDir || paths.casesDir,
-    queueActiveDir: opts.queueActiveDir || paths.queueActiveDir
+    queueActiveDir: opts.queueActiveDir || paths.queueActiveDir,
+    auditDir: opts.auditDir || paths.root
   }
 }
 
@@ -262,6 +264,16 @@ export function transitionTrioItem({
     deleteTask(dirs.queueActiveDir, safeId)
   }
 
+  appendLifecycleTransition(dirs.auditDir, {
+    event: 'registry_transition_applied',
+    transition: key,
+    fromKind,
+    toKind: targetKind,
+    sourceId: safeId,
+    targetId: String(persisted?.id ?? persisted?.taskId ?? persisted?.todoId ?? safeId),
+    reason: reason || null,
+    optionCount: Array.isArray(persisted?.options) ? persisted.options.length : null
+  })
   return {
     ok: true,
     mode: 'applied',

@@ -84,6 +84,16 @@ export function computeHealthRollup({
   const ring = readJson(join(paths.ringStatePath), existsFn, readFn)
 
   const events = lifecycle.rows
+  const registryTransitions = events.filter((event) => event?.event === 'registry_transition_applied')
+  const registryTransitionCounts = {}
+  for (const event of registryTransitions) {
+    const key = `${event.fromKind || 'unknown'}>${event.toKind || 'unknown'}`
+    registryTransitionCounts[key] = (registryTransitionCounts[key] || 0) + 1
+  }
+  const promotionTransitions = new Set(['discovery>task', 'discovery>case', 'case>task', 'next-step>task', 'next-step>case', 'next-step>todo', 'todo>task'])
+  const demotionTransitions = new Set(['task>case', 'task>discovery', 'case>discovery', 'todo>case', 'todo>discovery'])
+  const promotions = registryTransitions.filter((event) => promotionTransitions.has(`${event.fromKind}>${event.toKind}`)).length
+  const demotions = registryTransitions.filter((event) => demotionTransitions.has(`${event.fromKind}>${event.toKind}`)).length
   const commitsPushed = checkpoints.rows.filter((r) => r && (r.pushed === true || r.commitSha)).length
   const filesProtected = checkpoints.rows.reduce((sum, r) => sum + (Number(r?.filesCount) || Number(r?.backupsCount) || 0), 0)
   const quotaTurnsSaved = checkpoints.rows.reduce((sum, r) => sum + (Number(r?.quotaTurnsSaved) || 0), 0)
@@ -135,6 +145,14 @@ export function computeHealthRollup({
       stalePlansBlocked: lifecycle.present ? counterFromEvents(events, ['stale_plan_revision', 'stale_base_head']) : null,
       discoverDuplicatesDeduped: lifecycle.present ? counterFromEvents(events, ['duplicate_fingerprint']) : null,
       notInstrumented: lifecycle.present ? [] : ['leaseContentionsBlocked', 'stalePlansBlocked', 'discoverDuplicatesDeduped']
+    },
+    registryLifecycle: {
+      instrumented: lifecycle.present,
+      discoveryCycles: lifecycle.present ? counterFromEvents(events, ['discovery_cycle_completed']) : null,
+      transitions: lifecycle.present ? registryTransitions.length : null,
+      promotions: lifecycle.present ? promotions : null,
+      demotions: lifecycle.present ? demotions : null,
+      byTransition: lifecycle.present ? registryTransitionCounts : null
     },
     delivery: {
       commitsPushed,

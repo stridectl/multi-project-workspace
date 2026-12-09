@@ -10,6 +10,8 @@ import { createPlanRecord, verifyPlanBinding } from '../../src/toolchain/dispatc
 import { reconcileDiscovered } from '../../src/toolchain/dispatch/discover-reconcile.js'
 import { writeTask } from '../../src/toolchain/dispatch/job-queue.js'
 import { readJsonl } from '../../src/toolchain/dispatch/health-rollup.js'
+import { writeDiscovery } from '../../src/toolchain/dispatch/discovery-registry.js'
+import { transitionTrioItem } from '../../src/toolchain/dispatch/trio-workflow.js'
 
 const repoRoot = resolve(new URL('../../../..', import.meta.url).pathname)
 const killAlive = () => {}
@@ -80,6 +82,38 @@ test('#259: discover fingerprint dedupe emits duplicate_fingerprint', () => {
     assert.equal(result.createdCount, 0)
     assert.equal(result.skippedCount, 1)
     assert.equal(lifecycleRows(root).some((r) => r.event === 'duplicate_fingerprint'), true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('applied discovery cycles and registry transitions emit measurable lifecycle events', () => {
+  const root = fixtureRoot()
+  try {
+    const queueDir = join(root, 'queue')
+    const discoveriesDir = join(root, 'discoveries')
+    const casesDir = join(root, 'cases')
+    mkdirSync(queueDir, { recursive: true })
+    mkdirSync(discoveriesDir, { recursive: true })
+    mkdirSync(casesDir, { recursive: true })
+
+    const cycle = syncDiscoveredToQueue(queueDir, [
+      { taskId: 'disc-new', kind: 'discovery', summary: 'A finding', priority: 'P2', costTier: 'local' }
+    ], { apply: true, discoveryDir: discoveriesDir, auditDir: root, reconcile: false })
+    assert.equal(cycle.discoveryCount, 1)
+
+    writeDiscovery(discoveriesDir, {
+      id: 'disc-promote', kind: 'discovery', state: 'open_discovery', priority: 'P2',
+      title: 'Ready finding', options: [], selectedOption: null
+    })
+    const promoted = transitionTrioItem({
+      id: 'disc-promote', toKind: 'task', option: 'Implement', apply: true,
+      discoveriesDir, casesDir, queueActiveDir: queueDir, auditDir: root
+    })
+    assert.equal(promoted.mode, 'applied')
+    const events = lifecycleRows(root)
+    assert.ok(events.some((event) => event.event === 'discovery_cycle_completed' && event.discoveryCount === 1))
+    assert.ok(events.some((event) => event.event === 'registry_transition_applied' && event.transition === 'discovery>task'))
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

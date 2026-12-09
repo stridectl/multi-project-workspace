@@ -736,7 +736,7 @@ export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, cas
     created.push(c.taskId)
   }
 
-  return {
+  const result = {
     apply,
     createdCount: created.length,
     created,
@@ -750,6 +750,19 @@ export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, cas
     expired: reconciled.expired,
     stats: existsSync(queueDir) ? queueStats(queueDir) : null
   }
+  if (apply && auditDir) {
+    appendLifecycleTransition(auditDir, {
+      event: 'discovery_cycle_completed',
+      source: 'swarm-discover',
+      candidateCount: (candidates || []).length,
+      taskCount: created.length,
+      caseCount: cases.length,
+      discoveryCount: discoveries.length,
+      skippedCount: skipped.length,
+      expiredCount: reconciled.expiredCount
+    })
+  }
+  return result
 }
 
 const argv = process.argv.slice(2)
