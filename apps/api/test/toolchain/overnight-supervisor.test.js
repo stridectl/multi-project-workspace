@@ -7,6 +7,12 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { gracefulStop, reconcileResume } from '../../../../scripts/swarm-lifecycle.mjs'
 import {
+  acquireOrchestratorLock,
+  orchestratorLockPath,
+  readOrchestratorLock,
+  releaseOrchestratorLock
+} from '../../../../scripts/swarm-orchestrator-lock.mjs'
+import {
   recordPoolCall,
   countPoolCallsInWindow,
   checkPoolFiveHourAdmission,
@@ -19,6 +25,7 @@ import {
 import { createTask } from '../../src/toolchain/dispatch/job-queue.js'
 
 const CLI_PATH = fileURLToPath(new URL('../../../../scripts/swarm-overnight.mjs', import.meta.url))
+const DISCOVER_PATH = fileURLToPath(new URL('../../../../scripts/swarm-discover.mjs', import.meta.url))
 
 test('persistent 5-hour pool ledger records usage without synthetic pool call caps', () => {
   const dir = mkdtempSync(join(tmpdir(), 'overnight-ledger-'))
@@ -130,6 +137,43 @@ test('swarm-overnight.mjs supports --auto-discover and --lesson-sync in --dry-ru
     assert.strictEqual(parsed.discoveryRuns, 1, 'discovery runs at startup even when work is already queued')
     assert.strictEqual(parsed.lessonSyncRan, true)
   } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('swarm-discover inherits only the exact orchestrator lease held by its direct parent', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'discover-inherited-lease-'))
+  const stateRoot = join(dir, 'state')
+  const queueDir = join(dir, 'queue')
+  const caseDir = join(dir, 'cases')
+  const repoDir = join(dir, 'repo')
+  const seedPath = join(dir, 'seeds.json')
+  writeFileSync(seedPath, '[]\n')
+  const runId = `overnight-test-${process.pid}`
+  const lease = acquireOrchestratorLock({ stateDir: stateRoot, runId, holder: 'test-parent', pid: process.pid })
+  assert.equal(lease.ok, true)
+  try {
+    const args = [DISCOVER_PATH, '--mode', 'rediscover', '--repo', repoDir, '--queue-dir', queueDir,
+      '--case-dir', caseDir, '--seed-only', '--seed-json', seedPath, '--apply', '--json']
+    const inherited = spawnSync(process.execPath, args, {
+      encoding: 'utf8',
+      env: { ...process.env, SWARM_STATE_DIR: stateRoot, SWARM_ORCHESTRATOR_LEASE_PARENT: runId }
+    })
+    assert.equal(inherited.status, 0, inherited.stderr)
+    assert.equal(JSON.parse(inherited.stdout).ok, true)
+    assert.equal(readOrchestratorLock(orchestratorLockPath(stateRoot, { resource: 'orchestrator' })).runId, runId)
+
+    const forged = spawnSync(process.execPath, args, {
+      encoding: 'utf8',
+      env: { ...process.env, SWARM_STATE_DIR: stateRoot, SWARM_ORCHESTRATOR_LEASE_PARENT: 'unrelated-run' }
+    })
+    assert.equal(forged.status, 3)
+    assert.match(forged.stderr, /orchestrator_lock_held/)
+    assert.equal(readOrchestratorLock(orchestratorLockPath(stateRoot, { resource: 'orchestrator' })).runId, runId)
+  } finally {
+    releaseOrchestratorLock({
+      stateDir: stateRoot, runId, generation: lease.lock.generation, resource: 'orchestrator'
+    })
     rmSync(dir, { recursive: true, force: true })
   }
 })

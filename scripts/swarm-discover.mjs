@@ -877,7 +877,20 @@ if (isMain) {
   // split-work with relay/run/overnight/queue-run/case-solve. Dry-runs stay lease-free.
   let discoverLease = null
   const discoverLeaseRunId = `swarm-discover-${process.pid}-${Date.now()}`
-  const leaseInherited = Boolean(process.env.SWARM_ORCHESTRATOR_LEASE_PARENT)
+  let leaseInherited = false
+  const inheritedRunId = process.env.SWARM_ORCHESTRATOR_LEASE_PARENT
+  if (opts.apply && inheritedRunId) {
+    const { orchestratorLockPath, readOrchestratorLock } = await import('./swarm-orchestrator-lock.mjs')
+    const inheritedPath = orchestratorLockPath(statePaths().root, { resource: 'orchestrator' })
+    const inheritedLock = readOrchestratorLock(inheritedPath)
+    // The environment value alone is not authority: require the exact live
+    // lease and its PID to match this process's direct parent.
+    leaseInherited = Boolean(
+      inheritedLock
+      && inheritedLock.runId === inheritedRunId
+      && Number(inheritedLock.pid) === process.ppid
+    )
+  }
   if (opts.apply && !leaseInherited) {
     const { acquireOrchestratorLock, releaseOrchestratorLock } = await import('./swarm-orchestrator-lock.mjs')
     const orchRes = acquireOrchestratorLock({

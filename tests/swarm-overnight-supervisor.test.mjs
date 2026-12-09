@@ -36,6 +36,7 @@ import {
   FIVE_HOURS_MS,
   checkPoolFiveHourAdmission,
   countPoolCallsInWindow,
+  captureSelfImprovementLessons,
   evaluateChildExit,
   evaluateOvernightGuard,
   killSwitchPath,
@@ -258,7 +259,7 @@ describe('swarm-overnight.mjs CLI (temporary directories, no real CLIs)', () => 
     assert.equal(res.json.fullCycle, false)
     assert.equal(res.json.lessonSyncRan, false)
     assert.deepEqual(res.json.autoCompact, { enabled: false, results: [] })
-    assert.deepEqual(res.json.selfImprove, { enabled: true, staleArchived: [], lessonsRecorded: [] })
+    assert.deepEqual(res.json.selfImprove, { enabled: true, staleArchived: [], lessonsRecorded: [], errors: [] })
     assert.deepEqual(res.json.queueStats, {
       total: 0,
       queued: 0,
@@ -348,6 +349,7 @@ describe('swarm-overnight.mjs CLI (temporary directories, no real CLIs)', () => 
 
     assert.equal(res.status, 0)
     assert.equal(res.json.stopReason, 'circuit_breaker_open:2/2')
+    assert.equal(res.json.ok, true)
     assert.equal(res.json.consecutiveFailures, 2)
     assert.deepEqual(res.json.ticks, [
       { tick: 1, status: 'deferred_resource_gate', reason: 'resource_gate_low_memory' },
@@ -1255,6 +1257,46 @@ describe('countPoolCallsInWindow / checkPoolFiveHourAdmission', () => {
       { quotaPool: 'A', atMs: NOW - 1000 }
     ])
     assert.equal(countPoolCallsInWindow(dir, 'A', { nowMs: NOW }), 1)
+  })
+})
+
+describe('captureSelfImprovementLessons', () => {
+  test('appends evidence-bearing lessons for new failures without overwriting prior entries', (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'swarm-self-improve-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const path = join(dir, 'lesson-register.json')
+    writeFileSync(path, JSON.stringify({ lessons: { prior: { id: 'prior', rule: 'keep me' } } }))
+    const now = new Date('2026-12-09T16:00:00.000Z')
+    const ticks = [
+      { tick: 1, status: 'discovery_failed', reason: 'orchestrator lock held' },
+      { tick: 2, taskId: 'task-a', pool: 'codex', status: 'failed', exitCode: 5 }
+    ]
+    const first = captureSelfImprovementLessons({ ticks, registryPath: path, apply: true, now })
+    assert.equal(first.errors.length, 0)
+    assert.equal(first.lessonsRecorded.length, 2)
+    const registry = JSON.parse(readFileSync(path, 'utf8'))
+    assert.deepEqual(registry.lessons.prior, { id: 'prior', rule: 'keep me' })
+    const discoveryLesson = Object.values(registry.lessons).find((lesson) => lesson.evidence?.status === 'discovery_failed')
+    assert.equal(discoveryLesson.evidence.reason, 'orchestrator lock held')
+
+    const retry = captureSelfImprovementLessons({ ticks, registryPath: path, apply: true, now })
+    assert.deepEqual(retry, { lessonsRecorded: [], errors: [] })
+    assert.equal(Object.keys(JSON.parse(readFileSync(path, 'utf8')).lessons).length, 3)
+  })
+
+  test('dry-run records no lesson and malformed registries are surfaced as errors', (t) => {
+    const dir = mkdtempSync(join(tmpdir(), 'swarm-self-improve-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const path = join(dir, 'lesson-register.json')
+    assert.deepEqual(captureSelfImprovementLessons({
+      ticks: [{ status: 'failed' }], registryPath: path, apply: false
+    }), { lessonsRecorded: [], errors: [] })
+    writeFileSync(path, '{broken')
+    const result = captureSelfImprovementLessons({
+      ticks: [{ status: 'failed' }], registryPath: path, apply: true
+    })
+    assert.equal(result.lessonsRecorded.length, 0)
+    assert.match(result.errors[0], /JSON/)
   })
 })
 

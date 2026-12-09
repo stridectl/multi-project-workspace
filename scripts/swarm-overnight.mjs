@@ -22,6 +22,7 @@ import {
   evaluateOvernightGuard,
   evaluateChildExit,
   evaluateDiscoveryChild,
+  captureSelfImprovementLessons,
   checkPoolFiveHourAdmission,
   recordPoolCall,
   resolveTaskQuotaPool,
@@ -240,7 +241,15 @@ while (true) {
     const discoveryRun = spawnSync(
       process.execPath,
       [discoverCli, '--mode', 'rediscover', '--repo', repoDir, '--queue-dir', opts.queueDir, '--case-dir', opts.caseDir, ...(opts.execute ? ['--apply'] : ['--dry-run']), '--json'],
-      { cwd: repoDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000 }
+      {
+        cwd: repoDir,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 30_000,
+        env: opts.execute
+          ? { ...process.env, SWARM_ORCHESTRATOR_LEASE_PARENT: overnightLeaseRunId }
+          : process.env
+      }
     )
     discoveryCompletedThisRun = true
     discoveryRuns++
@@ -388,24 +397,14 @@ const autoCompactResults = opts.autoCompact
   : []
 
 const selfImproveLessons = []
+let selfImproveErrors = []
 if (opts.selfImprove) {
-  const failedTicks = ticks.filter((t) => t.status === 'failed' || t.status === 'deferred_5h_cap')
-  if (failedTicks.length > 0 && opts.execute) {
-    const lessonPath = join(opts.stateDir, '..', 'lessons', 'lesson-register.json')
-    try {
-      const reg = existsSync(lessonPath) ? JSON.parse(readFileSync(lessonPath, 'utf8')) : { lessons: {} }
-      if (!reg.lessons || typeof reg.lessons !== 'object' || Array.isArray(reg.lessons)) reg.lessons = {}
-      for (const ft of failedTicks) {
-        const lid = `LES-SELF-IMPROVE-${String(ft.taskId || ft.status).toUpperCase().replace(/[^A-Z0-9_-]/g, '-')}`
-        reg.lessons[lid] = {
-          id: lid,
-          rule: `Auto-captured from overnight tick #${ft.tick} (${ft.status}, pool=${ft.pool || 'none'}, exit=${ft.exitCode ?? 'n/a'}): inspect job timeout/provider or rotate pool before retry.`,
-          updatedAt: new Date().toISOString()
-        }
-        selfImproveLessons.push(lid)
-      }
-      protectedWriteFile(lessonPath, `${JSON.stringify(reg, null, 2)}\n`)
-    } catch {}
+  const lessonPath = join(opts.stateDir, '..', 'lessons', 'lesson-register.json')
+  const improvement = captureSelfImprovementLessons({ ticks, registryPath: lessonPath, apply: opts.execute })
+  selfImproveLessons.push(...improvement.lessonsRecorded)
+  selfImproveErrors = improvement.errors
+  if (selfImproveErrors.length) {
+    process.stderr.write(`swarm-overnight: self-improvement capture failed: ${selfImproveErrors.join('; ')}\n`)
   }
 }
 
@@ -433,8 +432,11 @@ if (opts.fullCycle && opts.execute) {
 }
 
 const discoveryFailed = stopReason === 'discovery_failed'
+const runFailed = discoveryFailed
+  || ticks.some((tick) => ['failed', 'parked', 'discovery_failed'].includes(tick.status))
+  || selfImproveErrors.length > 0
 const report = {
-  ok: !discoveryFailed,
+  ok: !runFailed,
   mode: opts.execute ? 'execute' : 'dry-run',
   stopReason,
   ticksExecuted: ticks.length,
@@ -445,7 +447,7 @@ const report = {
   fullCyclePhases: Object.keys(fullCyclePhases).length ? fullCyclePhases : undefined,
   lessonSyncRan,
   autoCompact: { enabled: opts.autoCompact, results: autoCompactResults },
-  selfImprove: { enabled: opts.selfImprove, staleArchived: reapedEntries, lessonsRecorded: selfImproveLessons },
+  selfImprove: { enabled: opts.selfImprove, staleArchived: reapedEntries, lessonsRecorded: selfImproveLessons, errors: selfImproveErrors },
   elapsedMs: Date.now() - startedAtMs,
   paths: { stateRoot, overnightDir: opts.stateDir, quotaLedgerDir: opts.quotaLedgerDir, queueDir: opts.queueDir },
   queueStats: queueStats(opts.queueDir),
@@ -454,4 +456,4 @@ const report = {
 const reportPath = writeOvernightReport(opts.stateDir, report)
 const output = { ...report, reportPath }
 process.stdout.write(opts.json ? `${JSON.stringify(output, null, 2)}\n` : `overnight (${report.mode}): ${stopReason} after ${ticks.length} tick(s) -> ${reportPath}\n`)
-if (discoveryFailed) process.exitCode = 1
+if (runFailed) process.exitCode = 1

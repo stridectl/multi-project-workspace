@@ -22,8 +22,61 @@ import {
   updateBaselineAtomic
 } from '../../../../../scripts/swarm-state-dual-resolver.mjs'
 import { appendLifecycleTransition } from './lifecycle-audit.js'
+import { protectedWriteFile } from './mutation-guard.js'
 
 export const FIVE_HOURS_MS = 5 * 60 * 60 * 1000
+
+const SELF_IMPROVEMENT_FAILURE_STATUSES = new Set([
+  'failed', 'parked', 'deferred_5h_cap', 'deferred_resource_gate', 'discovery_failed'
+])
+
+/** Append idempotent, evidence-bearing lessons for unattended run failures. */
+export function captureSelfImprovementLessons({ ticks = [], registryPath, apply = false, now = new Date() } = {}) {
+  if (!apply) return { lessonsRecorded: [], errors: [] }
+  if (!registryPath) return { lessonsRecorded: [], errors: ['lesson_registry_path_required'] }
+  const failures = ticks.filter((tick) => tick && SELF_IMPROVEMENT_FAILURE_STATUSES.has(tick.status))
+  if (!failures.length) return { lessonsRecorded: [], errors: [] }
+  try {
+    const registry = existsSync(registryPath)
+      ? JSON.parse(readFileSync(registryPath, 'utf8'))
+      : { lessons: {} }
+    if (!registry || typeof registry !== 'object' || Array.isArray(registry)) {
+      throw new Error('lesson_registry_root_invalid')
+    }
+    if (!registry.lessons || typeof registry.lessons !== 'object' || Array.isArray(registry.lessons)) {
+      registry.lessons = {}
+    }
+    const lessonsRecorded = []
+    for (const tick of failures) {
+      const reason = String(tick.reason || tick.error || '').trim().slice(0, 1000)
+      const evidence = {
+        tick: tick.tick ?? null,
+        taskId: tick.taskId || null,
+        status: tick.status,
+        pool: tick.pool || null,
+        exitCode: tick.exitCode ?? null,
+        reason: reason || null
+      }
+      const dedupeEvidence = { ...evidence }
+      delete dedupeEvidence.tick
+      const digest = createHash('sha256').update(JSON.stringify(dedupeEvidence)).digest('hex').slice(0, 16)
+      const id = `LES-SELF-IMPROVE-${digest}`
+      if (Object.prototype.hasOwnProperty.call(registry.lessons, id)) continue
+      registry.lessons[id] = {
+        id,
+        category: 'overnight-failure',
+        rule: `Investigate unattended ${evidence.status} before retry; preserve this failure evidence and correct the failing gate or child command.`,
+        evidence,
+        updatedAt: now.toISOString()
+      }
+      lessonsRecorded.push(id)
+    }
+    if (lessonsRecorded.length) protectedWriteFile(registryPath, `${JSON.stringify(registry, null, 2)}\n`)
+    return { lessonsRecorded, errors: [] }
+  } catch (error) {
+    return { lessonsRecorded: [], errors: [String(error?.message || error).slice(0, 1000)] }
+  }
+}
 
 function statePathContext(stateDir) {
   const configured = statePaths(process.env)
