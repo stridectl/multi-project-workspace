@@ -9,8 +9,8 @@ export function extractFences(body) {
 
 const QUERY = `query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){isPrivate discussion(number:$n){comments(first:100){nodes{author{login} body}}}}}`;
 
-export function ghGraphql(owner, repo, number) {
-  const out = execFileSync('gh', ['api', 'graphql', '-f', `query=${QUERY}`, '-F', `o=${owner}`,
+export function ghGraphql(owner, repo, number, { exec = execFileSync } = {}) {
+  const out = exec('gh', ['api', 'graphql', '-f', `query=${QUERY}`, '-F', `o=${owner}`,
     '-F', `r=${repo}`, '-F', `n=${number}`], { encoding: 'utf8' });
   return JSON.parse(out);
 }
