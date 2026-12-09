@@ -144,8 +144,10 @@ function evaluateProviderObservation({ scope, target, leaseStoreObservations, se
   )
   const mismatchedSessionTarget = registrySessions.some(candidate => {
     const pinnedSession = sessionId && candidate?.sessionId === sessionId
-    const sameCliAndPool = (!cli || candidate?.cli === cli) && (!pool || candidate?.quotaPool === pool)
-    return (pinnedSession || sameCliAndPool) && (
+    // An unpinned task may select a different model/provider within the same
+    // CLI and quota pool (notably AGY's Gemini and Claude/GPT model families).
+    // Only a specifically pinned session can make another session a mismatch.
+    return pinnedSession && (
       (targetProvider && candidate?.provider && candidate.provider !== targetProvider) ||
       (targetModel && candidate?.model && candidate.model !== targetModel)
     )

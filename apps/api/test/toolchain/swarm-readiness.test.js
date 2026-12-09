@@ -203,7 +203,7 @@ test('readiness report exposes registry, exact provider/model and quota evidence
     assert.equal(report.evidenceFreshness.registry.updatedAt, registry.updatedAt)
     assert.equal(report.evidenceFreshness.registry.state, 'stale')
     assert.equal(report.evidenceFreshness.providerModel.candidateCount, 0)
-    assert.equal(report.evidenceFreshness.providerModel.state, 'target_mismatch')
+    assert.equal(report.evidenceFreshness.providerModel.state, 'missing')
     assert.equal(report.evidenceFreshness.quota.observedAt, '2026-11-20T16:27:25.000Z')
     assert.equal(report.evidenceFreshness.quota.state, 'stale')
     assert.match(report.checks.find(check => check.id === 'quota_freshness').detail, /observedAt=2026-11-20T16:27:25.000Z/)
