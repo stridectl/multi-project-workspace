@@ -129,7 +129,10 @@ test('swarm-overnight.mjs supports --auto-discover and --lesson-sync in --dry-ru
     const out = execFileSync(
       process.execPath,
       [CLI_PATH, '--state-root', stateRoot, '--state-dir', stateDir, '--queue-dir', queueDir, '--case-dir', caseDir, '--auto-discover', '--lesson-sync', '--max-ticks', '1', '--dry-run', '--json'],
-      { encoding: 'utf8' }
+      {
+        encoding: 'utf8',
+        env: { ...process.env, DISPATCH_MIN_FREE_MEMORY_MB: '0', DISPATCH_MAX_LOAD_RATIO: '1000000' }
+      }
     )
     const parsed = JSON.parse(out)
     assert.strictEqual(parsed.ok, true)

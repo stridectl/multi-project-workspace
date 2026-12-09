@@ -188,7 +188,7 @@ test('SOLVE-004: overnight --full-cycle --execute runs decide+measure phases int
     mkdirSync(join(dir, 'queue', 'active'), { recursive: true })
     mkdirSync(join(dir, 'queue', 'cases'), { recursive: true })
     mkdirSync(join(dir, 'overnight'), { recursive: true })
-    const res = spawnSync(process.execPath, [OVERNIGHT_CLI, '--execute', '--max-ticks', '1', '--full-cycle', '--json'], {
+    const res = spawnSync(process.execPath, [OVERNIGHT_CLI, '--execute', '--max-ticks', '1', '--full-cycle', '--no-auto-discover', '--json'], {
       encoding: 'utf8',
       env: { ...process.env, SWARM_STATE_DIR: dir }
     })

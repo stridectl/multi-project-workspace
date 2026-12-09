@@ -54,6 +54,7 @@ if (argv.includes('--help') || argv.includes('-h')) {
       --tick-interval-sec <n>  Delay between pool turns (default: 60)
       --case-dir <dir>         Case registry directory for --auto-discover
       --auto-discover          Run swarm-discover --mode rediscover on idle/start
+      --no-auto-discover       Skip discovery during the run
       --lesson-sync            Run swarm-lesson-sync --apply at end of run
       --auto-compact           Auto-compact oversized local JSONL sessions at end of run
       --sessions-dir <dir>     Sessions dir for --auto-compact
@@ -104,6 +105,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--dry-run') opts.execute = false
   else if (a === '--auto-discover') opts.autoDiscover = true
   else if (a === '--full-cycle') { opts.fullCycle = true; opts.autoDiscover = true }
+  else if (a === '--no-auto-discover') opts.autoDiscover = false
   else if (a === '--lesson-sync') opts.lessonSync = true
   else if (a === '--no-lesson-sync') opts.lessonSync = false
   else if (a === '--repository') opts.repository = argv[++i]

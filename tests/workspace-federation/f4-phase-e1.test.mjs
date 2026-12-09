@@ -320,14 +320,14 @@ test('unexpired lease with dead PID is UNKNOWN, never reclaimed', () => {
 })
 
 
-test('missing authority root is UNKNOWN; confirmed parent-chain tampering is CRITICAL', () => {
+test('missing authority root and confirmed parent-chain tampering are CRITICAL', () => {
   const fx = fixture()
   try {
     const inaccessible = collectHealthSummary({
       ...fx.options,
       authorityResolver: () => { throw Object.assign(new Error('authority root not mounted'), { code: 'ENOENT' }) }
     })
-    assert.equal(inaccessible.classification, 'UNKNOWN')
+    assert.equal(inaccessible.classification, 'CRITICAL')
     const tampered = collectHealthSummary({
       ...fx.options,
       authorityResolver: () => { throw Object.assign(new Error('V1 witness mismatch'), { code: 'cutover_witness_mismatch' }) }
