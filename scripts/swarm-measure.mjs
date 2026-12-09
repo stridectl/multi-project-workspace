@@ -248,7 +248,12 @@ export function aggregateRelayTelemetry(reportsDir, { recentWindowMs = DEFAULT_R
   agg.failureClassesHistorical = {}
   agg.failureClassesBackfilled = {}
   if (!reportsDir || !existsSync(reportsDir)) return agg
-  for (const f of readdirSync(reportsDir).filter((x) => x.startsWith('relay-pipeline-') && x.endsWith('.json'))) {
+  // Summary and findings artifacts can repeat window attempts or contain no
+  // attempt data. Aggregate only canonical relay reports to avoid double counts.
+  for (const f of readdirSync(reportsDir).filter((x) =>
+    x.startsWith('relay-pipeline-') && x.endsWith('.json') &&
+    !x.endsWith('-summary.json') && !x.endsWith('-findings.json')
+  )) {
     let doc
     try { doc = JSON.parse(readFileSync(join(reportsDir, f), 'utf8')) } catch { continue }
     // #310: mtime decides whether this report's failures count as recent; stat

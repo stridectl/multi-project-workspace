@@ -584,6 +584,20 @@ describe('aggregateRelayTelemetry', () => {
     });
   });
 
+  test('derived summary and findings artifacts do not duplicate or inflate telemetry gaps', (t) => {
+    const dir = tmpDir(t, 'swarm-measure-derived-');
+    const attempts = [{ status: 'ok', model: 'hermes-test' }, { status: 'exit_null', model: 'cline-test' }];
+    writeReport(dir, 'relay-pipeline-run-r1-w1-hermes.json', { attemptedModels: attempts }, NOW);
+    writeReport(dir, 'relay-pipeline-run-summary.json', { windows: [{ attemptedModels: attempts }] }, NOW);
+    writeReport(dir, 'relay-pipeline-run-findings.json', { findings: ['reviewed'] }, NOW);
+
+    const agg = aggregateRelayTelemetry(dir, { nowMs: NOW });
+    assert.equal(agg.attemptsTotal, 2);
+    assert.equal(agg.ok, 1);
+    assert.equal(agg.missingTelemetryReports, 0);
+    assert.deepEqual(agg.failureClasses, { stall_killed: 1 });
+  });
+
   test('recent vs historical boundary and custom recentWindowMs', (t) => {
     const dir = tmpDir(t, 'swarm-measure-agg-window-');
     const mk = (name, mtime) => writeReport(dir, name, { attemptedModels: [{ status: 'failed', failureClass: 'transient', model: 'agy-1' }] }, mtime);
