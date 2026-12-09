@@ -175,6 +175,13 @@ export function transitionTrioItem({
   reason = null,
   permissionClass = null,
   scope = null,
+  objective = null,
+  goal = null,
+  evidenceRefs = [],
+  evidence = null,
+  acceptanceCriteria = [],
+  constraints = [],
+  assumptions = [],
   apply = false,
   discoveriesDir,
   casesDir,
@@ -195,7 +202,14 @@ export function transitionTrioItem({
   const ctx = {
     reason: reason || null,
     permissionClass: permissionClass ?? null,
-    scope: scope ?? null
+    scope: scope ?? null,
+    objective,
+    goal,
+    evidenceRefs,
+    evidence,
+    acceptanceCriteria,
+    constraints,
+    assumptions
   }
   let after
   const key = `${fromKind}>${targetKind}`

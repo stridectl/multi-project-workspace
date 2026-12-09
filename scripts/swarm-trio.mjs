@@ -5,8 +5,8 @@
  * Usage:
  *   swarm trio list [--kind discovery|case|task] [--json]
  *   swarm trio show <id> [--json]
- *   swarm trio promote <id> --to task|case [--option <label>]... [--option-id <id>] [--reason <text>] [--apply] [--json]
- *   swarm trio demote  <id> --to case|discovery [--option <label>]... [--reason <text>] [--apply] [--json]
+ *   swarm trio promote <id> --to task|case [--option <label>]... [--option-id <id>] [--reason <text>] [--objective <text>] [--goal <text>] [--evidence-ref <ref>]... [--evidence-json <object>] [--acceptance-criterion <text>]... [--constraint <text>]... [--assumption <text>]... [--apply] [--json]
+ *   swarm trio demote  <id> --to case|discovery [--option <label>]... [--reason <text>] [--objective <text>] [--goal <text>] [--evidence-ref <ref>]... [--evidence-json <object>] [--acceptance-criterion <text>]... [--constraint <text>]... [--assumption <text>]... [--apply] [--json]
  */
 import {
   disposeDiscovery,
@@ -21,7 +21,7 @@ const DEMOTE_TARGETS = new Set(['case', 'discovery'])
 
 function parseArgs(argv) {
   const positionals = []
-  const flags = { options: [], scope: [], evidence: [] }
+  const flags = { options: [], scope: [], evidence: [], evidenceRefs: [], acceptanceCriteria: [], constraints: [], assumptions: [] }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === '--json') flags.json = true
@@ -32,6 +32,13 @@ function parseArgs(argv) {
     else if (arg === '--option') flags.options.push(argv[++i])
     else if (arg === '--option-id') flags.optionId = argv[++i]
     else if (arg === '--reason') flags.reason = argv[++i]
+    else if (arg === '--objective') flags.objective = argv[++i]
+    else if (arg === '--goal') flags.goal = argv[++i]
+    else if (arg === '--evidence-ref') flags.evidenceRefs.push(argv[++i])
+    else if (arg === '--evidence-json') flags.evidenceJson = argv[++i]
+    else if (arg === '--acceptance-criterion') flags.acceptanceCriteria.push(argv[++i])
+    else if (arg === '--constraint') flags.constraints.push(argv[++i])
+    else if (arg === '--assumption') flags.assumptions.push(argv[++i])
     else if (arg === '--actor') flags.actor = argv[++i]
     else if (arg === '--disposition') flags.disposition = argv[++i]
     else if (arg === '--permission-class') flags.permissionClass = argv[++i]
@@ -56,7 +63,7 @@ Commands:
       List items across discoveries.sqlite, cases.sqlite, and active/queue/active/
   show <id> [--json]
       Inspect a single item across all three trio stores
-  promote <id> --to task|case [--option <label>]... [--option-id <id>] [--permission-class READ|PROPOSE|MUTATE] [--scope <path>]... [--reason <text>] [--apply] [--json]
+  promote <id> --to task|case [--option <label>]... [--option-id <id>] [--objective <text>] [--goal <text>] [--reason <text>] [--evidence-ref <ref>]... [--evidence-json <object>] [--acceptance-criterion <text>]... [--constraint <text>]... [--assumption <text>]... [--permission-class READ|PROPOSE|MUTATE] [--scope <path>]... [--apply] [--json]
       Promote discovery -> task|case or case -> task (dry-run by default; pass --apply to persist)
   demote <id> --to case|discovery [--option <label>]... [--reason <text>] [--apply] [--json]
       Demote task -> case|discovery or case -> discovery (dry-run by default; pass --apply to persist)
@@ -129,6 +136,13 @@ function main() {
       options: flags.options,
       optionId: flags.optionId || null,
       reason: flags.reason || null,
+      objective: flags.objective || null,
+      goal: flags.goal || null,
+      evidenceRefs: flags.evidenceRefs,
+      evidence: flags.evidenceJson ? JSON.parse(flags.evidenceJson) : null,
+      acceptanceCriteria: flags.acceptanceCriteria,
+      constraints: flags.constraints,
+      assumptions: flags.assumptions,
       permissionClass: flags.permissionClass || null,
       scope: flags.scope.length > 0 ? flags.scope : null,
       apply: Boolean(flags.apply),

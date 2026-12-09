@@ -133,25 +133,41 @@ export function recordOptionFinding(caseRecord, {
   score = 0,
   latencyMs = null,
   sandboxType = 'temp',
-  notes = ''
+  notes = '',
+  objective = null,
+  goal = null,
+  reason = null,
+  evidenceRefs = [],
+  evidence = null
 }) {
   const valid = (caseRecord.options || []).some((o) => o.id === optionId)
   if (!valid) throw new Error(`invalid_case_option:${caseRecord.id}:${optionId}`)
-  return {
-    ...caseRecord,
-    findings: {
-      ...(caseRecord.findings || {}),
-      [optionId]: {
-        optionId,
-        ok: Boolean(ok),
-        score: Number(score) || 0,
-        latencyMs: latencyMs === null ? null : Number(latencyMs),
-        sandboxType,
-        notes: String(notes || ''),
-        measuredAt: nowIso()
-      }
-    }
+  const measuredAt = nowIso()
+  const previous = caseRecord.findings?.[optionId] || {}
+  const finding = {
+    ...previous,
+    optionId,
+    ok: Boolean(ok),
+    score: Number(score) || 0,
+    latencyMs: latencyMs === null ? null : Number(latencyMs),
+    sandboxType,
+    notes: String(notes || ''),
+    measuredAt,
+    ...(objective ? { objective } : {}),
+    ...(goal ? { goal } : {}),
+    ...(reason ? { reason } : {}),
+    ...(Array.isArray(evidenceRefs) && evidenceRefs.length ? { evidenceRefs: [...new Set([...(previous.evidenceRefs || []), ...evidenceRefs].filter((ref) => typeof ref === 'string' && ref.trim()).map((ref) => ref.trim()))] } : {}),
+    ...(evidence !== null ? { evidence } : {}),
+    history: [...(Array.isArray(previous.history) ? previous.history : []), {
+      ok: Boolean(ok), score: Number(score) || 0,
+      latencyMs: latencyMs === null ? null : Number(latencyMs),
+      sandboxType, notes: String(notes || ''), measuredAt,
+      ...(reason ? { reason } : {}),
+      ...(Array.isArray(evidenceRefs) && evidenceRefs.length ? { evidenceRefs } : {}),
+      ...(evidence !== null ? { evidence } : {})
+    }]
   }
+  return { ...caseRecord, findings: { ...(caseRecord.findings || {}), [optionId]: finding } }
 }
 
 /**

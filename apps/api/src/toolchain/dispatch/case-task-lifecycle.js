@@ -64,37 +64,76 @@ function normalizeOptions(options = []) {
       : { id: String(opt.id || `opt-${idx + 1}`), label: String(opt.label || opt.id || `opt-${idx + 1}`), ...opt }))
 }
 
+function normalizeOptionalText(value, field, maxLength = 4000) {
+  if (value === undefined || value === null || value === '') return null
+  if (typeof value !== 'string' || value.length > maxLength || value.includes('\u0000')) {
+    throw new TypeError(`work_${field}_invalid`)
+  }
+  return value.normalize('NFC').trim() || null
+}
+
+function normalizeTextList(value, field, maxItems = 100) {
+  if (value === undefined || value === null) return []
+  if (!Array.isArray(value) || value.length > maxItems) throw new TypeError(`work_${field}_invalid`)
+  return [...new Set(value.map((entry) => normalizeOptionalText(entry, field, 2000)).filter(Boolean))]
+}
+
+function workMetadata(fields = {}) {
+  const sourceIntent = fields.intent && typeof fields.intent === 'object' && !Array.isArray(fields.intent)
+    ? fields.intent
+    : {}
+  const intent = {}
+  for (const key of ['objective', 'goal', 'reason']) {
+    const value = normalizeOptionalText(fields[key] ?? sourceIntent[key], key)
+    if (value) intent[key] = value
+  }
+  const out = {}
+  if (Object.keys(intent).length) out.intent = intent
+  for (const key of ['evidenceRefs', 'acceptanceCriteria', 'constraints', 'assumptions', 'scope']) {
+    const values = normalizeTextList(fields[key], key)
+    if (values.length) out[key] = values
+  }
+  if (fields.evidence !== undefined && fields.evidence !== null) out.evidence = fields.evidence
+  if (fields.provenance !== undefined && fields.provenance !== null) out.provenance = fields.provenance
+  return out
+}
+
+function withWorkMetadata(record, fields = {}) {
+  const metadata = workMetadata(fields)
+  const next = { ...record }
+  if (metadata.intent) next.intent = { ...(record.intent || {}), ...metadata.intent }
+  for (const key of ['evidenceRefs', 'acceptanceCriteria', 'constraints', 'assumptions', 'scope']) {
+    if (metadata[key]) next[key] = [...new Set([...(record[key] || []), ...metadata[key]])]
+  }
+  if (metadata.evidence !== undefined) {
+    next.evidence = record.evidence && typeof record.evidence === 'object' && !Array.isArray(record.evidence)
+      && metadata.evidence && typeof metadata.evidence === 'object' && !Array.isArray(metadata.evidence)
+      ? { ...record.evidence, ...metadata.evidence }
+      : metadata.evidence
+  }
+  if (metadata.provenance !== undefined) next.provenance = { ...(record.provenance || {}), ...metadata.provenance }
+  return next
+}
+
 /**
  * Canonical entry point for creating a `case` (> 1 options) or `task` (<= 1 option).
  * Resolves the REG-LATTICE-001 naming collision: "work-item" is reserved for the
  * scheduled, slot-bound tier (`schemas/work-item.schema.json` / `registry-lattice.js`).
  */
-export function createCaseOrTask({ id, title, options = [], priority = 'P2', costTier = 'daily' }) {
+export function createCaseOrTask({ id, title, options = [], priority = 'P2', costTier = 'daily', ...metadata }) {
   const normalized = normalizeOptions(options)
-  if (normalized.length > 1) {
-    return {
-      id,
-      title,
-      kind: 'case',
-      state: 'open_case',
-      priority,
-      costTier,
-      options: normalized,
-      selectedOption: null,
-      history: [{ event: 'created_as_case', optionCount: normalized.length, at: nowIso() }]
-    }
-  }
-  return {
-    id,
-    title,
-    kind: 'task',
-    state: 'queued',
-    priority,
-    costTier,
-    options: normalized,
-    selectedOption: normalized[0] || null,
-    history: [{ event: 'created_as_task', optionCount: normalized.length, at: nowIso() }]
-  }
+  const record = normalized.length > 1
+    ? {
+        id, title, kind: 'case', state: 'open_case', priority, costTier,
+        options: normalized, selectedOption: null,
+        history: [{ event: 'created_as_case', optionCount: normalized.length, at: nowIso() }]
+      }
+    : {
+        id, title, kind: 'task', state: 'queued', priority, costTier,
+        options: normalized, selectedOption: normalized[0] || null,
+        history: [{ event: 'created_as_task', optionCount: normalized.length, at: nowIso() }]
+      }
+  return withWorkMetadata(record, metadata)
 }
 
 /**
@@ -103,7 +142,7 @@ export function createCaseOrTask({ id, title, options = [], priority = 'P2', cos
  */
 export const createWorkItem = createCaseOrTask
 
-export function promoteCaseToTask(item, optionId, { reason = null, permissionClass = null, scope = null } = {}) {
+export function promoteCaseToTask(item, optionId, { reason = null, permissionClass = null, scope = null, objective, goal, evidenceRefs, evidence, acceptanceCriteria, constraints, assumptions } = {}) {
   if (item?.kind !== 'case') {
     throw new Error(`cannot_promote_non_case:${item?.id}:${item?.kind}`)
   }
@@ -124,10 +163,11 @@ export function promoteCaseToTask(item, optionId, { reason = null, permissionCla
     ...(scoped.length > 0 ? { scope: scoped } : {}),
     history: [...(item.history || []), { event: 'promoted_to_task', optionId: chosen.id, reason, at: nowIso() }]
   }
-  return { ...next, contentHash: canonicalContentHash(next) }
+  const enriched = withWorkMetadata(next, { reason, objective, goal, evidenceRefs, evidence, acceptanceCriteria, constraints, assumptions, scope })
+  return { ...enriched, contentHash: canonicalContentHash(enriched) }
 }
 
-export function demoteTaskToCase(item, newOptions, { reason = null } = {}) {
+export function demoteTaskToCase(item, newOptions, { reason = null, objective, goal, evidenceRefs, evidence, acceptanceCriteria, constraints, assumptions } = {}) {
   if (item?.kind !== 'task') {
     throw new Error(`cannot_demote_non_task:${item?.id}:${item?.kind}`)
   }
@@ -135,7 +175,7 @@ export function demoteTaskToCase(item, newOptions, { reason = null } = {}) {
   if (normalized.length < 2) {
     throw new Error(`demote_requires_multiple_options:${item.id}:${normalized.length}`)
   }
-  return {
+  const next = {
     ...item,
     kind: 'case',
     state: 'open_case',
@@ -143,6 +183,7 @@ export function demoteTaskToCase(item, newOptions, { reason = null } = {}) {
     selectedOption: null,
     history: [...(item.history || []), { event: 'demoted_to_case', optionCount: normalized.length, reason, at: nowIso() }]
   }
+  return withWorkMetadata(next, { reason, objective, goal, evidenceRefs, evidence, acceptanceCriteria, constraints, assumptions })
 }
 
 /**
@@ -151,7 +192,7 @@ export function demoteTaskToCase(item, newOptions, { reason = null } = {}) {
  * - 1 option   -> `task` (state: `queued`)
  * - >1 options -> `case` (state: `open_case`)
  */
-export function createTrioItem({ id, title, options = [], priority = 'P2', costTier = 'daily', evidence = null, origin = 'system' }) {
+export function createTrioItem({ id, title, options = [], priority = 'P2', costTier = 'daily', evidence = null, origin = 'system', ...metadata }) {
   const normalized = normalizeOptions(options)
   if (normalized.length === 0) {
     const safeOrigin = DISCOVERY_ORIGINS.includes(origin) ? origin : 'system'
@@ -168,12 +209,13 @@ export function createTrioItem({ id, title, options = [], priority = 'P2', costT
       evidence,
       history: [{ event: 'created_as_discovery', origin: safeOrigin, optionCount: 0, at: nowIso() }]
     }
-    return { ...record, contentHash: canonicalContentHash(record) }
+    const enriched = withWorkMetadata(record, { ...metadata, evidence })
+    return { ...enriched, contentHash: canonicalContentHash(enriched) }
   }
-  return createCaseOrTask({ id, title, options: normalized, priority, costTier })
+  return createCaseOrTask({ id, title, options: normalized, priority, costTier, evidence, ...metadata })
 }
 
-export function promoteDiscoveryToTask(item, option, { reason = null, permissionClass = null, scope = null } = {}) {
+export function promoteDiscoveryToTask(item, option, { reason = null, permissionClass = null, scope = null, objective, goal, evidenceRefs, evidence, acceptanceCriteria, constraints, assumptions } = {}) {
   if (item?.kind !== 'discovery') {
     throw new Error(`cannot_promote_non_discovery:${item?.id}:${item?.kind}`)
   }
@@ -196,10 +238,11 @@ export function promoteDiscoveryToTask(item, option, { reason = null, permission
     ...(scoped.length > 0 ? { scope: scoped } : {}),
     history: [...(item.history || []), { event: 'promoted_discovery_to_task', optionId: chosen.id, reason, at: nowIso() }]
   }
-  return { ...next, contentHash: canonicalContentHash(next) }
+  const enriched = withWorkMetadata(next, { reason, objective, goal, evidenceRefs, evidence, acceptanceCriteria, constraints, assumptions, scope })
+  return { ...enriched, contentHash: canonicalContentHash(enriched) }
 }
 
-export function promoteDiscoveryToCase(item, newOptions, { reason = null } = {}) {
+export function promoteDiscoveryToCase(item, newOptions, { reason = null, objective, goal, evidenceRefs, evidence, acceptanceCriteria, constraints, assumptions } = {}) {
   if (item?.kind !== 'discovery') {
     throw new Error(`cannot_promote_non_discovery:${item?.id}:${item?.kind}`)
   }
@@ -207,7 +250,7 @@ export function promoteDiscoveryToCase(item, newOptions, { reason = null } = {})
   if (normalized.length < 2) {
     throw new Error(`promote_discovery_to_case_requires_multiple_options:${item.id}:${normalized.length}`)
   }
-  return {
+  const next = {
     ...item,
     kind: 'case',
     state: 'open_case',
@@ -216,13 +259,14 @@ export function promoteDiscoveryToCase(item, newOptions, { reason = null } = {})
     selectedOption: null,
     history: [...(item.history || []), { event: 'promoted_discovery_to_case', optionCount: normalized.length, reason, at: nowIso() }]
   }
+  return withWorkMetadata(next, { reason, objective, goal, evidenceRefs, evidence, acceptanceCriteria, constraints, assumptions })
 }
 
-export function demoteTaskToDiscovery(item, { reason = null } = {}) {
+export function demoteTaskToDiscovery(item, { reason = null, objective, goal, evidenceRefs, evidence, acceptanceCriteria, constraints, assumptions } = {}) {
   if (item?.kind !== 'task') {
     throw new Error(`cannot_demote_non_task:${item?.id}:${item?.kind}`)
   }
-  return {
+  const next = {
     ...item,
     kind: 'discovery',
     state: 'open_discovery',
@@ -230,13 +274,14 @@ export function demoteTaskToDiscovery(item, { reason = null } = {}) {
     selectedOption: null,
     history: [...(item.history || []), { event: 'demoted_task_to_discovery', reason, at: nowIso() }]
   }
+  return withWorkMetadata(next, { reason, objective, goal, evidenceRefs, evidence, acceptanceCriteria, constraints, assumptions })
 }
 
-export function demoteCaseToDiscovery(item, { reason = null } = {}) {
+export function demoteCaseToDiscovery(item, { reason = null, objective, goal, evidenceRefs, evidence, acceptanceCriteria, constraints, assumptions } = {}) {
   if (item?.kind !== 'case') {
     throw new Error(`cannot_demote_non_case:${item?.id}:${item?.kind}`)
   }
-  return {
+  const next = {
     ...item,
     kind: 'discovery',
     state: 'open_discovery',
@@ -244,6 +289,7 @@ export function demoteCaseToDiscovery(item, { reason = null } = {}) {
     selectedOption: null,
     history: [...(item.history || []), { event: 'demoted_case_to_discovery', reason, at: nowIso() }]
   }
+  return withWorkMetadata(next, { reason, objective, goal, evidenceRefs, evidence, acceptanceCriteria, constraints, assumptions })
 }
 
 const TERMINAL_DISCOVERY_STATES = new Set(['rejected', 'superseded'])

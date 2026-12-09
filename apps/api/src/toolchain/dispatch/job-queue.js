@@ -175,7 +175,17 @@ export function createTask(dir, {
   summary = undefined,
   options = undefined,
   governanceOnly = undefined,
-  executionAuthorized = undefined
+  executionAuthorized = undefined,
+  objective = null,
+  goal = null,
+  reason = null,
+  evidence = null,
+  evidenceRefs = [],
+  provenance = null,
+  acceptanceCriteria = [],
+  constraints = [],
+  assumptions = [],
+  scope = []
 }) {
   if (!VALID_STATES.has(state)) throw new Error(`queue_state_invalid:${state}`)
   const task = {
@@ -197,6 +207,20 @@ export function createTask(dir, {
     ...(Array.isArray(options) ? { options } : {}),
     ...(typeof governanceOnly === 'boolean' ? { governanceOnly } : {}),
     ...(typeof executionAuthorized === 'boolean' ? { executionAuthorized } : {}),
+    ...((typeof objective === 'string' && objective.trim()) || (typeof goal === 'string' && goal.trim()) || (typeof reason === 'string' && reason.trim())
+      ? { intent: {
+          ...(typeof objective === 'string' && objective.trim() ? { objective: objective.trim() } : {}),
+          ...(typeof goal === 'string' && goal.trim() ? { goal: goal.trim() } : {}),
+          ...(typeof reason === 'string' && reason.trim() ? { reason: reason.trim() } : {})
+        } }
+      : {}),
+    ...(evidence !== null ? { evidence } : {}),
+    ...(provenance && typeof provenance === 'object' ? { provenance } : {}),
+    ...(Array.isArray(evidenceRefs) && evidenceRefs.length ? { evidenceRefs: [...new Set(evidenceRefs.filter((v) => typeof v === 'string' && v.trim()).map((v) => v.trim()))] } : {}),
+    ...(Array.isArray(acceptanceCriteria) && acceptanceCriteria.length ? { acceptanceCriteria } : {}),
+    ...(Array.isArray(constraints) && constraints.length ? { constraints } : {}),
+    ...(Array.isArray(assumptions) && assumptions.length ? { assumptions } : {}),
+    ...(Array.isArray(scope) && scope.length ? { scope } : {}),
     jobs: jobs.map((j, i) => ({
       id: j.id ?? `j${i + 1}`,
       type: j.type,

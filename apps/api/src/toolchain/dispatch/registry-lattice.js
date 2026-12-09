@@ -104,13 +104,20 @@ export function promoteCaseToTaskRecord(item, optionId, ctx = {}) {
   return promoteCaseToTask(item, optionId, {
     reason: ctx.reason || null,
     permissionClass: ctx.permissionClass ?? null,
-    scope: ctx.scope ?? null
+    scope: ctx.scope ?? null,
+    objective: ctx.objective,
+    goal: ctx.goal,
+    evidenceRefs: ctx.evidenceRefs,
+    evidence: ctx.evidence,
+    acceptanceCriteria: ctx.acceptanceCriteria,
+    constraints: ctx.constraints,
+    assumptions: ctx.assumptions
   })
 }
 
 /** task -> case: the work resolved to two or more viable options. Owned by SP-009. */
 export function demoteTaskToCaseRecord(item, newOptions, ctx = {}) {
-  return demoteTaskToCase(item, newOptions, { reason: ctx.reason || null })
+  return demoteTaskToCase(item, newOptions, { reason: ctx.reason || null, objective: ctx.objective, goal: ctx.goal, evidenceRefs: ctx.evidenceRefs, evidence: ctx.evidence, acceptanceCriteria: ctx.acceptanceCriteria, constraints: ctx.constraints, assumptions: ctx.assumptions })
 }
 
 /** discovery -> task: single clear option identified. Owned by SP-009. */
@@ -118,23 +125,30 @@ export function promoteDiscoveryToTaskRecord(item, option, ctx = {}) {
   return promoteDiscoveryToTask(item, option, {
     reason: ctx.reason || null,
     permissionClass: ctx.permissionClass ?? null,
-    scope: ctx.scope ?? null
+    scope: ctx.scope ?? null,
+    objective: ctx.objective,
+    goal: ctx.goal,
+    evidenceRefs: ctx.evidenceRefs,
+    evidence: ctx.evidence,
+    acceptanceCriteria: ctx.acceptanceCriteria,
+    constraints: ctx.constraints,
+    assumptions: ctx.assumptions
   })
 }
 
 /** discovery -> case: multiple viable options identified. Owned by SP-009. */
 export function promoteDiscoveryToCaseRecord(item, newOptions, ctx = {}) {
-  return promoteDiscoveryToCase(item, newOptions, { reason: ctx.reason || null })
+  return promoteDiscoveryToCase(item, newOptions, { reason: ctx.reason || null, objective: ctx.objective, goal: ctx.goal, evidenceRefs: ctx.evidenceRefs, evidence: ctx.evidence, acceptanceCriteria: ctx.acceptanceCriteria, constraints: ctx.constraints, assumptions: ctx.assumptions })
 }
 
 /** task -> discovery: root cause or single option invalidated. Owned by SP-009. */
 export function demoteTaskToDiscoveryRecord(item, ctx = {}) {
-  return demoteTaskToDiscovery(item, { reason: ctx.reason || null })
+  return demoteTaskToDiscovery(item, { reason: ctx.reason || null, objective: ctx.objective, goal: ctx.goal, evidenceRefs: ctx.evidenceRefs, evidence: ctx.evidence, acceptanceCriteria: ctx.acceptanceCriteria, constraints: ctx.constraints, assumptions: ctx.assumptions })
 }
 
 /** case -> discovery: all case options rejected or inconclusive. Owned by SP-009. */
 export function demoteCaseToDiscoveryRecord(item, ctx = {}) {
-  return demoteCaseToDiscovery(item, { reason: ctx.reason || null })
+  return demoteCaseToDiscovery(item, { reason: ctx.reason || null, objective: ctx.objective, goal: ctx.goal, evidenceRefs: ctx.evidenceRefs, evidence: ctx.evidence, acceptanceCriteria: ctx.acceptanceCriteria, constraints: ctx.constraints, assumptions: ctx.assumptions })
 }
 
 function defaultJobPlan() {

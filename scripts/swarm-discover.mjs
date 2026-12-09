@@ -234,7 +234,18 @@ export function parseSeedPayload(parsed) {
         source: 'relay_discover',
         options: Array.isArray(w.options) && w.options.length > 1
           ? w.options.map((o, idx) => (typeof o === 'object' && o ? o : { id: `opt-${idx + 1}`, label: String(o) }))
-          : []
+          : [],
+        objective: w.objective,
+        goal: w.goal,
+        reason: w.reason,
+        intent: w.intent,
+        evidence: w.evidence,
+        evidenceRefs: w.evidenceRefs,
+        acceptanceCriteria: w.acceptanceCriteria,
+        constraints: w.constraints,
+        assumptions: w.assumptions,
+        scope: w.scope,
+        provenance: w.provenance
       })
     }
   }
@@ -247,7 +258,18 @@ export function parseSeedPayload(parsed) {
         priority: c.priority || 'P2',
         costTier: c.costTier || 'local',
         source: 'relay_discover_case',
-        options: Array.isArray(c.options) ? c.options : []
+        options: Array.isArray(c.options) ? c.options : [],
+        objective: c.objective,
+        goal: c.goal,
+        reason: c.reason,
+        intent: c.intent,
+        evidence: c.evidence,
+        evidenceRefs: c.evidenceRefs,
+        acceptanceCriteria: c.acceptanceCriteria,
+        constraints: c.constraints,
+        assumptions: c.assumptions,
+        scope: c.scope,
+        provenance: c.provenance
       })
     }
   }
@@ -450,6 +472,37 @@ export function discoverCandidates({
       } catch { /* skip unreadable source */ }
     }
 
+    // $0 regression detector: every spawned daily-burn CLI and every explicit T1
+    // core CLI path must record a centralized exit handoff for exhausted sessions.
+    const agentsEvergreenPath = join(scanDir, "src", "evergreen.py")
+    const agentsCorePath = join(scanDir, "src", "core.py")
+    if (existsSync(agentsEvergreenPath) && existsSync(agentsCorePath)) {
+      try {
+        const evergreenSource = readFileSync(agentsEvergreenPath, "utf8")
+        const coreSource = readFileSync(agentsCorePath, "utf8")
+        const burnExecutor = evergreenSource.match(/def execute_daily_burn\([\s\S]*?(?=\ndef |\nif __name__|$)/)?.[0] || ""
+        const sessionRunner = coreSource.match(/def _make_t1_session_runner\([\s\S]*?(?=\ndef |\nif __name__|$)/)?.[0] || ""
+        const diffReviewer = coreSource.match(/def _make_t1_reviewer\([\s\S]*?(?=\ndef |\nif __name__|$)/)?.[0] || ""
+        const missingHandoff = !/wrapped_worker_cli\.py/.test(burnExecutor)
+          || !/_run_recorded_cli\(/.test(sessionRunner)
+          || !/_run_recorded_cli\(/.test(diffReviewer)
+        if (missingHandoff) {
+          candidates.push({
+            taskId: `disc-${prefix}cli-session-handoff-bypass`,
+            kind: "discovery",
+            state: "open_discovery",
+            options: [],
+            source: "central_session_handoff_detector",
+            priority: "P1",
+            blocker: false,
+            costTier: "local",
+            summary: `${repoTag}A live CLI worker path bypasses centralized session handoff/indexing; quota failures may be unavailable to query`.slice(0, 160),
+            jobs: [{ type: "plan" }, { type: "build" }, { type: "review" }]
+          })
+        }
+      } catch { /* skip unreadable source */ }
+    }
+
     // GitHub Issues discovery (opt-out via githubIssues: false). Fails closed to
     // an empty list, so non-GitHub repos add nothing.
     if (githubIssues !== false) {
@@ -483,13 +536,16 @@ export function discoverCandidates({
 
   for (const s of seedTasks) {
     if (!s?.taskId) continue
-    const workItem = createWorkItem({
-      id: String(s.taskId),
-      title: s.summary || s.taskId,
-      options: s.options || [],
-      priority: s.priority || 'P2',
-      costTier: s.costTier || 'daily'
-    })
+    const options = Array.isArray(s.options) ? s.options : []
+    const workItem = options.length === 0
+      ? { id: String(s.taskId), title: s.summary || s.taskId, kind: 'discovery', state: 'open_discovery', options: [], priority: s.priority || 'P2', costTier: s.costTier || 'daily' }
+      : createWorkItem({
+          id: String(s.taskId),
+          title: s.summary || s.taskId,
+          options,
+          priority: s.priority || 'P2',
+          costTier: s.costTier || 'daily'
+        })
     candidates.push({
       taskId: workItem.id,
       kind: workItem.kind,
@@ -501,6 +557,17 @@ export function discoverCandidates({
       unblocksCount: Number(s.unblocksCount || 0),
       costTier: workItem.costTier,
       summary: workItem.title,
+      objective: s.objective,
+      goal: s.goal,
+      reason: s.reason,
+      intent: s.intent,
+      evidence: s.evidence,
+      evidenceRefs: s.evidenceRefs,
+      acceptanceCriteria: s.acceptanceCriteria,
+      constraints: s.constraints,
+      assumptions: s.assumptions,
+      scope: s.scope,
+      provenance: s.provenance,
       jobs: Array.isArray(s.jobs) && s.jobs.length ? s.jobs : [{ type: 'plan' }, { type: 'build' }, { type: 'review' }]
     })
   }
@@ -590,7 +657,18 @@ export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, cas
           options: [],
           selectedOption: null,
           source: c.source || 'discover',
-          evidenceFingerprint: fp || null
+          evidenceFingerprint: fp || null,
+          intent: c.intent,
+          objective: c.objective,
+          goal: c.goal,
+          reason: c.reason,
+          evidence: c.evidence,
+          evidenceRefs: c.evidenceRefs,
+          acceptanceCriteria: c.acceptanceCriteria,
+          constraints: c.constraints,
+          assumptions: c.assumptions,
+          scope: c.scope,
+          provenance: c.provenance
         })
       }
       discoveries.push(c.taskId)
@@ -610,7 +688,18 @@ export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, cas
           priority: c.priority,
           costTier: c.costTier,
           options: c.options || [],
-          selectedOption: null
+          selectedOption: null,
+          intent: c.intent,
+          objective: c.objective,
+          goal: c.goal,
+          reason: c.reason,
+          evidence: c.evidence,
+          evidenceRefs: c.evidenceRefs,
+          acceptanceCriteria: c.acceptanceCriteria,
+          constraints: c.constraints,
+          assumptions: c.assumptions,
+          scope: c.scope,
+          provenance: c.provenance
         })
       }
       cases.push(c.taskId)
@@ -630,7 +719,18 @@ export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, cas
         source: c.source,
         summary: c.summary,
         options: c.options,
-        jobs: c.jobs
+        jobs: c.jobs,
+        objective: c.objective,
+        goal: c.goal,
+        reason: c.reason,
+        intent: c.intent,
+        evidence: c.evidence,
+        evidenceRefs: c.evidenceRefs,
+        acceptanceCriteria: c.acceptanceCriteria,
+        constraints: c.constraints,
+        assumptions: c.assumptions,
+        scope: c.scope,
+        provenance: c.provenance
       })
     }
     created.push(c.taskId)
