@@ -12,6 +12,7 @@ import {
   checkPoolFiveHourAdmission,
   evaluateOvernightGuard,
   evaluateChildExit,
+  evaluateDiscoveryChild,
   killSwitchPath,
   FIVE_HOURS_MS
 } from '../../src/toolchain/dispatch/overnight-supervisor.js'
@@ -145,6 +146,17 @@ test('evaluateChildExit treats exit-0 children with ok:false or deferred/failed 
   // unparseable stdout falls back to exit-code-only evaluation
   assert.deepStrictEqual(evaluateChildExit({ status: 0, stdout: 'not json' }), { ok: true, childJson: null })
   assert.strictEqual(evaluateChildExit({ status: 3, stdout: '' }).ok, false)
+})
+
+test('evaluateDiscoveryChild fails closed on child, JSON, and report failures', () => {
+  const okReport = { ok: true, candidateCount: 3 }
+  assert.deepEqual(evaluateDiscoveryChild({ status: 0, stdout: JSON.stringify(okReport) }), {
+    ok: true, report: okReport, reason: null
+  })
+  assert.equal(evaluateDiscoveryChild({ status: 1, stderr: 'scanner failed' }).reason, 'scanner failed')
+  assert.equal(evaluateDiscoveryChild({ status: 0, stdout: 'not-json' }).reason, 'discovery_report_invalid')
+  assert.equal(evaluateDiscoveryChild({ status: 0, stdout: JSON.stringify({ ok: false }) }).ok, false)
+  assert.equal(evaluateDiscoveryChild({ status: null }).reason, 'discovery_child_terminated')
 })
 
 test('gracefulStop atomically writes durable STOP_SWARM metadata and reconcileResume clears it explicitly', async () => {

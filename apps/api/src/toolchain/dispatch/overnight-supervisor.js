@@ -550,6 +550,25 @@ export function evaluateChildExit(res) {
   return { ok, childJson }
 }
 
+/** Fail closed when the bounded discovery subprocess exits badly or emits no valid success report. */
+export function evaluateDiscoveryChild(res = {}) {
+  let report = null
+  try { report = JSON.parse(String(res.stdout || '').trim()) } catch { /* reported below */ }
+  const detail = String(res.stderr || '').trim().slice(-500)
+  if (res.error || res.status !== 0 || report?.ok !== true) {
+    return {
+      ok: false,
+      report,
+      reason: res.error?.message || detail || (res.status === null
+        ? 'discovery_child_terminated'
+        : res.status !== 0
+          ? `discovery_exit_${res.status}`
+          : report === null ? 'discovery_report_invalid' : 'discovery_report_not_ok')
+    }
+  }
+  return { ok: true, report, reason: null }
+}
+
 /**
  * Inspect structured JSON stdout from `swarm-run` for gate-level execution failures
  * (e.g., `errorClass: "execution_failed"`, `verdict: "REJECT"`, or non-zero exit status)

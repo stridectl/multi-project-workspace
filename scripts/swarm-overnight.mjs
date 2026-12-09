@@ -21,6 +21,7 @@ import { readQueue, selectNextTask, queueStats } from '../apps/api/src/toolchain
 import {
   evaluateOvernightGuard,
   evaluateChildExit,
+  evaluateDiscoveryChild,
   checkPoolFiveHourAdmission,
   recordPoolCall,
   resolveTaskQuotaPool,
@@ -234,11 +235,18 @@ while (true) {
   if (!nextTask && opts.autoDiscover) {
     const discoverCli = resolve(new URL('./swarm-discover.mjs', import.meta.url).pathname)
     const repoDir = resolve(new URL('..', import.meta.url).pathname)
-    spawnSync(
+    const discoveryRun = spawnSync(
       process.execPath,
       [discoverCli, '--mode', 'rediscover', '--repo', repoDir, '--queue-dir', opts.queueDir, '--case-dir', opts.caseDir, ...(opts.execute ? ['--apply'] : ['--dry-run']), '--json'],
       { cwd: repoDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000 }
     )
+    const checkedDiscovery = evaluateDiscoveryChild(discoveryRun)
+    if (!checkedDiscovery.ok) {
+      ticks.push({ tick: ticks.length + 1, status: 'discovery_failed', reason: checkedDiscovery.reason })
+      consecutiveFailures++
+      stopReason = 'discovery_failed'
+      break
+    }
     tasks = readQueue(opts.queueDir)
     nextTask = selectNextTask(tasks)
   }
@@ -420,8 +428,9 @@ if (opts.fullCycle && opts.execute) {
   if (mRes.status !== 0) fullCyclePhases.measure = { ...(fullCyclePhases.measure || {}), exitCode: mRes.status }
 }
 
+const discoveryFailed = stopReason === 'discovery_failed'
 const report = {
-  ok: true,
+  ok: !discoveryFailed,
   mode: opts.execute ? 'execute' : 'dry-run',
   stopReason,
   ticksExecuted: ticks.length,
@@ -440,3 +449,4 @@ const report = {
 const reportPath = writeOvernightReport(opts.stateDir, report)
 const output = { ...report, reportPath }
 process.stdout.write(opts.json ? `${JSON.stringify(output, null, 2)}\n` : `overnight (${report.mode}): ${stopReason} after ${ticks.length} tick(s) -> ${reportPath}\n`)
+if (discoveryFailed) process.exitCode = 1
