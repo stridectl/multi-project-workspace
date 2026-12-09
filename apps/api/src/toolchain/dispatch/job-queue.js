@@ -237,6 +237,34 @@ export function createTask(dir, {
   return writeTask(dir, task)
 }
 
+/** Create or recover the single queued task implied by an external closeout. */
+export function ensureExternalCloseoutFollowUp(dir, sourceTask) {
+  const suggestion = sourceTask?.externalCompletion?.nextStepSuggestion
+  const sourceTaskId = sourceTask?.taskId
+  if (typeof sourceTaskId !== 'string' || !sourceTaskId.trim()) {
+    throw new Error('external_closeout_follow_up_source_required')
+  }
+  if (typeof suggestion !== 'string' || !suggestion.trim()) {
+    throw new Error('external_closeout_follow_up_suggestion_required')
+  }
+  const digest = createHash('sha256').update(`${sourceTaskId}\0${suggestion.trim()}`).digest('hex').slice(0, 12)
+  const taskId = `followup-${digest}`
+  const existing = readTask(dir, taskId)
+  if (existing) return { task: existing, created: false }
+  const task = createTask(dir, {
+    taskId,
+    jobs: [{ type: 'plan' }],
+    state: 'queued',
+    priority: sourceTask.priority || 'P2',
+    costTier: sourceTask.costTier || 'daily',
+    source: `external-closeout:${sourceTaskId}`,
+    summary: suggestion.trim(),
+    objective: suggestion.trim(),
+    provenance: { parentTaskId: sourceTaskId, closeoutCompletedAt: sourceTask.externalCompletion.completedAt }
+  })
+  return { task, created: true }
+}
+
 /** True when an earlier prerequisite job failed and no pending `replan` recovery job exists. */
 function hasFailedPrerequisite(task) {
   if (!task || TERMINAL_STATES.has(task.state) || !Array.isArray(task.jobs)) return false

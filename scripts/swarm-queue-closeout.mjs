@@ -12,7 +12,7 @@
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { statePaths } from './swarm-state-paths.mjs'
-import { closeTaskExternally } from '../apps/api/src/toolchain/dispatch/job-queue.js'
+import { closeTaskExternally, ensureExternalCloseoutFollowUp } from '../apps/api/src/toolchain/dispatch/job-queue.js'
 import { acquireOrchestratorLock, releaseOrchestratorLock } from './swarm-orchestrator-lock.mjs'
 import { entrypointAuthorizationGate } from '../apps/api/src/toolchain/dispatch/auth-authority.js'
 
@@ -158,6 +158,9 @@ try {
     expectedRevision,
     apply: true
   })
+  const followUp = ensureExternalCloseoutFollowUp(queueDir, res.task)
+  res.followUpTask = followUp.task
+  res.followUpCreated = followUp.created
   releaseLease()
   emit(res, 0)
 } catch (err) {

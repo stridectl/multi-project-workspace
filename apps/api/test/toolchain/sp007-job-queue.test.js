@@ -24,6 +24,7 @@ import {
   applyVerdict,
   queueStats,
   closeTaskExternally,
+  ensureExternalCloseoutFollowUp,
   classifyTaskLifecycle,
   applyPlanReviewVerdict,
   parkTask,
@@ -564,8 +565,14 @@ test('closeTaskExternally defaults to dry-run, preserves job history, enforces C
     assert.equal(saved.jobs[2].status, 'skipped')
     assert.equal(saved.jobs[2].reason, 'completed_externally')
 
-    // Excluded from automatic selection
-    assert.equal(selectNextTask(readQueue(dir)), null)
+    const followUp = ensureExternalCloseoutFollowUp(dir, saved)
+    assert.equal(followUp.created, true)
+    assert.equal(followUp.task.summary, 'Run the review job next.')
+    assert.equal(followUp.task.jobs[0].type, 'plan')
+    assert.equal(followUp.task.provenance.parentTaskId, 'T-EXT-1')
+
+    // The source is excluded; its deterministic follow-up is actionable.
+    assert.equal(selectNextTask(readQueue(dir)).taskId, followUp.task.taskId)
 
     // Idempotent repeat does not bump revision
     const repeat = closeTaskExternally(dir, 'T-EXT-1', {
@@ -578,6 +585,9 @@ test('closeTaskExternally defaults to dry-run, preserves job history, enforces C
     assert.equal(repeat.idempotent, true)
     assert.equal(repeat.applied, false)
     assert.equal(readTask(dir, 'T-EXT-1').queue.revision, 2)
+    const recoveredFollowUp = ensureExternalCloseoutFollowUp(dir, repeat.task)
+    assert.equal(recoveredFollowUp.created, false)
+    assert.equal(recoveredFollowUp.task.taskId, followUp.task.taskId)
 
     // Fail-closed validations
     assert.throws(() => closeTaskExternally(dir, 'MISSING', { evidence: 'ok', nextStepSuggestion: 'Review follow-up.', apply: true }), /queue_task_not_found/)
@@ -665,9 +675,23 @@ test('swarm-queue-closeout CLI is dry-run by default, fails closed on orchestrat
     const applyOut = JSON.parse(applyRes.stdout)
     assert.equal(applyOut.applied, true)
     assert.equal(applyOut.task.externalCompletion.nextStepSuggestion, 'Run the normal queue tick for the next task.')
+    assert.equal(applyOut.followUpCreated, true)
+    assert.equal(applyOut.followUpTask.summary, 'Run the normal queue tick for the next task.')
+    assert.equal(applyOut.followUpTask.jobs[0].type, 'plan')
     assert.equal(readTask(dir, 'T-CLI-1').state, 'done')
     assert.equal(readTask(dir, 'T-CLI-1').jobs[0].status, 'skipped')
     assert.equal(readOrchestratorLock(lockFile), null)
+
+    const retryRes = spawnSync(process.execPath, [
+      CLOSEOUT_CLI, '--queue-dir', dir, '--state-dir', dir,
+      '--task-id', 'T-CLI-1', '--evidence', 'applied cleanly',
+      '--next-step-suggestion', 'Run the normal queue tick for the next task.', '--apply', '--json'
+    ], { cwd: REPO, encoding: 'utf8' })
+    assert.equal(retryRes.status, 0, retryRes.stderr)
+    const retryOut = JSON.parse(retryRes.stdout)
+    assert.equal(retryOut.idempotent, true)
+    assert.equal(retryOut.followUpCreated, false)
+    assert.equal(retryOut.followUpTask.taskId, applyOut.followUpTask.taskId)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
