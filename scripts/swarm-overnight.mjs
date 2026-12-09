@@ -127,6 +127,8 @@ const handoffDelayMs = Number(process.env.SWARM_POOL_HANDOFF_MS ?? (opts.tickInt
 const maxDurationMs = opts.maxMinutes * 60 * 1000
 const ticks = []
 let consecutiveFailures = 0
+let discoveryRuns = 0
+let discoveryCompletedThisRun = false
 let stopReason = 'completed'
 const repoDir = resolve(new URL('..', import.meta.url).pathname)
 const reapedEntries = []
@@ -232,7 +234,7 @@ while (true) {
   reconcileStaleTasks()
   let tasks = readQueue(opts.queueDir)
   let nextTask = selectNextTask(tasks)
-  if (!nextTask && opts.autoDiscover) {
+  if (opts.autoDiscover && (!discoveryCompletedThisRun || !nextTask)) {
     const discoverCli = resolve(new URL('./swarm-discover.mjs', import.meta.url).pathname)
     const repoDir = resolve(new URL('..', import.meta.url).pathname)
     const discoveryRun = spawnSync(
@@ -240,6 +242,8 @@ while (true) {
       [discoverCli, '--mode', 'rediscover', '--repo', repoDir, '--queue-dir', opts.queueDir, '--case-dir', opts.caseDir, ...(opts.execute ? ['--apply'] : ['--dry-run']), '--json'],
       { cwd: repoDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000 }
     )
+    discoveryCompletedThisRun = true
+    discoveryRuns++
     const checkedDiscovery = evaluateDiscoveryChild(discoveryRun)
     if (!checkedDiscovery.ok) {
       ticks.push({ tick: ticks.length + 1, status: 'discovery_failed', reason: checkedDiscovery.reason })
@@ -436,6 +440,7 @@ const report = {
   ticksExecuted: ticks.length,
   consecutiveFailures,
   autoDiscover: opts.autoDiscover,
+  discoveryRuns,
   fullCycle: Boolean(opts.fullCycle),
   fullCyclePhases: Object.keys(fullCyclePhases).length ? fullCyclePhases : undefined,
   lessonSyncRan,

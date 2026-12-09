@@ -118,6 +118,7 @@ test('swarm-overnight.mjs supports --auto-discover and --lesson-sync in --dry-ru
     const stateDir = join(dir, 'state')
     const queueDir = join(dir, 'queue')
     const caseDir = join(dir, 'cases')
+    createTask(queueDir, { taskId: 't-auto-discover-start', priority: 'P1', costTier: 'local', jobs: [{ type: 'plan' }] })
     const out = execFileSync(
       process.execPath,
       [CLI_PATH, '--state-root', stateRoot, '--state-dir', stateDir, '--queue-dir', queueDir, '--case-dir', caseDir, '--auto-discover', '--lesson-sync', '--max-ticks', '1', '--dry-run', '--json'],
@@ -126,6 +127,7 @@ test('swarm-overnight.mjs supports --auto-discover and --lesson-sync in --dry-ru
     const parsed = JSON.parse(out)
     assert.strictEqual(parsed.ok, true)
     assert.strictEqual(parsed.autoDiscover, true)
+    assert.strictEqual(parsed.discoveryRuns, 1, 'discovery runs at startup even when work is already queued')
     assert.strictEqual(parsed.lessonSyncRan, true)
   } finally {
     rmSync(dir, { recursive: true, force: true })
