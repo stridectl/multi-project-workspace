@@ -1690,6 +1690,66 @@ export async function runRelay(argv) {
       findingsWritten,
       findingsFallback
     }
+    // Model telemetry + quota ledger are recorded before review/circuit-breaker
+    // gates can exit early. The primary report must survive every control-flow path.
+    // Model telemetry + quota ledger: one row per real CLI attempt against the pool used.
+    const windowTelemetry = {
+      primaryModel: rotation ? rotation.primaryModel : (choice.model || null),
+      attemptedModels: [],
+      answeredModel: null,
+      // #278: prompt size per attempt makes SIBLING_PROMPT_LIMITS measurable from reports.
+      promptChars: prompt.length,
+      // CACHE-C-314: per-window cache advisory (pool/model cache eligibility + TTL).
+      cacheAdvisory: cacheAdvisory({ pool: choice.pool || null, model: choice.model || null })
+    }
+    const recordAttempt = ({ model, status, exitCode = null, signal = null, error = null, res = null, usage = null }) => {
+      const attempt = { model: model ?? null, status, exitCode: exitCode ?? null, signal: res?.signal ?? signal ?? null }
+      if (error) attempt.error = String(error)
+      // CACHE-C-314: capture provider usage (incl. cached input tokens) when reported.
+      if (usage && typeof usage === 'object') attempt.usage = usage
+      if (res && (exitCode !== 0 || status !== 'ok')) {
+        // Record evidence unconditionally: even an unclassified failure must
+        // carry its tail, or the exit stays unmeasurable (the 20 hermes exit_2s
+        // had empty stderr and zero recorded evidence).
+        const failureClass = classifyFailure({ exitCode, stderr: res.stderr || '', stdout: res.stdout || '' })
+        if (failureClass) attempt.failureClass = failureClass
+        const tail = classifyFailureTail({ exitCode, stderr: res.stderr || '', stdout: res.stdout || '' })
+        if (tail) attempt.stderrTail = tail
+      }
+      windowTelemetry.attemptedModels.push(attempt)
+      if (choice.pool) {
+        recordPoolCall(stateDir, {
+          quotaPool: choice.pool,
+          taskId: `relay-w${assignment.window}`,
+          status,
+          primaryModel: windowTelemetry.primaryModel,
+          attemptedModels: windowTelemetry.attemptedModels.map((a) => ({ ...a })),
+          answeredModel: windowTelemetry.answeredModel,
+          lease: quotaLedgerLease()
+        })
+      }
+    }
+    const flushWindowReport = () => {
+      Object.assign(entry, windowTelemetry)
+      writeReport(assignment.reportPath, { ...entry, mode: plan.mode, noHardKill: true })
+    }
+    const primaryAttemptStatus = exitCode === 0
+      ? 'ok'
+      : res.error?.code === 'ENOENT'
+        ? 'missing_cli'
+        : `exit_${exitCode ?? 'null'}`
+    if (exitCode === 0) windowTelemetry.answeredModel = choice.model || null
+    recordAttempt({
+      model: choice.model,
+      status: primaryAttemptStatus,
+      exitCode,
+      signal: res.signal || null,
+      error: res.error ? String(res.error.code || res.error.message) : null,
+      res,
+      usage: attemptUsage(choice.sibling, res)
+    })
+    Object.assign(entry, windowTelemetry)
+
     // SWARM-BACKOFF-RING-001: update per-entity backoff from this window's outcome.
     // Reuse the relay's canonical success classifier so backoff stays consistent
     // with the summary verdict when new success statuses are introduced.
@@ -1833,51 +1893,7 @@ export async function runRelay(argv) {
     cumulativeDriftMs += windowDriftMs
     lastWindowDriftMs = windowDriftMs
 
-    // Model telemetry + quota ledger: one row per real CLI attempt against the pool used.
-    const windowTelemetry = {
-      primaryModel: rotation ? rotation.primaryModel : (choice.model || null),
-      attemptedModels: [],
-      answeredModel: null,
-      // #278: prompt size per attempt makes SIBLING_PROMPT_LIMITS measurable from reports.
-      promptChars: prompt.length,
-      // CACHE-C-314: per-window cache advisory (pool/model cache eligibility + TTL).
-      cacheAdvisory: cacheAdvisory({ pool: choice.pool || null, model: choice.model || null })
-    }
-    const recordAttempt = ({ model, status, exitCode = null, signal = null, error = null, res = null, usage = null }) => {
-      const attempt = { model: model ?? null, status, exitCode: exitCode ?? null, signal: res?.signal ?? signal ?? null }
-      if (error) attempt.error = String(error)
-      // CACHE-C-314: capture provider usage (incl. cached input tokens) when reported.
-      if (usage && typeof usage === 'object') attempt.usage = usage
-      if (res && (exitCode !== 0 || status !== 'ok')) {
-        // Record evidence unconditionally: even an unclassified failure must
-        // carry its tail, or the exit stays unmeasurable (the 20 hermes exit_2s
-        // had empty stderr and zero recorded evidence).
-        const failureClass = classifyFailure({ exitCode, stderr: res.stderr || '', stdout: res.stdout || '' })
-        if (failureClass) attempt.failureClass = failureClass
-        const tail = classifyFailureTail({ exitCode, stderr: res.stderr || '', stdout: res.stdout || '' })
-        if (tail) attempt.stderrTail = tail
-      }
-      windowTelemetry.attemptedModels.push(attempt)
-      if (choice.pool) {
-        recordPoolCall(stateDir, {
-          quotaPool: choice.pool,
-          taskId: `relay-w${assignment.window}`,
-          status,
-          primaryModel: windowTelemetry.primaryModel,
-          attemptedModels: windowTelemetry.attemptedModels.map((a) => ({ ...a })),
-          answeredModel: windowTelemetry.answeredModel,
-          lease: quotaLedgerLease()
-        })
-      }
-    }
-    const flushWindowReport = () => {
-      Object.assign(entry, windowTelemetry)
-      writeReport(assignment.reportPath, { ...entry, mode: plan.mode, noHardKill: true })
-    }
-
     if (exitCode === 0) {
-      windowTelemetry.answeredModel = choice.model || null
-      recordAttempt({ model: choice.model, status: 'ok', exitCode: 0, signal: res.signal || null, usage: attemptUsage(choice.sibling, res) })
       // SESS-C-315: capture the opencode session id so the next warm mutating
       // window for this slot can resume it (cache-friendly prefix continuity).
       if (choice.sibling === 'opencode') {
@@ -1896,21 +1912,10 @@ export async function runRelay(argv) {
       flushWindowReport()
     } else if (res.error && res.error.code === 'ENOENT') {
       // Missing CLI: account the skipped call once, then keep relaying.
-      recordAttempt({ model: choice.model, status: 'missing_cli', exitCode, signal: res.signal || null, error: res.error.code })
       flushWindowReport()
       continue
     } else {
-      // Failed primary attempt (CLI_OUTCOME_FAILED / non-zero exit).
-      recordAttempt({
-        model: choice.model,
-        status: `exit_${exitCode ?? 'null'}`,
-        exitCode,
-        signal: res.signal || null,
-        error: res.error ? String(res.error.code || res.error.message) : null,
-        res,
-        usage: attemptUsage(choice.sibling, res)
-      })
-
+      // Failed primary attempt is already present in the initial report/ledger.
       // Retry at most one alternate model within the same pool; other pools get their normal next turn.
       if (choice.sibling === 'gemini-api') {
         const altModel = rotation ? rotation.alternateModel : alternateModelForPrimary(choice.model)

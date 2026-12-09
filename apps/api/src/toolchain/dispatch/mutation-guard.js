@@ -5,7 +5,7 @@ import { safeGitArgs } from '../../gitSafe.js'
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 
 const UNRECOVERABLE_PATTERNS = [
@@ -436,6 +436,7 @@ export function snapshotRestorePoints(files = [], { repoDir = null, backupRoot =
   for (const rel of files) {
     const abs = resolve(root, String(rel))
     if (!existsSync(abs)) continue
+    if (!lstatSync(abs).isFile()) continue
     const bak = createRecoveryBackup(abs, { backupDir: bdir, maxBackupsPerFile: 1 })
     out.push({ file: String(rel), backupPath: bak.backupPath, sha256: bak.sha256 })
   }

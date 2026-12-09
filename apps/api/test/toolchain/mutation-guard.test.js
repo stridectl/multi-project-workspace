@@ -196,10 +196,11 @@ test('checkpointPassingDiff enforces fresh ACCEPT gate provenance; snapshotResto
     git('config', 'user.email', 't@t')
     git('config', 'user.name', 't')
     writeFileSync(join(dir, 'a.txt'), 'base\n')
+    mkdirSync(join(dir, 'nested'))
     git('add', '-A')
     git('commit', '-qm', 'base')
 
-    assert.equal(snapshotRestorePoints(['a.txt'], { repoDir: dir, backupRoot: state }).length, 1)
+    assert.equal(snapshotRestorePoints(['a.txt', 'nested'], { repoDir: dir, backupRoot: state }).length, 1)
     writeFileSync(join(dir, 'a.txt'), 'changed\n')
 
     // REJECT artifact -> fail closed, no commit.
