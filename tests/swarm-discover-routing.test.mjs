@@ -3,10 +3,17 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { discoverCandidates, syncDiscoveredToQueue } from '../scripts/swarm-discover.mjs';
+import { discoverCandidates, isActionableTodoComment, syncDiscoveredToQueue } from '../scripts/swarm-discover.mjs';
 import { readDiscoveries } from '../apps/api/src/toolchain/dispatch/discovery-registry.js';
 import { readCases } from '../apps/api/src/toolchain/dispatch/case-registry.js';
 import { readQueue } from '../apps/api/src/toolchain/dispatch/job-queue.js';
+
+test('TODO scanner accepts actual comments and rejects code references', () => {
+  assert.equal(isActionableTodoComment('src/a.js:10:// TODO: handle retry'), true);
+  assert.equal(isActionableTodoComment('src/a.py:10:# FIXME: close connection'), true);
+  assert.equal(isActionableTodoComment("src/a.js:10:TODO: 'todo',"), false);
+  assert.equal(isActionableTodoComment('src/a.js:10:if (record.todoId) {'), false);
+});
 
 test('routes candidates by option count into discovery, queue, or case registries', () => {
   const dir = mkdtempSync(join(tmpdir(), 'swarm-routing-'));

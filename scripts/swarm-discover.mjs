@@ -44,6 +44,13 @@ export function computeEvidenceFingerprint({ source = 'unknown', summary = '', h
   return createHash('sha256').update(`${source}|${headSha}|${String(summary).trim()}`).digest('hex').slice(0, 16)
 }
 
+// `git grep TODO|FIXME` also matches identifiers and enum values. Only surface
+// explicit comment markers so code such as `TODO: 'todo'` cannot become work.
+export function isActionableTodoComment(line) {
+  if (typeof line !== 'string') return false
+  return /(?:\/\/|\/\*|\*|#|<!--)\s*(?:TODO|FIXME)\b/i.test(line)
+}
+
 /**
  * CLI adapters over `split-brain-scanner.js` (#251). Hashing, hazard detection and
  * 4-bucket classification live in the canonical module; this file only shapes the
@@ -377,7 +384,7 @@ export function discoverCandidates({
 
     const todos = safeGit(scanDir, ['grep', '-n', '-I', '-E', 'FIXME|TODO', '--', 'scripts/', 'src/', 'packages/', 'apps/api/src/toolchain/', ':!scripts/swarm-discover.mjs'])
     if (todos) {
-      const lines = todos.split(/\r?\n/).filter(Boolean).slice(0, maxTodos)
+      const lines = todos.split(/\r?\n/).filter(isActionableTodoComment).slice(0, maxTodos)
       lines.forEach((line, idx) => {
         const isFixme = /\bFIXME\b/.test(line)
         candidates.push({
