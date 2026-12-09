@@ -25,10 +25,10 @@ const CRITICAL_AUTH_CODES = new Set([
 ])
 const errorCode = (error) => String(error?.code || error?.cause?.code || 'unknown_error')
 
-function classifyError(error, missingIsCritical = false) {
+export function classifyError(error, missingIsCritical = false) {
   const code = errorCode(error)
   if (CRITICAL_AUTH_CODES.has(code) || ['symlink_rejected', 'ELOOP'].includes(code) || code.startsWith('v2_manifest_') || code.startsWith('invalid_v2_manifest_') || code.startsWith('cutover_') || code.startsWith('invalid_cutover_')) return 'CRITICAL'
-  if (missingIsCritical && code.endsWith('_missing')) return 'CRITICAL'
+  if (missingIsCritical && (code === 'ENOENT' || code.endsWith('_missing'))) return 'CRITICAL'
   if (['EACCES', 'EPERM', 'EIO', 'ENODEV', 'ENOTCONN'].includes(code)) return 'UNKNOWN'
   return 'UNKNOWN'
 }
@@ -81,7 +81,7 @@ function pidIsAlive(pid, kill = process.kill) {
     throw error
   }
 }
-function readLock(path, nowMs, isPidAlive) {
+export function readLock(path, nowMs, isPidAlive) {
   const item = lstatOptional(path)
   if (!item.exists) return { state: 'absent', path }
   if (item.stat.isSymbolicLink()) return { state: 'critical', path, error: 'canonical_lock_symlink' }
@@ -148,7 +148,7 @@ function parseUnitEnvironment(value) {
   while ((match = pattern.exec(String(value || '')))) env[match[1]] = (match[2] ?? match[3] ?? '').replace(/\\(["\\])/g, '$1')
   return env
 }
-function collectTick(paths, nowMs) {
+export function collectTick(paths, nowMs) {
   const reportPath = join(paths.overnightDir, 'overnight-report.json')
   const statusPath = join(paths.overnightDir, 'last-tick-status.txt')
   try {
@@ -183,7 +183,10 @@ function collectTick(paths, nowMs) {
       status: tickStatus, stopReason: report.stopReason ?? null,
       ticksExecuted: Number(report.ticksExecuted ?? 0), consecutiveFailures: Number(report.consecutiveFailures ?? 0)
     }
-  } catch (error) { return { state: classifyError(error).toLowerCase(), error: errorCode(error) } }
+  } catch (error) {
+    const code = error instanceof SyntaxError ? 'malformed_tick_report' : errorCode(error)
+    return { state: classifyError(error).toLowerCase(), error: code }
+  }
 }
 function collectAuthority(stateRoot, env, resolver = resolveVerifiedCanonicalContext) {
   try {
