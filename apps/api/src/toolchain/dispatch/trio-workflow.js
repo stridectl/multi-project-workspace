@@ -188,11 +188,12 @@ export function transitionTrioItem({
   discoveriesDir,
   casesDir,
   queueActiveDir,
+  auditDir,
   env
 } = {}) {
   const safeId = assertSafeId(id)
   const targetKind = String(toKind || '').trim().toLowerCase()
-  const dirs = resolveDirs({ discoveriesDir, casesDir, queueActiveDir, env })
+  const dirs = resolveDirs({ discoveriesDir, casesDir, queueActiveDir, auditDir, env })
 
   const found = findTrioItem(safeId, dirs)
   if (!found) {

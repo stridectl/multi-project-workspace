@@ -232,7 +232,7 @@ export function parseSeedPayload(parsed) {
         priority: w.priority || 'P2',
         costTier: w.costTier || 'daily',
         source: 'relay_discover',
-        options: Array.isArray(w.options) && w.options.length > 1
+        options: Array.isArray(w.options)
           ? w.options.map((o, idx) => (typeof o === 'object' && o ? o : { id: `opt-${idx + 1}`, label: String(o) }))
           : [],
         objective: w.objective,
@@ -773,18 +773,24 @@ const argv = process.argv.slice(2)
  * applies to *execution* (the serialized lease), never to *registration*.
  * Never throws: registration failure must not fail the carrying task.
  */
-export function registerDiscoveredImmediately({ repoDir = process.cwd(), queueDir, caseDir = null, auditDir = null, seedTasks = [], splitBrain = true, externalRoots = [] } = {}) {
+export function registerDiscoveredImmediately({ repoDir = process.cwd(), queueDir, caseDir = null, discoveryDir = null, auditDir = null, env = process.env, seedTasks = [], splitBrain = true, externalRoots = [] } = {}) {
   if (!queueDir) return { ok: false, reason: 'queue_dir_required', registered: 0, cases: 0, skipped: [] }
   try {
     const seedItems = Array.isArray(seedTasks) ? seedTasks : parseSeedPayload(seedTasks)
     const candidates = discoverCandidates({ repoDir, seedTasks: seedItems, splitBrain, externalRoots })
-    const sync = syncDiscoveredToQueue(queueDir, candidates, { apply: true, caseDir, auditDir })
+    const sync = syncDiscoveredToQueue(queueDir, candidates, {
+      apply: true,
+      caseDir,
+      discoveryDir: discoveryDir || defaultDiscoveryDir(env),
+      auditDir
+    })
     return {
       ok: true,
       inline: true,
       candidateCount: candidates.length,
       registered: sync?.created?.length ?? 0,
       cases: sync?.cases?.length ?? 0,
+      discoveries: sync?.discoveries?.length ?? 0,
       skipped: sync?.skipped ?? [],
       created: sync?.created ?? []
     }

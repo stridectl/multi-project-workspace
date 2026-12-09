@@ -47,8 +47,8 @@ test('discoverCandidates ranks seed tasks and syncDiscoveredToQueue deduplicates
     const candidates = discoverCandidates({
       repoDir: dir,
       seedTasks: [
-        { taskId: 'task-low', priority: 'P3', costTier: 'remote' },
-        { taskId: 'task-high', priority: 'P0', blocker: true, costTier: 'local' },
+        { taskId: 'task-low', priority: 'P3', costTier: 'remote', options: ['Execute bounded task'] },
+        { taskId: 'task-high', priority: 'P0', blocker: true, costTier: 'local', options: ['Execute urgent task'] },
         { taskId: 'case-multi', priority: 'P1', options: ['opt-a', 'opt-b'] }
       ]
     })

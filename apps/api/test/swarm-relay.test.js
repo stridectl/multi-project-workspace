@@ -191,7 +191,7 @@ test('parseSeedPayload converts relay-discover-report/v1 into tasks and multi-op
   })
   assert.equal(seeds.length, 2)
   assert.equal(seeds[0].taskId, 'w7')
-  assert.equal(seeds[0].options.length, 0)
+  assert.equal(seeds[0].options.length, 1)
   assert.equal(seeds[1].taskId, 'case-e')
   assert.equal(seeds[1].options.length, 2)
 })

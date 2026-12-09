@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readQueue } from '../src/toolchain/dispatch/job-queue.js'
 import { readCases, readCase } from '../src/toolchain/dispatch/case-registry.js'
+import { readDiscoveries } from '../src/toolchain/dispatch/discovery-registry.js'
 import { registerDiscoveredImmediately } from '../../../scripts/swarm-discover.mjs'
 
 test('#303: registerDiscoveredImmediately registers out-of-scope tasks AND cases immediately', () => {
@@ -17,19 +18,24 @@ test('#303: registerDiscoveredImmediately registers out-of-scope tasks AND cases
 
     const seed = {
       prioritized_work: [
-        { id: 'disc-out-of-scope-1', title: 'Discovered mid-execution, different scope', priority: 'P2', options: [] }
+        { id: 'task-out-of-scope-1', title: 'Discovered mid-execution, different scope', priority: 'P2', options: ['Implement'] },
+        { id: 'disc-finding-inline', title: 'Finding with no selected approach', priority: 'P2', options: [] }
       ],
       multi_option_cases: [
         { id: 'case-discovered-inline', title: 'Discovered multi-option decision', priority: 'P2', options: [{ id: 'opt-1', label: 'A' }, { id: 'opt-2', label: 'B' }] }
       ]
     }
     const seedFile = join(dir, 'seed.json')
+    const discoveryDir = join(dir, 'discoveries')
+    const env = { ...process.env, SWARM_STATE_DIR: dir }
     writeFileSync(seedFile, JSON.stringify(seed))
 
     const res = registerDiscoveredImmediately({
       repoDir: dir,
       queueDir,
       caseDir,
+      discoveryDir,
+      env,
       seedTasks: JSON.parse(readFileSync(seedFile, 'utf8'))
     })
 
@@ -37,12 +43,14 @@ test('#303: registerDiscoveredImmediately registers out-of-scope tasks AND cases
     assert.equal(res.inline, true)
     assert.equal(res.registered, 1, 'task registered despite being out of current scope')
     assert.equal(res.cases, 1, 'case registered immediately')
-    assert.ok(readQueue(queueDir).some((t) => t.taskId === 'disc-out-of-scope-1'))
+    assert.equal(res.discoveries, 1, 'zero-option findings enter the discovery registry')
+    assert.ok(readQueue(queueDir).some((t) => t.taskId === 'task-out-of-scope-1'))
+    assert.ok(readDiscoveries(discoveryDir).some((d) => d.id === 'disc-finding-inline'))
     assert.ok(readCases(caseDir).some((c) => c.id === 'case-discovered-inline'))
     assert.equal(readCase(caseDir, 'case-discovered-inline').state, 'open_case')
 
     // Idempotent: a second call does not duplicate (fingerprint/taskId dedupe).
-    const again = registerDiscoveredImmediately({ repoDir: dir, queueDir, caseDir, seedTasks: JSON.parse(readFileSync(seedFile, 'utf8')) })
+    const again = registerDiscoveredImmediately({ repoDir: dir, queueDir, caseDir, discoveryDir, env, seedTasks: JSON.parse(readFileSync(seedFile, 'utf8')) })
     assert.equal(again.registered, 0)
     assert.ok(again.skipped.length >= 1)
   } finally {
