@@ -222,7 +222,7 @@ export function deliverHealthSummary({
   }
 }
 
-export function main(argv = process.argv.slice(2)) {
+export function main(argv = process.argv.slice(2), options = {}) {
   if (argv.includes('--help') || argv.includes('-h')) {
     process.stdout.write(
       'Usage: node scripts/swarm-health-summary-deliver.mjs [--desktop] [--dropbox] [--dropbox-dir <dir>] [--dropbox-status-file <path>] [--now=<ISO-8601>] [--json]\n'
@@ -240,6 +240,7 @@ export function main(argv = process.argv.slice(2)) {
   const healthArgs = ['--json', ...(nowArg ? [nowArg] : [])]
 
   const result = deliverHealthSummary({
+    ...options,
     desktop,
     dropbox,
     dropboxDir: opt('--dropbox-dir') || process.env.SWARM_DROPBOX_DIR || null,
