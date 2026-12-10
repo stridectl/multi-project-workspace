@@ -33,6 +33,54 @@ export const ENV_CONTRACT_MIGRATION = Object.freeze({
 })
 export const ENV_NAME_ALIASES = Object.freeze(ENV_CONTRACT.aliases)
 
+export const ENV_CONTRACT_FILE_V1 = new URL('./env-name-aliases.json', import.meta.url)
+export const ENV_CONTRACT_FILE_V2 = new URL('./env-name-aliases.v2.json', import.meta.url)
+
+/**
+ * Pick which contract document governs loading for this process.
+ *
+ * During migration both documents exist: v1 stays the default until the
+ * workspace is fully reconciled; a `SWARM_ENV_CONTRACT_VERSION=v2` pin (or a
+ * `SWARM_ENV_CONTRACT_FILE` override) selects the v2 document for migrated
+ * workflows without disturbing v1 consumers.
+ */
+export function resolveEnvContractSource({ env = process.env } = {}) {
+  const override = String(env.SWARM_ENV_CONTRACT_FILE || '').trim()
+  if (override) {
+    return Object.freeze({ path: resolve(override), version: null, reason: 'file_override', diagnostics: [] })
+  }
+  const pin = parseEnvContractVersionPin(env.SWARM_ENV_CONTRACT_VERSION)
+  const diagnostics = []
+  if (!pin.valid && pin.requested) {
+    diagnostics.push({ type: 'invalid_version_pin', value: pin.requested, allowed: ['v1', 'v2'] })
+  }
+  if (pin.valid && pin.requested === 'v2') {
+    try {
+      readFileSync(ENV_CONTRACT_FILE_V2, 'utf8')
+      return Object.freeze({ path: ENV_CONTRACT_FILE_V2, version: 'v2', reason: 'pinned_v2_document', diagnostics })
+    } catch {
+      diagnostics.push({ type: 'version_unavailable', requested: 'v2', available: 'v1' })
+    }
+  }
+  return Object.freeze({
+    path: ENV_CONTRACT_FILE_V1,
+    version: 'v1',
+    reason: pin.valid && pin.requested === 'v1' ? 'pinned_v1_document' : 'default_during_refactor',
+    diagnostics,
+  })
+}
+
+/** Load the contract document that governs this process (v1 or v2). */
+export function loadActiveEnvContract({ env = process.env } = {}) {
+  const source = resolveEnvContractSource({ env })
+  const loaded = loadEnvContract(source.path, { env })
+  return Object.freeze({
+    ...loaded,
+    reason: source.reason,
+    diagnostics: [...source.diagnostics, ...loaded.diagnostics],
+  })
+}
+
 /** Map a contract document to its supported version tag ('v1' | 'v2' | null). */
 export function parseEnvContractVersion(contract) {
   const version = contract?.schemaVersion
@@ -172,8 +220,8 @@ export function selectEnvContractVersion({ contract = ENV_CONTRACT, env = proces
   return Object.freeze({ active, available, pinned: Boolean(pin.valid && pin.requested), diagnostics })
 }
 
-export function resolveEnvFilePath(profileName, { baseDir, baseDirs = {}, env = process.env } = {}) {
-  const profile = ENV_CONTRACT.loaderProfiles[profileName]
+export function resolveEnvFilePath(profileName, { baseDir, baseDirs = {}, env = process.env, contract = ENV_CONTRACT } = {}) {
+  const profile = contract.loaderProfiles?.[profileName]
   if (!profile) throw new Error(`env_loader_profile_unknown:${profileName}`)
   const selected = profile.selector ? env[profile.selector] : undefined
   const requested = selected || profile.defaultFile
@@ -340,18 +388,19 @@ function decryptEnv(contents, key) {
 
 export function loadWorkspaceEnv({
   env = process.env,
-  envFile = null
+  envFile = null,
+  contract = ENV_CONTRACT
 } = {}) {
   let contents
   let path = envFile == null
-    ? resolveEnvFilePath('workspace', { baseDir: ROOT_DIR, env })
+    ? resolveEnvFilePath('workspace', { baseDir: ROOT_DIR, env, contract })
     : resolve(envFile)
   try {
     contents = readFileSync(path, 'utf8')
   } catch (error) {
     if (error.code !== 'ENOENT') throw error
     const encryptedPath = envFile == null
-      ? resolve(ROOT_DIR, ENV_CONTRACT.loaderProfiles.workspace.encryptedFallback)
+      ? resolve(ROOT_DIR, contract.loaderProfiles.workspace.encryptedFallback)
       : `${path}.enc`
     try {
       const encrypted = readFileSync(encryptedPath, 'utf8')
@@ -381,7 +430,7 @@ export function loadWorkspaceEnv({
     ...parsedDocument.duplicateKeys.map((key) => ({ type: 'duplicate_key', key, source: path })),
     ...parsedDocument.caseCollisions.map((keys) => ({ type: 'case_collision', keys, source: path }))
   )
-  for (const canonical of Object.keys(ENV_NAME_ALIASES)) {
+  for (const canonical of Object.keys(contract.aliases || ENV_NAME_ALIASES)) {
     if (env[canonical] === undefined && normalizedProcess.values[canonical] !== undefined) {
       env[canonical] = normalizedProcess.values[canonical]
     }

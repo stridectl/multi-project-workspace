@@ -19,7 +19,10 @@ import {
   parseEnvContractVersion,
   validateEnvContract,
   loadEnvContract,
-  selectEnvContractVersion
+  selectEnvContractVersion,
+  resolveEnvContractSource,
+  loadActiveEnvContract,
+  resolveEnvFilePath
 } from '../scripts/env.mjs';
 
 describe('scripts/env.mjs', () => {
@@ -206,5 +209,48 @@ describe('env contract versioning (v1/v2 migration)', () => {
     assert.equal(loadedDefault.version, 'v2');
     assert.deepEqual(loadedDefault.diagnostics, []);
     unlinkSync(v2Path);
+  });
+});
+
+describe('v2 contract document migration path', () => {
+  test('the v2 document ships valid and version-tagged as v2', () => {
+    const loaded = loadActiveEnvContract({ env: { SWARM_ENV_CONTRACT_VERSION: 'v2' } });
+    assert.equal(loaded.version, 'v2');
+    assert.equal(loaded.reason, 'pinned_v2_document');
+    assert.deepEqual(loaded.diagnostics, []);
+    assert.equal(loaded.contract.migration.reconciled, false);
+    assert.deepEqual(loaded.contract.aliases, ENV_CONTRACT.aliases);
+  });
+
+  test('default resolution stays on the v1 document during the refactor', () => {
+    const source = resolveEnvContractSource({ env: {} });
+    assert.equal(source.version, 'v1');
+    assert.equal(source.reason, 'default_during_refactor');
+    const loaded = loadActiveEnvContract({ env: {} });
+    assert.equal(loaded.version, 'v1');
+    assert.equal(loaded.schemaVersion, ENV_CONTRACT_V1);
+  });
+
+  test('SWARM_ENV_CONTRACT_FILE override wins over the version pin', () => {
+    const path = join(tmpdir(), `env-contract-override-${Math.random().toString(36).slice(2)}.json`);
+    writeFileSync(path, JSON.stringify({ ...ENV_CONTRACT }));
+    const source = resolveEnvContractSource({ env: { SWARM_ENV_CONTRACT_FILE: path, SWARM_ENV_CONTRACT_VERSION: 'v2' } });
+    assert.equal(source.reason, 'file_override');
+    assert.equal(source.path, path);
+    unlinkSync(path);
+  });
+
+  test('v1 and v2 documents resolve loader profiles identically', () => {
+    const loadedV2 = loadActiveEnvContract({ env: { SWARM_ENV_CONTRACT_VERSION: 'v2' } });
+    const v1Path = resolveEnvFilePath('workspace', { baseDir: ROOT_DIR, env: {} });
+    const v2Path = resolveEnvFilePath('workspace', { baseDir: ROOT_DIR, env: {}, contract: loadedV2.contract });
+    assert.equal(v1Path, v2Path);
+  });
+
+  test('loadWorkspaceEnv works unchanged under the v2 contract', () => {
+    const loadedV2 = loadActiveEnvContract({ env: { SWARM_ENV_CONTRACT_VERSION: 'v2' } });
+    const nonExistent = join(tmpdir(), 'no-such-dir', '.env');
+    const result = loadWorkspaceEnv({ env: {}, envFile: nonExistent, contract: loadedV2.contract });
+    assert.deepEqual(result, {});
   });
 });

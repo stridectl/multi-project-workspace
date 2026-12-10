@@ -1,0 +1,54 @@
+{
+  "schemaVersion": "workspace-env-name-aliases/v2",
+  "migration": {
+    "reconciled": false,
+    "reconciledFrom": "workspace-env-name-aliases/v1",
+    "removedAliases": []
+  },
+  "canonicalKeys": {
+    "cloudflare": [
+      "CLOUDFLARE_API_TOKEN",
+      "CLOUDFLARE_ACCOUNT_ID",
+      "CLOUDFLARE_API_MODEL"
+    ],
+    "swarmState": [
+      "SWARM_STATE_DIR",
+      "SWARM_STATE_LAYOUT",
+      "SWARM_MIGRATION_MANIFEST_ROOT",
+      "SWARM_MIGRATION_WITNESS_ROOT",
+      "SWARM_MIGRATION_GENERATION",
+      "DISPATCH_STATE_DIR"
+    ]
+  },
+  "loaderProfiles": {
+    "workspace": {
+      "defaultFile": ".env",
+      "relativeTo": "workspaceRoot",
+      "precedence": ["process.env", ".env.local", ".env", "discovery"],
+      "encryptedFallback": ".env.enc"
+    },
+    "cloudflare": {
+      "defaultFile": ".env",
+      "relativeTo": "loaderDirectory",
+      "precedence": ["process.env", ".env"],
+      "keyGroup": "cloudflare"
+    },
+    "bridge": {
+      "defaultFile": ".env",
+      "relativeTo": "repositoryRoot",
+      "selector": "BRIDGE_ENV_FILE",
+      "selectorRelativeTo": "repositoryRoot",
+      "precedence": ["process.env", ".env"]
+    },
+    "swarmState": {
+      "defaultFile": null,
+      "relativeTo": "processEnv",
+      "precedence": ["process.env"],
+      "canonicalKeys": "swarmState"
+    }
+  },
+  "aliases": {
+    "SWARM_DEFAULT_PROJECT": ["WORKSPACE_DEFAULT_PROJECT"],
+    "SWARM_STATE_DIR": ["SWARM_STATE_ROOT"]
+  }
+}
