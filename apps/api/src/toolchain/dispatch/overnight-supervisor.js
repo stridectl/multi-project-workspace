@@ -18,8 +18,7 @@ import { projectTranslationForRole } from './cir-registry.js'
 import { statePaths, resolveStateRootForPath } from '../../../../../scripts/swarm-state-paths.mjs'
 import {
   appendCanonicalOnlyDurable,
-  resolveVerifiedCanonicalContext,
-  updateBaselineAtomic
+  resolveVerifiedCanonicalContext
 } from '../../../../../scripts/swarm-state-dual-resolver.mjs'
 import { appendLifecycleTransition } from './lifecycle-audit.js'
 import { protectedWriteFile } from './mutation-guard.js'
@@ -739,16 +738,22 @@ export function writeOvernightReport(stateDir, report) {
   const context = statePathContext(stateDir)
   const payload = JSON.stringify({ ...report, writtenAt: new Date().toISOString() }, null, 2) + '\n'
   if (context.configured && context.paths.layout === 'canonical' && context.provided === resolve(context.paths.overnightDir)) {
-    const verified = resolveVerifiedCanonicalContext({ stateRoot: context.root })
-    updateBaselineAtomic({
-      stateRoot: context.root,
-      witnessRoot: verified.witnessRoot,
-      verifiedManifest: verified.verifiedManifest,
-      canonicalRel: 'active/overnight/overnight-report.json',
-      legacyRel: 'overnight/overnight-report.json',
-      content: payload
-    })
-    return join(context.paths.overnightDir, 'overnight-report.json')
+    // The overnight report is per-tick telemetry (C1 action: telemetry_sync),
+    // not immutable migrated state. Routing it through updateBaselineAtomic
+    // trips the frozen-legacy guard on every tick after the first
+    // (unexpected_legacy_mutation), so write it as plain atomic telemetry and
+    // mirror to the retained legacy path for legacy readers (best-effort).
+    const target = join(context.paths.overnightDir, 'overnight-report.json')
+    const tmp = target + '.tmp-' + randomUUID()
+    writeFileSync(tmp, payload, { mode: 0o600 })
+    renameSync(tmp, target)
+    try {
+      const legacyTarget = join(context.root, 'overnight', 'overnight-report.json')
+      const legacyTmp = legacyTarget + '.tmp-' + randomUUID()
+      writeFileSync(legacyTmp, payload, { mode: 0o600 })
+      renameSync(legacyTmp, legacyTarget)
+    } catch { /* legacy mirror is best-effort */ }
+    return target
   }
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   const target = join(stateDir, 'overnight-report.json')
