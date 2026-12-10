@@ -289,6 +289,7 @@ describe('env contract poolAliases (v2)', () => {
     assert.equal(loaded.version, 'v2');
     assert.deepEqual(loaded.contract.poolAliases, {
       free: ['mistral-vibe'],
+      'openai-codex': ['chatgpt-codex'],
       groq: ['console-groq'],
       'nvidia-nim': ['console-nvidia'],
       openrouter: ['console-openrouter'],

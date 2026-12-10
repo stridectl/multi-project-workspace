@@ -7,6 +7,7 @@
   },
   "poolAliases": {
     "free": ["mistral-vibe"],
+    "openai-codex": ["chatgpt-codex"],
     "groq": ["console-groq"],
     "nvidia-nim": ["console-nvidia"],
     "openrouter": ["console-openrouter"],
