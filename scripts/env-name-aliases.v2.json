@@ -6,12 +6,28 @@
     "removedAliases": []
   },
   "poolAliases": {
-    "free": ["mistral-vibe"],
-    "openai-codex": ["chatgpt-codex"],
-    "groq": ["console-groq"],
-    "nvidia-nim": ["console-nvidia"],
-    "openrouter": ["console-openrouter"],
-    "huggingface": ["console-huggingface"]
+    "free": [
+      "mistral-vibe"
+    ],
+    "openai-codex": [
+      "chatgpt-codex"
+    ],
+    "groq": [
+      "console-groq"
+    ],
+    "nvidia-nim": [
+      "console-nvidia"
+    ],
+    "openrouter": [
+      "console-openrouter"
+    ],
+    "huggingface": [
+      "console-huggingface"
+    ],
+    "zen": [
+      "free-cli-opencode",
+      "console-opencode"
+    ]
   },
   "canonicalKeys": {
     "cloudflare": [
@@ -32,13 +48,21 @@
     "workspace": {
       "defaultFile": ".env",
       "relativeTo": "workspaceRoot",
-      "precedence": ["process.env", ".env.local", ".env", "discovery"],
+      "precedence": [
+        "process.env",
+        ".env.local",
+        ".env",
+        "discovery"
+      ],
       "encryptedFallback": ".env.enc"
     },
     "cloudflare": {
       "defaultFile": ".env",
       "relativeTo": "loaderDirectory",
-      "precedence": ["process.env", ".env"],
+      "precedence": [
+        "process.env",
+        ".env"
+      ],
       "keyGroup": "cloudflare"
     },
     "bridge": {
@@ -46,17 +70,26 @@
       "relativeTo": "repositoryRoot",
       "selector": "BRIDGE_ENV_FILE",
       "selectorRelativeTo": "repositoryRoot",
-      "precedence": ["process.env", ".env"]
+      "precedence": [
+        "process.env",
+        ".env"
+      ]
     },
     "swarmState": {
       "defaultFile": null,
       "relativeTo": "processEnv",
-      "precedence": ["process.env"],
+      "precedence": [
+        "process.env"
+      ],
       "canonicalKeys": "swarmState"
     }
   },
   "aliases": {
-    "SWARM_DEFAULT_PROJECT": ["WORKSPACE_DEFAULT_PROJECT"],
-    "SWARM_STATE_DIR": ["SWARM_STATE_ROOT"]
+    "SWARM_DEFAULT_PROJECT": [
+      "WORKSPACE_DEFAULT_PROJECT"
+    ],
+    "SWARM_STATE_DIR": [
+      "SWARM_STATE_ROOT"
+    ]
   }
 }
