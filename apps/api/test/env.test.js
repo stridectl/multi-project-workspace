@@ -6,14 +6,17 @@ import { spawnSync } from 'node:child_process'
 import { afterEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
+  DEFAULT_SWARM_STATE_ROOT,
   loadWorkspaceEnv,
   normalizeEnvNames,
   parseDotEnv,
   parseDotEnvFallback,
   parseDotEnvDocument,
   resolveEnvFilePath,
+  resolveSwarmStateEnv,
   validateEnvContract
 } from '../../../scripts/env.mjs'
+import { statePaths } from '../../../scripts/swarm-state-paths.mjs'
 
 let temporaryDirectory
 
@@ -142,4 +145,58 @@ test('workspace launcher passes shell environment to child processes', () => {
 
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stdout, 'inherited')
+})
+
+test('swarm state env resolver applies the declared legacy alias and default root', () => {
+  const viaAlias = resolveSwarmStateEnv({ SWARM_STATE_ROOT: '/tmp/state-via-alias' })
+  assert.equal(viaAlias.stateDir, '/tmp/state-via-alias')
+  assert.ok(viaAlias.diagnostics.some((entry) => entry.type === 'alias_used' && entry.alias === 'SWARM_STATE_ROOT'))
+  assert.equal(viaAlias.layout, 'legacy')
+  assert.equal(viaAlias.migrationGeneration, '1')
+
+  const canonicalWins = resolveSwarmStateEnv({ SWARM_STATE_DIR: '/tmp/state-canonical', SWARM_STATE_ROOT: '/tmp/state-legacy' })
+  assert.equal(canonicalWins.stateDir, '/tmp/state-canonical')
+
+  const fallback = resolveSwarmStateEnv({})
+  assert.equal(fallback.stateDir, DEFAULT_SWARM_STATE_ROOT)
+  assert.equal(fallback.manifestRoot, null)
+  assert.equal(fallback.witnessRoot, null)
+  assert.equal(fallback.dispatchStateDir, null)
+  assert.deepEqual(fallback.diagnostics, [])
+})
+
+test('swarm state env resolver reports canonical migration context without values', () => {
+  const missing = resolveSwarmStateEnv({ SWARM_STATE_LAYOUT: 'canonical' })
+  assert.equal(missing.layout, 'canonical')
+  const missingDiagnostic = missing.diagnostics.find((entry) => entry.type === 'canonical_migration_context_missing')
+  assert.ok(missingDiagnostic)
+  assert.deepEqual(missingDiagnostic.missing, ['SWARM_MIGRATION_MANIFEST_ROOT', 'SWARM_MIGRATION_WITNESS_ROOT'])
+
+  const withManifest = resolveSwarmStateEnv({
+    SWARM_STATE_LAYOUT: 'canonical',
+    SWARM_MIGRATION_MANIFEST_ROOT: '/tmp/manifest-root',
+    SWARM_MIGRATION_GENERATION: '2'
+  })
+  assert.equal(withManifest.witnessRoot, '/tmp/manifest-root')
+  assert.equal(withManifest.migrationGeneration, '2')
+  assert.ok(!withManifest.diagnostics.some((entry) => entry.type === 'canonical_migration_context_missing'))
+
+  const invalidLayout = resolveSwarmStateEnv({ SWARM_STATE_LAYOUT: 'bogus' })
+  assert.equal(invalidLayout.layout, null)
+  assert.ok(invalidLayout.diagnostics.some((entry) => entry.type === 'invalid_layout'))
+
+  const invalidGeneration = resolveSwarmStateEnv({ SWARM_MIGRATION_GENERATION: '3' })
+  assert.equal(invalidGeneration.migrationGeneration, null)
+  assert.ok(invalidGeneration.diagnostics.some((entry) => entry.type === 'invalid_migration_generation'))
+})
+
+test('swarm state paths resolve through the shared swarm state env resolver', () => {
+  const paths = statePaths({ SWARM_STATE_DIR: '/tmp/state-shared', SWARM_STATE_LAYOUT: 'canonical' })
+  assert.equal(paths.root, '/tmp/state-shared')
+  assert.equal(paths.layout, 'canonical')
+  assert.equal(paths.queueActiveDir, '/tmp/state-shared/active/queue/active')
+  const legacyAliasPaths = statePaths({ SWARM_STATE_ROOT: '/tmp/state-alias-legacy' })
+  assert.equal(legacyAliasPaths.root, '/tmp/state-alias-legacy')
+  assert.equal(legacyAliasPaths.layout, 'legacy')
+  assert.throws(() => statePaths({ SWARM_STATE_LAYOUT: 'bogus' }), /state_layout_invalid/)
 })

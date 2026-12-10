@@ -10,13 +10,16 @@
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { resolveSwarmStateEnv } from './env.mjs'
 
 export const DEFAULT_STATE_ROOT = join(homedir(), '.local', 'state', 'curl-ai-bridge')
 
 export function resolveStateRoot(env = process.env) {
-  const raw = String(env.SWARM_STATE_DIR || env.SWARM_STATE_ROOT || DEFAULT_STATE_ROOT).trim()
-  if (!raw) throw new Error('state_root_invalid')
-  return raw
+  // Single source of truth for SWARM_STATE_DIR / legacy SWARM_STATE_ROOT alias
+  // handling (and the default root) lives in resolveSwarmStateEnv (env contract).
+  const stateDir = resolveSwarmStateEnv(env).stateDir
+  if (!stateDir) throw new Error('state_root_invalid')
+  return stateDir
 }
 
 /** Join segments onto the resolved state root. */
@@ -28,9 +31,9 @@ export function statePath(env = process.env, ...segments) {
 export const STATE_LAYOUTS = Object.freeze(['legacy', 'canonical'])
 
 export function resolveStateLayout(env = process.env) {
-  const layout = String(env.SWARM_STATE_LAYOUT || 'legacy').trim().toLowerCase()
-  if (!STATE_LAYOUTS.includes(layout)) {
-    throw new Error(`state_layout_invalid:${layout}`)
+  const layout = resolveSwarmStateEnv(env).layout
+  if (layout === null) {
+    throw new Error(`state_layout_invalid:${String(env.SWARM_STATE_LAYOUT || '').trim().toLowerCase()}`)
   }
   return layout
 }

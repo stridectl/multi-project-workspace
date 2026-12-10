@@ -5,6 +5,14 @@
       "CLOUDFLARE_API_TOKEN",
       "CLOUDFLARE_ACCOUNT_ID",
       "CLOUDFLARE_API_MODEL"
+    ],
+    "swarmState": [
+      "SWARM_STATE_DIR",
+      "SWARM_STATE_LAYOUT",
+      "SWARM_MIGRATION_MANIFEST_ROOT",
+      "SWARM_MIGRATION_WITNESS_ROOT",
+      "SWARM_MIGRATION_GENERATION",
+      "DISPATCH_STATE_DIR"
     ]
   },
   "loaderProfiles": {
@@ -26,9 +34,16 @@
       "selector": "BRIDGE_ENV_FILE",
       "selectorRelativeTo": "repositoryRoot",
       "precedence": ["process.env", ".env"]
+    },
+    "swarmState": {
+      "defaultFile": null,
+      "relativeTo": "processEnv",
+      "precedence": ["process.env"],
+      "canonicalKeys": "swarmState"
     }
   },
   "aliases": {
-    "SWARM_DEFAULT_PROJECT": ["WORKSPACE_DEFAULT_PROJECT"]
+    "SWARM_DEFAULT_PROJECT": ["WORKSPACE_DEFAULT_PROJECT"],
+    "SWARM_STATE_DIR": ["SWARM_STATE_ROOT"]
   }
 }

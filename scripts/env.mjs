@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
+import { tmpdir, homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createDecipheriv, createHash } from 'node:crypto'
@@ -50,11 +50,14 @@ export function validateEnvContract(contract) {
     for (const key of keys) if (!envName.test(key)) issues.push(`invalid_key:${group}:${key}`)
   }
   for (const [name, profile] of Object.entries(contract?.loaderProfiles || {})) {
-    if (!profile || typeof profile.defaultFile !== 'string' || !Array.isArray(profile.precedence)) {
+    // A profile may be process-env-only (defaultFile: null + relativeTo:
+    // 'processEnv') — e.g. swarmState — with no dotenv file involvement.
+    const envOnly = profile && profile.defaultFile === null && profile.relativeTo === 'processEnv'
+    if (!profile || (profile.defaultFile !== null && typeof profile.defaultFile !== 'string') || !Array.isArray(profile.precedence)) {
       issues.push(`invalid_loader_profile:${name}`)
       continue
     }
-    if (!['workspaceRoot', 'loaderDirectory', 'repositoryRoot'].includes(profile.relativeTo)) {
+    if (!envOnly && !['workspaceRoot', 'loaderDirectory', 'repositoryRoot'].includes(profile.relativeTo)) {
       issues.push(`invalid_loader_root:${name}`)
     }
     if (profile.selectorRelativeTo && !['workspaceRoot', 'loaderDirectory', 'repositoryRoot'].includes(profile.selectorRelativeTo)) {
@@ -323,4 +326,56 @@ export function normalizeEnvNames(source = {}, aliases = ENV_NAME_ALIASES) {
 export function resolveDefaultProject(env = process.env) {
   const normalized = normalizeEnvNames(env).values
   return String(normalized.SWARM_DEFAULT_PROJECT || 'curl-ai-bridge').trim() || 'curl-ai-bridge'
+}
+
+/**
+ * Single resolver for the swarm state environment (SWARM-STATE-ENV contract).
+ *
+ * State-root, layout, migration-authority and dispatch-state variables resolve
+ * through here so entrypoints agree on one canonical spelling, one legacy
+ * alias table (from env-name-aliases.json), and one diagnostics shape. Never
+ * read SWARM_STATE_* / SWARM_MIGRATION_* variables directly in entrypoints:
+ * add a field here and consume it, so a correction lands in exactly one place.
+ */
+export const SWARM_STATE_LAYOUTS = Object.freeze(['legacy', 'canonical'])
+export const SWARM_MIGRATION_GENERATIONS = Object.freeze(['1', '2'])
+export const DEFAULT_SWARM_STATE_ROOT = join(homedir(), '.local', 'state', 'curl-ai-bridge')
+
+export function resolveSwarmStateEnv(env = process.env) {
+  const normalized = normalizeEnvNames(env)
+  const diagnostics = [...normalized.conflicts.map((conflict) => ({ type: 'alias_conflict', ...conflict }))]
+  for (const legacy of ENV_NAME_ALIASES.SWARM_STATE_DIR || []) {
+    if (typeof env[legacy] === 'string' && env[legacy].trim() !== '' && !(typeof env.SWARM_STATE_DIR === 'string' && env.SWARM_STATE_DIR.trim() !== '')) {
+      diagnostics.push({ type: 'alias_used', alias: legacy, canonical: 'SWARM_STATE_DIR' })
+    }
+  }
+  const rawStateDir = normalized.values.SWARM_STATE_DIR
+  // Preserve the historical contract: an unset (or empty) value falls back to
+  // the default root, while a present-but-whitespace value is invalid (the
+  // caller's fail-closed guard, not a silent default).
+  const stateDir = rawStateDir === undefined || rawStateDir === ''
+    ? DEFAULT_SWARM_STATE_ROOT
+    : (String(rawStateDir).trim() || null)
+  if (stateDir === null) diagnostics.push({ type: 'invalid_state_dir', reason: 'whitespace_only' })
+  const layoutRaw = String(normalized.values.SWARM_STATE_LAYOUT || 'legacy').trim().toLowerCase()
+  const layout = SWARM_STATE_LAYOUTS.includes(layoutRaw) ? layoutRaw : null
+  if (layout === null) diagnostics.push({ type: 'invalid_layout', value: layoutRaw, allowed: [...SWARM_STATE_LAYOUTS] })
+  const generationRaw = String(normalized.values.SWARM_MIGRATION_GENERATION || '1').trim()
+  const migrationGeneration = SWARM_MIGRATION_GENERATIONS.includes(generationRaw) ? generationRaw : null
+  if (migrationGeneration === null) diagnostics.push({ type: 'invalid_migration_generation', value: generationRaw, allowed: [...SWARM_MIGRATION_GENERATIONS] })
+  const manifestRoot = String(normalized.values.SWARM_MIGRATION_MANIFEST_ROOT || '').trim() || null
+  const witnessRoot = String(normalized.values.SWARM_MIGRATION_WITNESS_ROOT || '').trim() || manifestRoot
+  if (layout === 'canonical' && (!manifestRoot || !witnessRoot)) {
+    diagnostics.push({ type: 'canonical_migration_context_missing', missing: [!manifestRoot && 'SWARM_MIGRATION_MANIFEST_ROOT', !witnessRoot && 'SWARM_MIGRATION_WITNESS_ROOT'].filter(Boolean) })
+  }
+  const dispatchStateDir = String(normalized.values.DISPATCH_STATE_DIR || '').trim() || null
+  return Object.freeze({
+    stateDir,
+    layout,
+    migrationGeneration,
+    manifestRoot,
+    witnessRoot,
+    dispatchStateDir,
+    diagnostics
+  })
 }

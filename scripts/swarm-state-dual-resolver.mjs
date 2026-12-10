@@ -28,6 +28,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { isAbsolute, relative } from 'node:path'
+import { resolveSwarmStateEnv } from './env.mjs'
 
 export const CUTOVER_MARKER_REL = 'active/.migration-cutover-v1.json'
 export const DEFAULT_WITNESS_REL = 'cutover-commit-witness.json'
@@ -597,15 +598,18 @@ export function writeCutoverMarkerV2Atomic(stateRoot, record, { journalRoot, jou
 
 /** Load the immutable migration evidence required by explicit canonical opt-in. */
 export function resolveVerifiedCanonicalContext({ stateRoot, env = process.env } = {}) {
-  const manifestRoot = String(env.SWARM_MIGRATION_MANIFEST_ROOT || '').trim()
-  const witnessRoot = String(env.SWARM_MIGRATION_WITNESS_ROOT || manifestRoot).trim()
+  // Migration-authority variables resolve through the shared env contract
+  // (scripts/env.mjs) so alias handling and diagnostics stay in one place.
+  const resolved = resolveSwarmStateEnv(env)
+  const manifestRoot = resolved.manifestRoot
+  const witnessRoot = resolved.witnessRoot
   if (!manifestRoot || !witnessRoot) {
     throw new ResolverError('canonical_migration_context_missing', 'SWARM_MIGRATION_MANIFEST_ROOT and SWARM_MIGRATION_WITNESS_ROOT are required')
   }
-  const generationRaw = String(env.SWARM_MIGRATION_GENERATION || '1').trim()
-  if (generationRaw !== '1' && generationRaw !== '2') {
-    throw new ResolverError('invalid_migration_generation', `Unsupported SWARM_MIGRATION_GENERATION: ${generationRaw}`)
+  if (resolved.migrationGeneration === null) {
+    throw new ResolverError('invalid_migration_generation', `Unsupported SWARM_MIGRATION_GENERATION: ${String(env.SWARM_MIGRATION_GENERATION || '').trim()}`)
   }
+  const generationRaw = resolved.migrationGeneration
   if (generationRaw === '2') {
     const parentAuthority = resolveAuthority({ stateRoot, witnessRoot })
     if (parentAuthority.authority !== 'canonical') {

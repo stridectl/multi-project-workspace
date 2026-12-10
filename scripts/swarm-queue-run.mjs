@@ -29,7 +29,7 @@ import {
 } from '../apps/api/src/toolchain/dispatch/job-queue.js'
 import { formatPlanPrompt, formatBuildPrompt, persistPlanArtifact } from '../apps/api/src/toolchain/dispatch/overnight-supervisor.js'
 import { scoreTask } from '../apps/api/src/toolchain/dispatch/task-prioritizer.js'
-import { createLeaseStore, resolveDispatchStateDir } from '../apps/api/src/toolchain/dispatch/lease-store.js'
+import { createLeaseStore } from '../apps/api/src/toolchain/dispatch/lease-store.js'
 import { acquireOrchestratorLock, releaseOrchestratorLock, orchestratorLockPath, readOrchestratorLock } from './swarm-orchestrator-lock.mjs'
 import { classifyFailure, classifyFailureTail } from './swarm-relay.mjs'
 import { entrypointAuthorizationGate } from '../apps/api/src/toolchain/dispatch/auth-authority.js'
@@ -424,7 +424,10 @@ async function main() {
   }
 
   // Reap runs/slots left behind by dead pids before taking the bounded job lease.
-  const leaseStateDir = resolveDispatchStateDir({ env: process.env })
+  // Reap the SAME lease store the spawned wrapper uses (--state-dir = stateDir);
+  // reaping resolveDispatchStateDir(env) here would miss orphaned runs whenever
+  // the wrapper's lease store is the swarm state root (the overnight path).
+  const leaseStateDir = stateDir
   try {
     createLeaseStore({ stateDir: leaseStateDir }).reap()
   } catch (err) {

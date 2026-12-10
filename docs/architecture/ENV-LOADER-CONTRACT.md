@@ -22,6 +22,15 @@ precedence disagreements are reconciled.
 - Cloudflare Python helpers use `entry/AI/cloudflare-ai/env_loader.py`; their
   canonical variable list comes from the same JSON contract and process values
   override the adjacent `.env` file.
+- Swarm state variables (`SWARM_STATE_DIR`, `SWARM_STATE_LAYOUT`,
+  `SWARM_MIGRATION_*`, `DISPATCH_STATE_DIR`) resolve through
+  `resolveSwarmStateEnv()` in `scripts/env.mjs`. Entrypoints must not read
+  those variables directly: the legacy `SWARM_STATE_ROOT` alias is declared in
+  the JSON contract, the canonical-migration context requirement is reported
+  once (diagnostics only, no values), and layout/generation validation lives
+  in the shared resolver. State-path derivation stays in
+  `scripts/swarm-state-paths.mjs`; migration-authority verification stays in
+  `scripts/swarm-state-dual-resolver.mjs`; both consume the shared resolver.
 - Python service startup and Bash loaders retain their runtime-native parsers.
   Keep their process-over-file precedence and make any new aliases reference the
   shared contract rather than adding another local rename table.
