@@ -18,15 +18,16 @@
     "nvidia-nim": [
       "console-nvidia"
     ],
-    "openrouter": [
-      "console-openrouter"
-    ],
+    "openrouter": [],
     "huggingface": [
       "console-huggingface"
     ],
     "zen": [
       "free-cli-opencode",
       "console-opencode"
+    ],
+    "byok": [
+      "console-openrouter"
     ]
   },
   "canonicalKeys": {

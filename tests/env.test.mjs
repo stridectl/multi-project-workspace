@@ -293,8 +293,9 @@ describe('env contract poolAliases (v2)', () => {
       'openai-codex': ['chatgpt-codex'],
       groq: ['console-groq'],
       'nvidia-nim': ['console-nvidia'],
-      openrouter: ['console-openrouter'],
-      huggingface: ['console-huggingface']
+      openrouter: [],
+      huggingface: ['console-huggingface'],
+      byok: ['console-openrouter']
     });
   });
 });
