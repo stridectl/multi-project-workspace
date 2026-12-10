@@ -221,6 +221,18 @@ function runJob({ job, task, ctx }) {
       if (ctx.model) args.push('--plan-model', ctx.model)
       if (ctx.sessionId) args.push('--plan-session', ctx.sessionId)
       if (ctx.provider) args.push('--plan-provider', ctx.provider)
+    } else if (job.type === 'replan') {
+      // Replan recovery: re-run the plan gate with the rejection feedback folded into
+      // the scope so the revised plan addresses why the prior plan was rejected.
+      const replanScope = [
+        ctx.prompt,
+        `PRIOR PLAN REJECTED by review${job.reason ? ` — reason: ${job.reason}` : ''}.`,
+        'Produce a REVISED plan that addresses this feedback and stays grounded in the task scope above.'
+      ].filter(Boolean).join(' ')
+      args.push('--plan-only', '--plan-cli', ctx.cli, '--plan-prompt', formatPlanPrompt(task.taskId, replanScope, { task }))
+      if (ctx.model) args.push('--plan-model', ctx.model)
+      if (ctx.sessionId) args.push('--plan-session', ctx.sessionId)
+      if (ctx.provider) args.push('--plan-provider', ctx.provider)
     } else if (job.type === 'build') {
       const planJob = Array.isArray(task.jobs) ? task.jobs.find((j) => j.type === 'plan' && j.result?.planArtifactPath) : null
       args.push('--build-cli', ctx.cli, '--build-prompt', formatBuildPrompt(task.taskId, ctx.prompt, { task, planArtifactPath: planJob?.result?.planArtifactPath || null }))
@@ -261,7 +273,7 @@ function runJob({ job, task, ctx }) {
       const resultObj = { stdout: stdout.slice(-4000), stderr: stderr.slice(-2000) }
       let finalStatus = status
       let finalReason = reason
-      if (job.type === 'plan' && status === 'done' && !opts['dry-run']) {
+      if ((job.type === 'plan' || job.type === 'replan') && status === 'done' && !opts['dry-run']) {
         const persisted = persistPlanArtifact({ queueDir, taskId: task.taskId, rawStdout: stdout })
         if (!persisted.ok) {
           finalStatus = 'failed'
@@ -640,7 +652,7 @@ async function main() {
 
   let next = task
   if (outcome.status === 'done') {
-    const state = job.type === 'plan' ? 'review_plan' : job.type === 'build' ? 'review_build' : task.state
+    const state = (job.type === 'plan' || job.type === 'replan') ? 'review_plan' : job.type === 'build' ? 'review_build' : task.state
     next = completeJob(task, job.id, { status: 'done', result: outcome.result, state })
   } else if (outcome.status === 'pending') {
     next = { ...task, state: task.state }
