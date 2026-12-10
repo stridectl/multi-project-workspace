@@ -192,7 +192,13 @@ async function runGate({ gate, ctx, sessionPolicy, pinned }) {
     now: ctx.now
   })
 
-  const verdict = parseVerdictText(gate.verdictText)
+  // Fail-closed verdict parsing applies only to a verdict actually supplied via
+  // --plan-verdict/--build-verdict. Queue-runner dispatches never pass one; fabricating
+  // a REJECT here (empty_review_output) poisons persistPlanArtifact and, because the
+  // dispatch executor already finalized the run as succeeded, permanently blocks the
+  // idempotency key. Review stays fail-closed separately via --review-output.
+  const suppliedVerdict = typeof gate.verdictText === 'string' && gate.verdictText.trim()
+  const verdict = suppliedVerdict ? parseVerdictText(gate.verdictText) : { verdict: null, reason: null }
   return { ...executed, plan, poolSource: source, pool, verdict: verdict.verdict, verdictReason: verdict.reason }
 }
 
