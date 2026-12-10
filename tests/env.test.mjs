@@ -294,7 +294,8 @@ describe('env contract poolAliases (v2)', () => {
       groq: ['console-groq'],
       'nvidia-nim': ['console-nvidia'],
       openrouter: ['console-openrouter'],
-      huggingface: ['console-huggingface']
+      huggingface: ['console-huggingface'],
+      vercel: ['vercel-ai-gateway']
     });
   });
 });

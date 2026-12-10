@@ -27,6 +27,9 @@
     "opencode": [
       "free-cli-opencode",
       "console-opencode"
+    ],
+    "vercel": [
+      "vercel-ai-gateway"
     ]
   },
   "canonicalKeys": {
