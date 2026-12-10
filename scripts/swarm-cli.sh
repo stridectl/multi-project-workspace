@@ -387,6 +387,13 @@ case "$cmd" in
     SINCE_SHA="${1:-HEAD~5}"
     echo "=== SWARM WAKEUP BRIEF ($(date -u +%Y-%m-%dT%H:%M:%SZ)) ==="
     "$0" status
+    # Refresh materialized session-context views (warmup.md, handoff-digest,
+    # prompt-cache) so the brief below is always fresh. Best-effort, timeout-
+    # bounded; only content-hashed cache files under active/context/ are written.
+    if [ -f "$SWARM_WORKSPACE_ROOT/agents/src/session_context.py" ]; then
+      (cd "$SWARM_WORKSPACE_ROOT/agents/src" && timeout 10 uv run --no-project python session_context.py refresh >/dev/null 2>&1) \
+        || echo "session_context: refresh skipped (unavailable)"
+    fi
     echo "=== GIT DELTA ($SINCE_SHA..HEAD) ==="
     git -C "$MPW_DIR" log --oneline -n 10 "$SINCE_SHA..HEAD" 2>/dev/null || git -C "$MPW_DIR" log --oneline -n 5
     echo "=== TOP QUEUE & CASES ==="
