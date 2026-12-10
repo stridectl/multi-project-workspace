@@ -5,6 +5,12 @@
     "reconciledFrom": "workspace-env-name-aliases/v1",
     "removedAliases": []
   },
+  "poolAliases": {
+    "groq": ["console-groq"],
+    "nvidia-nim": ["console-nvidia"],
+    "openrouter": ["console-openrouter"],
+    "huggingface": ["console-huggingface"]
+  },
   "canonicalKeys": {
     "cloudflare": [
       "CLOUDFLARE_API_TOKEN",

@@ -113,6 +113,25 @@ export function validateEnvContract(contract) {
     // v2 documents must declare their migration state; v1 documents keep the
     // pre-migration shape where the block is absent.
     _validateMigrationBlock(contract.migration, issues)
+    // Optional poolAliases group: canonical pool -> [legacy pool names].
+    // Consumed by the agents registry so pool renames are env-configured.
+    if (contract.poolAliases !== undefined) {
+      const pa = contract.poolAliases
+      // Pool ids are kebab-case identifiers, not env-var names.
+      const poolName = /^[A-Za-z0-9][A-Za-z0-9-]*$/
+      if (!pa || typeof pa !== 'object' || Array.isArray(pa)) {
+        issues.push('pool_aliases_not_object')
+      } else {
+        for (const [canonical, legacyNames] of Object.entries(pa)) {
+          if (!poolName.test(canonical)) issues.push(`invalid_pool_alias_canonical:${canonical}`)
+          if (!Array.isArray(legacyNames)) {
+            issues.push(`pool_aliases_not_array:${canonical}`)
+          } else if (legacyNames.some((name) => !poolName.test(name))) {
+            issues.push(`invalid_pool_alias_name:${canonical}`)
+          }
+        }
+      }
+    }
   }
   const ownedNames = new Map()
   for (const [canonical, aliases] of Object.entries(contract?.aliases || {})) {

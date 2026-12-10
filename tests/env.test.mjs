@@ -254,3 +254,44 @@ describe('v2 contract document migration path', () => {
     assert.deepEqual(result, {});
   });
 });
+
+describe('env contract poolAliases (v2)', () => {
+  const v2Contract = () => ({
+    ...ENV_CONTRACT,
+    schemaVersion: ENV_CONTRACT_V2,
+    migration: { reconciled: false, removedAliases: [] },
+    poolAliases: { groq: ['console-groq'] }
+  });
+
+  test('valid poolAliases pass v2 validation', () => {
+    assert.equal(validateEnvContract(v2Contract()).version, 'v2');
+  });
+
+  test('malformed poolAliases fail v2 validation', () => {
+    assert.throws(
+      () => validateEnvContract({ ...v2Contract(), poolAliases: 'groq=console-groq' }),
+      /pool_aliases_not_object/
+    );
+    assert.throws(
+      () => validateEnvContract({ ...v2Contract(), poolAliases: { groq: 'console-groq' } }),
+      /pool_aliases_not_array:groq/
+    );
+    assert.throws(
+      () => validateEnvContract({ ...v2Contract(), poolAliases: { groq: ['bad name'] } }),
+      /invalid_pool_alias_name:groq/
+    );
+  });
+
+  test('the shipped v2 document carries the pool rename aliases', () => {
+    const loaded = loadEnvContract(
+      new URL('../scripts/env-name-aliases.v2.json', import.meta.url), { env: {} }
+    );
+    assert.equal(loaded.version, 'v2');
+    assert.deepEqual(loaded.contract.poolAliases, {
+      groq: ['console-groq'],
+      'nvidia-nim': ['console-nvidia'],
+      openrouter: ['console-openrouter'],
+      huggingface: ['console-huggingface']
+    });
+  });
+});
