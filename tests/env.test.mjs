@@ -289,13 +289,12 @@ describe('env contract poolAliases (v2)', () => {
     assert.equal(loaded.version, 'v2');
     assert.deepEqual(loaded.contract.poolAliases, {
       free: ['mistral-vibe'],
-      zen: ['free-cli-opencode', 'console-opencode'],
+      opencode: ['free-cli-opencode', 'console-opencode'],
       'openai-codex': ['chatgpt-codex'],
       groq: ['console-groq'],
       'nvidia-nim': ['console-nvidia'],
-      openrouter: [],
-      huggingface: ['console-huggingface'],
-      byok: ['console-openrouter']
+      openrouter: ['console-openrouter'],
+      huggingface: ['console-huggingface']
     });
   });
 });
