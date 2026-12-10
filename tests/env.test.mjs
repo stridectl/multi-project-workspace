@@ -297,7 +297,7 @@ describe('env contract poolAliases (v2)', () => {
       'console-huggingface': ['huggingface'],
       'vercel-aider': ['vercel', 'vercel-ai-gateway'],
       'nous-hermes': ['hermes'],
-      'github-opencode': ['github-copilot'],
+      'github-copilot': ['github-opencode'],
       'cloudflare-direct': ['cloudflare-worker', 'cloudflare-workers-ai'],
       'cline-pi-free': ['cline'],
       'kilo-pi-free': ['kilo'],

@@ -38,9 +38,6 @@
     "nous-hermes": [
       "hermes"
     ],
-    "github-opencode": [
-      "github-copilot"
-    ],
     "cloudflare-direct": [
       "cloudflare-worker",
       "cloudflare-workers-ai"
@@ -53,6 +50,9 @@
     ],
     "radius-pi": [
       "radius"
+    ],
+    "github-copilot": [
+      "github-opencode"
     ]
   },
   "canonicalKeys": {
