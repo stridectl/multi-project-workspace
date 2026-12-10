@@ -293,7 +293,17 @@ async function main() {
   let pinned = null
   let consecutiveRejections = 0
 
-  const activeGates = opts['plan-only'] ? GATES.filter((g) => g.key === 'plan') : GATES
+  // Single-gate mode: --plan-only keeps its meaning (plan gate + NOT_RUN review);
+  // --gate <key> evaluates exactly one gate so per-job dispatches (e.g. build) don't
+  // block on sibling gates whose inputs were never supplied, and don't execute
+  // sibling gates as a side effect of this invocation.
+  const singleGateKey = opts['plan-only']
+    ? 'plan'
+    : (typeof opts.gate === 'string' && GATES.some((g) => g.key === opts.gate.trim()) ? opts.gate.trim() : null)
+  if (typeof opts.gate === 'string' && opts.gate.trim() && !singleGateKey) {
+    fail(`invalid --gate '${opts.gate}' (expected one of: ${GATES.map((g) => g.key).join(', ')})`)
+  }
+  const activeGates = singleGateKey ? GATES.filter((g) => g.key === singleGateKey) : GATES
   for (const gateDef of activeGates) {
     const cli = opts[`${gateDef.key}-cli`]
     const model = opts[`${gateDef.key}-model`] || null
@@ -388,8 +398,10 @@ async function main() {
   // Review gate: fail-closed for build/full runs. Standalone --plan-only ticks record
   // NOT_RUN when no --review-output is supplied so a successful plan is not misclassified
   // as a failed review; subsequent build ticks still require independent ACCEPT.
-  let review = opts['plan-only']
-    ? { verdict: 'NOT_RUN', reason: 'plan_only_mode' }
+  // --gate <key> single-gate dispatches are likewise NOT_RUN: the queue parent owns
+  // the review stage between ticks, not this wrapper invocation.
+  let review = singleGateKey
+    ? { verdict: 'NOT_RUN', reason: opts['plan-only'] ? 'plan_only_mode' : `single_gate_mode:${singleGateKey}` }
     : { verdict: 'REJECT', reason: 'no_review_output_supplied' }
   if (opts['review-output']) {
     try {
@@ -432,7 +444,7 @@ async function main() {
   }
 
   const planExit = exitCodeForPlans(results.filter((r) => r.action))
-  const reviewExit = review.verdict === 'ACCEPT' || (opts['plan-only'] && review.verdict === 'NOT_RUN')
+  const reviewExit = review.verdict === 'ACCEPT' || (singleGateKey && review.verdict === 'NOT_RUN')
     ? 0
     : review.verdict === 'DEFER' ? 3 : 2
   process.exit(Math.max(planExit, reviewExit))

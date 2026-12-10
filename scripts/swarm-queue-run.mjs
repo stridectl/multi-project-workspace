@@ -199,7 +199,10 @@ function runJob({ job, task, ctx }) {
       return resolvePromise({ status: 'done', result: { verdict: String(verdict.verdict).toUpperCase(), reason: verdict.reason ?? null, reviewedAt: verdict.reviewedAt ?? null } })
     }
 
-    const repoArg = opts.repository || 'multi-project-workspace'
+    // Per-task repository wins over the tick-wide --repository: queue tasks target
+    // different repos (e.g. multi-project-workspace vs agents), and the repository
+    // feeds both the wrapper's idempotency key and the build execution cwd.
+    const repoArg = task.repository || opts.repository || 'multi-project-workspace'
     const execCwd = resolveExecutionCwd(opts.repository)
     const args = [
       wrapper,
@@ -235,7 +238,10 @@ function runJob({ job, task, ctx }) {
       if (ctx.provider) args.push('--plan-provider', ctx.provider)
     } else if (job.type === 'build') {
       const planJob = Array.isArray(task.jobs) ? task.jobs.find((j) => j.type === 'plan' && j.result?.planArtifactPath) : null
-      args.push('--build-cli', ctx.cli, '--build-prompt', formatBuildPrompt(task.taskId, ctx.prompt, { task, planArtifactPath: planJob?.result?.planArtifactPath || null }))
+      // Single-gate dispatch: without --gate build the wrapper also evaluates the plan
+      // gate (missing --plan-* inputs -> blocked) and runs the build CLI as a side
+      // effect while the overall wrapper still exits 2 (job_blocked).
+      args.push('--gate', 'build', '--build-cli', ctx.cli, '--build-prompt', formatBuildPrompt(task.taskId, ctx.prompt, { task, planArtifactPath: planJob?.result?.planArtifactPath || null }))
       if (ctx.model) args.push('--build-model', ctx.model)
       if (ctx.sessionId) args.push('--build-session', ctx.sessionId)
       if (ctx.provider) args.push('--build-provider', ctx.provider)
