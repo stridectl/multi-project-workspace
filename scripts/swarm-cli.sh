@@ -293,6 +293,12 @@ case "$cmd" in
       const stop = fs.existsSync(paths.stopSwitchPath);
       console.log(`swarm: sessions=${reg.sessions.length} pools=${pools} live=${idle} queue=${qCount} cases=${cCount + boardCases} (state=${cCount}, board=${boardCases}) discoveries=${dCount} killSwitch=${stop ? "ARMED" : "clear"}`);
     '
+    # Per-pool lanes/limits/outcomes from burn telemetry (read-only, best-effort).
+    if [ -f "$SWARM_WORKSPACE_ROOT/agents/src/swarm_pool_status.py" ]; then
+      echo "=== POOL LANES & OUTCOMES ==="
+      (cd "$SWARM_WORKSPACE_ROOT/agents/src" && timeout 10 uv run --no-project python swarm_pool_status.py) \
+        || echo "pool_status: unavailable (telemetry reader failed)"
+    fi
     ;;
   env)
     node --input-type=module -e '
