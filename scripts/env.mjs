@@ -10,16 +10,62 @@ const require = createRequire(import.meta.url)
 export const ROOT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const DEFAULT_ENV_FILE = resolve(ROOT_DIR, '.env')
 export const DEFAULT_DATABASE_PATH = resolve(ROOT_DIR, 'apps/api/data/workspace.sqlite')
+
+// --- Env contract versioning -------------------------------------------------
+// v1 remains the active contract during the refactor. v2 is accepted by every
+// loader so workflows can adopt it before the workspace is fully reconciled;
+// the flip to v2-as-default happens only when reconcile completes.
+export const ENV_CONTRACT_V1 = 'workspace-env-name-aliases/v1'
+export const ENV_CONTRACT_V2 = 'workspace-env-name-aliases/v2'
+export const ENV_CONTRACT_SUPPORTED_VERSIONS = Object.freeze([ENV_CONTRACT_V1, ENV_CONTRACT_V2])
+export const DEFAULT_ENV_CONTRACT_VERSION = 'v1'
+
 export const ENV_CONTRACT = Object.freeze(
   JSON.parse(readFileSync(new URL('./env-name-aliases.json', import.meta.url), 'utf8'))
 )
 export const ENV_CONTRACT_VALIDATION = validateEnvContract(ENV_CONTRACT)
+export const ENV_CONTRACT_VERSION = parseEnvContractVersion(ENV_CONTRACT)
+export const ENV_CONTRACT_MIGRATION = Object.freeze({
+  activeVersion: DEFAULT_ENV_CONTRACT_VERSION,
+  targetVersion: 'v2',
+  dualVersionSupported: true,
+  reconciled: false,
+})
 export const ENV_NAME_ALIASES = Object.freeze(ENV_CONTRACT.aliases)
+
+/** Map a contract document to its supported version tag ('v1' | 'v2' | null). */
+export function parseEnvContractVersion(contract) {
+  const version = contract?.schemaVersion
+  if (version === ENV_CONTRACT_V1) return 'v1'
+  if (version === ENV_CONTRACT_V2) return 'v2'
+  return null
+}
+
+function _validateMigrationBlock(migration, issues) {
+  if (!migration || typeof migration !== 'object' || Array.isArray(migration)) {
+    issues.push('invalid_migration_block')
+    return
+  }
+  if (typeof migration.reconciled !== 'boolean') issues.push('invalid_migration_reconciled')
+  if (migration.removedAliases !== undefined) {
+    if (!Array.isArray(migration.removedAliases)) {
+      issues.push('removed_aliases_not_array')
+    } else if (migration.removedAliases.some((name) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))) {
+      issues.push('invalid_removed_alias')
+    }
+  }
+}
 
 export function validateEnvContract(contract) {
   const issues = []
   const envName = /^[A-Za-z_][A-Za-z0-9_]*$/
-  if (contract?.schemaVersion !== 'workspace-env-name-aliases/v1') issues.push('schema_version')
+  const version = parseEnvContractVersion(contract)
+  if (!version) issues.push('schema_version')
+  if (version === 'v2') {
+    // v2 documents must declare their migration state; v1 documents keep the
+    // pre-migration shape where the block is absent.
+    _validateMigrationBlock(contract.migration, issues)
+  }
   const ownedNames = new Map()
   for (const [canonical, aliases] of Object.entries(contract?.aliases || {})) {
     if (!envName.test(canonical)) issues.push(`invalid_canonical:${canonical}`)
@@ -69,7 +115,61 @@ export function validateEnvContract(contract) {
     if (profile.selector && !envName.test(profile.selector)) issues.push(`invalid_selector:${name}`)
   }
   if (issues.length) throw new Error(`env_contract_invalid:${issues.join(',')}`)
-  return { ok: true, schemaVersion: contract.schemaVersion }
+  return { ok: true, schemaVersion: contract.schemaVersion, version }
+}
+
+/** Read, validate and version-tag a contract document from disk. */
+export function loadEnvContract(path, { env = process.env } = {}) {
+  let contract
+  try {
+    contract = JSON.parse(readFileSync(path, 'utf8'))
+  } catch (error) {
+    throw new Error(`env_contract_unreadable:${path}:${error.message}`)
+  }
+  const validation = validateEnvContract(contract)
+  const version = parseEnvContractVersion(contract)
+  const pin = parseEnvContractVersionPin(env.SWARM_ENV_CONTRACT_VERSION)
+  const diagnostics = []
+  if (pin.requested && pin.requested !== version) {
+    // Dual-version support: the workflow's pin is recorded even when the
+    // document on disk is the other version, so callers can decide (v1 stays
+    // active during the refactor, v2 documents load for migrated workflows).
+    diagnostics.push({ type: 'version_unavailable', requested: pin.requested, available: version, path })
+  }
+  return Object.freeze({ contract, version, schemaVersion: validation.schemaVersion, path, diagnostics })
+}
+
+function parseEnvContractVersionPin(raw) {
+  const requested = String(raw ?? '').trim().toLowerCase()
+  if (!requested) return { requested: null, valid: true }
+  if (requested === '1' || requested === 'v1') return { requested: 'v1', valid: true }
+  if (requested === '2' || requested === 'v2') return { requested: 'v2', valid: true }
+  return { requested: raw, valid: false }
+}
+
+/**
+ * Resolve which contract version governs the current process.
+ * Default stays v1 until the workspace is fully reconciled to v2; a valid
+ * `SWARM_ENV_CONTRACT_VERSION` pin selects either version for migrated
+ * workflows. Invalid pins fall back to the default with a diagnostic.
+ */
+export function selectEnvContractVersion({ contract = ENV_CONTRACT, env = process.env } = {}) {
+  const available = parseEnvContractVersion(contract)
+  const pin = parseEnvContractVersionPin(env.SWARM_ENV_CONTRACT_VERSION)
+  const diagnostics = []
+  if (!pin.valid) diagnostics.push({ type: 'invalid_version_pin', value: pin.requested, allowed: ['v1', 'v2'] })
+  let active
+  if (pin.valid && pin.requested) {
+    active = pin.requested
+    if (pin.requested !== available) {
+      diagnostics.push({ type: 'version_unavailable', requested: pin.requested, available })
+    }
+  } else {
+    // v1 governs until reconciliation completes; v2 documents still load for
+    // migrated workflows via loadEnvContract.
+    active = DEFAULT_ENV_CONTRACT_VERSION
+  }
+  return Object.freeze({ active, available, pinned: Boolean(pin.valid && pin.requested), diagnostics })
 }
 
 export function resolveEnvFilePath(profileName, { baseDir, baseDirs = {}, env = process.env } = {}) {
