@@ -3,7 +3,9 @@
 - Task: reconcile the 2026-12-09 quarantined recovered test suites one at a time
   against current `multi-project-workspace` behavior; promote only fully passing suites.
 - Date: 2026-12-10
-- Base commit: `482cd9c` (master, synced with `origin/master`)
+- Final verification base: `15ba227` (master, synced with `origin/master`). Initial
+  triage ran at `482cd9c`; the intervening `15ba227` touches only
+  `scripts/swarm-queue-run.mjs` and does not affect these suites.
 - Handoff: `~/.local/state/curl-ai-bridge/handoffs/codex-2026-12-09-worktree-followup.md`
 - Quarantine: `~/.local/state/curl-ai-bridge/active/overnight/quarantine/2026-12-09-recovered-tests/`
 
@@ -19,7 +21,7 @@
   file was deleted or modified.
 - Temp copies were removed; `git status` is clean.
 
-## Results at `482cd9c`
+## Results at final base `15ba227`
 
 | Quarantine suite | Quarantine run | Live counterpart | Live run | Disposition |
 | --- | --- | --- | --- | --- |
