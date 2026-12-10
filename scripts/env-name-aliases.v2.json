@@ -6,6 +6,7 @@
     "removedAliases": []
   },
   "poolAliases": {
+    "free": ["mistral-vibe"],
     "groq": ["console-groq"],
     "nvidia-nim": ["console-nvidia"],
     "openrouter": ["console-openrouter"],
