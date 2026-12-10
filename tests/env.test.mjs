@@ -288,14 +288,20 @@ describe('env contract poolAliases (v2)', () => {
     );
     assert.equal(loaded.version, 'v2');
     assert.deepEqual(loaded.contract.poolAliases, {
-      free: ['mistral-vibe'],
+      'mistral-vibe': ['free'],
       opencode: ['free-cli-opencode', 'console-opencode'],
       'openai-codex': ['chatgpt-codex'],
-      groq: ['console-groq'],
-      'nvidia-nim': ['console-nvidia'],
-      openrouter: ['console-openrouter'],
-      huggingface: ['console-huggingface'],
-      vercel: ['vercel-ai-gateway']
+      'groq-opencode': ['groq', 'console-groq'],
+      'nvidia-opencode': ['nvidia-nim', 'console-nvidia'],
+      'openrouter-opencode': ['openrouter', 'console-openrouter'],
+      'console-huggingface': ['huggingface'],
+      'vercel-aider': ['vercel', 'vercel-ai-gateway'],
+      'nous-hermes': ['hermes'],
+      'github-opencode': ['github-copilot'],
+      'cloudflare-direct': ['cloudflare-worker', 'cloudflare-workers-ai'],
+      'cline-pi-free': ['cline'],
+      'kilo-pi-free': ['kilo'],
+      'radius-pi': ['radius']
     });
   });
 });
