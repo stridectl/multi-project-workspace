@@ -8,6 +8,12 @@ import { spawn } from 'node:child_process'
 import { runToolchainDoctor } from '../apps/api/src/toolchain/diagnostics/toolchain-doctor.js'
 import { assertToolchainInventory } from '../apps/api/src/toolchain/schemas/validator.js'
 import { entrypointAuthorizationGate } from '../apps/api/src/toolchain/dispatch/auth-authority.js'
+import {
+  evaluateOperatorVerdict,
+  requiresOperatorVerdict,
+  toolchainPlanDigest,
+  toolchainPlanRef
+} from '../apps/api/src/toolchain/configuration/operator-verdict.js'
 
 const argv = process.argv.slice(2)
 const isJson = argv.includes('--json')
@@ -15,10 +21,17 @@ const wantApply = argv.includes('--apply')
 // --dry-run is accepted explicitly; the planner always emits a dry-run plan
 // unless --apply is passed, in which case steps are executed for real.
 const wantDryRun = argv.includes('--dry-run') || !wantApply
+const verdictTaskIdx = argv.indexOf('--verdict-task')
+const verdictTaskArg = verdictTaskIdx >= 0 && argv[verdictTaskIdx + 1] ? argv[verdictTaskIdx + 1] : null
 
 const inventory = scanToolchain()
 assertToolchainInventory(inventory)
 const plan = buildToolchainUpdatePlan(inventory)
+// Plan digest binds an operator verdict to this exact plan (see
+// operator-verdict.js). Dry-run output exposes it so a review task can be
+// created with evidenceRef toolchain-plan-sha256:<planDigest> before applying.
+const planDigest = toolchainPlanDigest({ platform: plan.platform, steps: plan.steps })
+const planRef = toolchainPlanRef(planDigest)
 
 function spawnPromise(bin, args) {
   return new Promise((resolve) => {
@@ -30,7 +43,7 @@ function spawnPromise(bin, args) {
   })
 }
 
-let output = plan
+let output = { ...plan, planDigest, planRef }
 if (wantApply) {
   // Mutating entrypoint: same fail-closed authorization gate as the dispatch
   // stack (case WISH-0DFDAC58, decision: governance-auth). Denied actors
@@ -56,11 +69,43 @@ if (wantApply) {
     }
     process.exit(4)
   }
+  // Interactive applies additionally require an operator ACCEPT verdict bound
+  // to this plan (case WISH-0DFDAC58 second half). Denied verdicts exit 4
+  // before any step executes.
+  let operatorVerdict = null
+  if (requiresOperatorVerdict({
+    verdictTask: verdictTaskArg,
+    env: process.env,
+    isTTY: Boolean(process.stdin.isTTY)
+  })) {
+    operatorVerdict = evaluateOperatorVerdict({
+      taskId: verdictTaskArg,
+      planDigest,
+      env: process.env
+    })
+    if (!operatorVerdict.satisfied) {
+      const payload = {
+        ok: false,
+        reason: operatorVerdict.reason,
+        taskId: operatorVerdict.taskId,
+        planDigest: operatorVerdict.planDigest,
+        expectedRef: operatorVerdict.expectedRef,
+        error: `operator_verdict_denied:${operatorVerdict.reason}`
+      }
+      if (isJson) {
+        process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+      } else {
+        process.stderr.write(`Toolchain Update: ${payload.error} expectedRef=${operatorVerdict.expectedRef}\n`)
+      }
+      process.exit(4)
+    }
+  }
   const execution = await executeToolchainUpdatePlan(plan, {
     apply: true,
     spawnFn: spawnPromise
   })
-  output = { plan, execution, dryRun: false, authorization }
+  output = { plan, execution, dryRun: false, authorization, planDigest, planRef }
+  if (operatorVerdict) output.operatorVerdict = operatorVerdict
   // Post-apply verification: re-scan and doctor the resulting environment.
   // Reported alongside execution results; it does not retroactively fail the
   // run (steps already executed), `verification.healthy` carries the verdict.
@@ -95,6 +140,10 @@ if (wantApply && output.execution) {
 if (wantApply && output.authorization) {
   const a = output.authorization
   process.stdout.write(`\nAuthorization: authorized=${a.authorized} mode=${a.mode} actor=${a.actorId} reason=${a.reason}\n`)
+}
+if (wantApply && output.operatorVerdict) {
+  const v = output.operatorVerdict
+  process.stdout.write(`OperatorVerdict: satisfied=${v.satisfied} task=${v.taskId} reason=${v.reason}\n`)
 }
 if (wantApply && output.verification) {
   const v = output.verification
