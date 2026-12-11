@@ -6,6 +6,8 @@
 - Final verification base: `15ba227` (master, synced with `origin/master`). Initial
   triage ran at `482cd9c`; the intervening `15ba227` touches only
   `scripts/swarm-queue-run.mjs` and does not affect these suites.
+- Re-verified 2026-12-11 at `6ceaca9` (master, synced with `origin/master`): the
+  dispositions below are unchanged. See "Re-verification at `6ceaca9`".
 - Handoff: `~/.local/state/curl-ai-bridge/handoffs/codex-2026-12-09-worktree-followup.md`
 - Quarantine: `~/.local/state/curl-ai-bridge/active/overnight/quarantine/2026-12-09-recovered-tests/`
 
@@ -36,6 +38,30 @@
 The five name-matching quarantine copies are the pre-reconciliation snapshots; the
 reconciled live files pass fully and remain the promoted artifacts. The two
 quarantine files with no direct live counterpart are retired in place below.
+
+## Re-verification at `6ceaca9` (2026-12-11)
+
+Every suite was re-run alone at the current head; counts match the table above and
+nothing was changed in `tests/` or production code.
+
+| Suite | Run | Result |
+| --- | --- | --- |
+| `tests/swarm-preflight.test.mjs` | live | 45 pass / 0 fail |
+| `tests/remote-control-sources.test.mjs` | live | 31 pass / 0 fail |
+| `tests/swarm-lease.test.mjs` | live | 22 pass / 0 fail |
+| `tests/swarm-health-summary.test.mjs` | live | 78 pass / 0 fail |
+| `tests/swarm-health-summary-deliver.test.mjs` | live | 83 pass / 0 fail |
+| `tests/swarm-overnight-supervisor.test.mjs` | live | 91 pass / 0 fail |
+| `tests/case-promotion-evidence.test.mjs` + `-cli` | live | 5 + 3 pass / 0 fail |
+| quarantine `remote-control-sources` | staged `_triage-*` | 0 pass / 1 load failure (`readFileSync` from `node:fs/promises`) |
+| quarantine `swarm-preflight` | staged `_triage-*` | 43 pass / 2 fail |
+| quarantine `swarm-lease` | staged `_triage-*` | 7 pass / 15 fail |
+| quarantine `swarm-health-summary` | staged `_triage-*` | 53 pass / 25 fail |
+| quarantine `swarm-health-summary-deliver` | staged `_triage-*` | 0 pass / 1 file failure (missing `DEFAULT_NOTIFY_SEND_BIN` import, removed `mock.reset()`) |
+| quarantine `swarm-overnight-recovered` | staged `_triage-*` | 75 pass / 13 fail; all 88 test names are present in the 91-name live supervisor suite |
+| quarantine `case-promotion-evidence-reconcile` | staged `_triage-*` | 10 pass / 15 fail; 14 `case_assessment_missing:TEST-C-001`, 1 production-`commitMap` assumption |
+
+Staged copies were removed after each run; `git status` is clean.
 
 ## Precise failure causes (retained in quarantine)
 
