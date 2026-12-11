@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 import { scanToolchain } from '../apps/api/src/toolchain/index.js'
+import { assertToolchainInventory } from '../apps/api/src/toolchain/schemas/validator.js'
 
 const args = new Set(process.argv.slice(2))
 const inventory = scanToolchain()
+assertToolchainInventory(inventory)
 
 if (args.has('--json')) {
   process.stdout.write(`${JSON.stringify(inventory, null, 2)}\n`)

@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 import { scanToolchain } from '../apps/api/src/toolchain/index.js'
 import { runToolchainDoctor } from '../apps/api/src/toolchain/diagnostics/toolchain-doctor.js'
+import { assertToolchainInventory } from '../apps/api/src/toolchain/schemas/validator.js'
 
 const args = new Set(process.argv.slice(2))
 const noFail = args.has('--no-fail')
 const inventory = scanToolchain()
+assertToolchainInventory(inventory)
 const report = runToolchainDoctor(inventory)
 const exitCode = report.healthy || noFail ? 0 : 1
 

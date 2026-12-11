@@ -4,6 +4,8 @@ import { scanToolchain } from '../apps/api/src/toolchain/index.js'
 import { loadToolchainEnvConfig } from '../apps/api/src/toolchain/configuration/env-config-loader.js'
 import { generateToolchainPlan } from '../apps/api/src/toolchain/configuration/shell-config-generator.js'
 import { applyToolchainConfig, restoreToolchainConfig } from '../apps/api/src/toolchain/configuration/configure-apply.js'
+import { runToolchainDoctor } from '../apps/api/src/toolchain/diagnostics/toolchain-doctor.js'
+import { assertToolchainInventory } from '../apps/api/src/toolchain/schemas/validator.js'
 
 const argv = process.argv.slice(2)
 const isJson = argv.includes('--json')
@@ -35,6 +37,7 @@ if (restoreArg) {
   })
 } else {
   const inventory = scanToolchain()
+  assertToolchainInventory(inventory)
   const envConfig = loadToolchainEnvConfig({ inventory })
   const plan = generateToolchainPlan(inventory, envConfig)
   if (!(shellArg in plan.snippets)) {
@@ -51,8 +54,20 @@ if (restoreArg) {
   })
 }
 
+// Post-apply verification: re-scan and doctor the resulting environment.
+// Verification is reported, not retroactively fail-closed — the apply already
+// happened; `verification.healthy` carries the health verdict.
+if (result.applied || result.restored) {
+  const verificationInventory = scanToolchain()
+  assertToolchainInventory(verificationInventory)
+  result.verification = runToolchainDoctor(verificationInventory)
+}
+
 if (isJson) {
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
 } else {
-  process.stdout.write(`Toolchain Configure: mode=${result.mode} applied=${Boolean(result.applied || result.restored)} target=${result.targetPath}${result.backupPath ? ` backup=${result.backupPath}` : ''}\n`)
+  const verified = result.verification
+    ? ` verification=healthy:${result.verification.healthy} (ok=${result.verification.summary.ok}, warn=${result.verification.summary.warn}, error=${result.verification.summary.error})`
+    : ''
+  process.stdout.write(`Toolchain Configure: mode=${result.mode} applied=${Boolean(result.applied || result.restored)} target=${result.targetPath}${result.backupPath ? ` backup=${result.backupPath}` : ''}${verified}\n`)
 }

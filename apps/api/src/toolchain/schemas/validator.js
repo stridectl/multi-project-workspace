@@ -1,3 +1,10 @@
+import { readFileSync } from 'node:fs'
+
+export function loadToolchainInventorySchema() {
+  const schemaUrl = new URL('./toolchain-inventory.schema.json', import.meta.url)
+  return JSON.parse(readFileSync(schemaUrl, 'utf8'))
+}
+
 function resolveRef(ref, rootSchema) {
   if (!ref || !ref.startsWith('#/')) {
     throw new Error(`Unsupported $ref: ${ref}`)
@@ -80,4 +87,8 @@ export function assertInventorySchema(value, schema, label = 'inventory') {
   if (errors.length > 0) {
     throw new Error(`${label} failed schema validation:\n- ${errors.join('\n- ')}`)
   }
+}
+
+export function assertToolchainInventory(inventory) {
+  assertInventorySchema(inventory, loadToolchainInventorySchema(), 'inventory')
 }

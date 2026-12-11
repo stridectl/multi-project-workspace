@@ -5,6 +5,8 @@ import {
   executeToolchainUpdatePlan
 } from '../apps/api/src/toolchain/update-planner.js'
 import { spawn } from 'node:child_process'
+import { runToolchainDoctor } from '../apps/api/src/toolchain/diagnostics/toolchain-doctor.js'
+import { assertToolchainInventory } from '../apps/api/src/toolchain/schemas/validator.js'
 
 const argv = process.argv.slice(2)
 const isJson = argv.includes('--json')
@@ -14,6 +16,7 @@ const wantApply = argv.includes('--apply')
 const wantDryRun = argv.includes('--dry-run') || !wantApply
 
 const inventory = scanToolchain()
+assertToolchainInventory(inventory)
 const plan = buildToolchainUpdatePlan(inventory)
 
 function spawnPromise(bin, args) {
@@ -33,6 +36,12 @@ if (wantApply) {
     spawnFn: spawnPromise
   })
   output = { plan, execution, dryRun: false }
+  // Post-apply verification: re-scan and doctor the resulting environment.
+  // Reported alongside execution results; it does not retroactively fail the
+  // run (steps already executed), `verification.healthy` carries the verdict.
+  const verificationInventory = scanToolchain()
+  assertToolchainInventory(verificationInventory)
+  output.verification = runToolchainDoctor(verificationInventory)
 }
 
 if (isJson) {
@@ -57,6 +66,10 @@ if (wantApply && output.execution) {
       }\n`
     )
   }
+}
+if (wantApply && output.verification) {
+  const v = output.verification
+  process.stdout.write(`\nVerification: healthy=${v.healthy} (ok=${v.summary.ok}, warn=${v.summary.warn}, error=${v.summary.error})\n`)
 }
 process.stdout.write(`\nScheduler: ${plan.scheduler.kind}\n${plan.scheduler.snippet}\n`)
 process.exit(0)

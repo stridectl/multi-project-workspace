@@ -2,6 +2,7 @@
 import { scanToolchain } from '../apps/api/src/toolchain/index.js'
 import { loadToolchainEnvConfig } from '../apps/api/src/toolchain/configuration/env-config-loader.js'
 import { generateToolchainPlan } from '../apps/api/src/toolchain/configuration/shell-config-generator.js'
+import { assertToolchainInventory } from '../apps/api/src/toolchain/schemas/validator.js'
 
 const argv = process.argv.slice(2)
 const isJson = argv.includes('--json')
@@ -9,6 +10,7 @@ const shellIdx = argv.indexOf('--shell')
 const requestedShell = shellIdx >= 0 ? argv[shellIdx + 1] : null
 
 const inventory = scanToolchain()
+assertToolchainInventory(inventory)
 const envConfig = loadToolchainEnvConfig({ inventory })
 const plan = generateToolchainPlan(inventory, envConfig)
 
