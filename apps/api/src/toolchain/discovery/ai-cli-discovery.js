@@ -18,6 +18,8 @@ const AI_CLI_SPECS = [
   { name: 'cline', cmd: 'cline', args: ['--version'] },
   { name: 'vibe', cmd: 'vibe', args: ['--version'] },
   { name: 'kilo', cmd: 'kilo', args: ['--version'] },
+  { name: 'pi', cmd: 'pi', args: ['--version'] },
+  { name: 'fx', cmd: 'fx', args: ['--version'] },
   { name: 'gemini-api', cmd: 'gemini-api', args: ['--version'] },
   { name: 'llama-server', cmd: 'llama-server', args: ['--version'] },
   { name: 'colab', cmd: 'colab', args: ['--version'] },

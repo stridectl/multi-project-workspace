@@ -8,16 +8,28 @@ export const TOOLCHAIN_UPDATE_CLI_PATH = fileURLToPath(
   new URL('../../../../scripts/toolchain-update.mjs', import.meta.url)
 )
 
+// Self-update commands verified against each CLI's own updater. `hermes
+// update` needs `--yes` because the planner spawns without a TTY; it drains
+// in-flight gateway turns before restarting the gateway.
 const AI_CLI_SPECS = [
   { name: 'agy', stepId: 'agy-update', bin: 'agy', args: ['update'] },
   { name: 'copilot', stepId: 'copilot-update', bin: 'copilot', args: ['update'] },
   { name: 'opencode', stepId: 'opencode-upgrade', bin: 'opencode', args: ['upgrade'] },
-  { name: 'kilo', stepId: 'kilo-upgrade', bin: 'kilo', args: ['upgrade'] }
+  { name: 'kilo', stepId: 'kilo-upgrade', bin: 'kilo', args: ['upgrade'] },
+  { name: 'hermes', stepId: 'hermes-update', bin: 'hermes', args: ['update', '--yes'] },
+  { name: 'pi', stepId: 'pi-update', bin: 'pi', args: ['update'] },
+  { name: 'fx', stepId: 'fx-update', bin: 'fx', args: ['update'] }
 ]
 
 function findInventoryAiCli(inventory, name) {
   return Array.isArray(inventory?.aiClis)
     ? inventory.aiClis.find((record) => record?.name === name)
+    : undefined
+}
+
+function findInventoryUtility(inventory, name) {
+  return Array.isArray(inventory?.utilities)
+    ? inventory.utilities.find((record) => record?.name === name)
     : undefined
 }
 
@@ -83,8 +95,15 @@ export function buildToolchainUpdatePlan(inventory, options = {}) {
     addStep('uv-tool-upgrade-all', 'uv', uvBin, ['tool', 'upgrade', '--all'], 'Upgrade all uv-managed user tools')
   }
 
+  const rustupBin = managerBin(inventory, 'rustup')
+  if (rustupBin) {
+    addStep('rustup-update', 'rustup', rustupBin, ['update'], 'Update rustup and the default Rust toolchain')
+  }
+
   const npmBin = managerBin(inventory, 'npm')
   if (npmBin) {
+    // Blanket `npm update -g` preserves `npm link`ed globals (verified: the
+    // linked @stridectl/cli survived weekly runs ahead of the registry build).
     addStep('npm-global-update', 'npm', npmBin, ['update', '-g'], 'Update globally installed npm packages')
   }
 
@@ -112,6 +131,19 @@ export function buildToolchainUpdatePlan(inventory, options = {}) {
         `Self-update the ${spec.name} AI CLI`
       )
     }
+  }
+
+  // Only the standalone lightning binary owns an updater; the uv-managed
+  // lightning-sdk shim at the same path just prints install instructions.
+  const lightning = findInventoryUtility(inventory, 'lightning')
+  if (lightning?.available && lightning?.standalone === true) {
+    addStep(
+      'lightning-update',
+      'lightning',
+      lightning.path || 'lightning',
+      ['update'],
+      'Self-update the standalone Lightning CLI'
+    )
   }
 
   const scheduler = win

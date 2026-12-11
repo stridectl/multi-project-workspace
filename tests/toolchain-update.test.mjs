@@ -121,6 +121,82 @@ describe('toolchain-update.mjs / buildToolchainUpdatePlan', () => {
     assert.equal(plan.cliArtifactBoundary.mergeNativeArtifacts, false);
   });
 
+  test('includes rustup and hermes/pi/fx self-update steps when available', () => {
+    const plan = buildToolchainUpdatePlan(makeInventory({
+      packageManagers: {
+        rustup: { available: true, path: '/home/user/.cargo/bin/rustup' },
+        npm: { available: false }
+      },
+      aiClis: [
+        { name: 'hermes', available: true, path: '/home/user/.local/bin/hermes' },
+        { name: 'pi', available: true },
+        { name: 'fx', available: true, path: '/home/user/.local/bin/fx' }
+      ]
+    }));
+
+    assert.deepEqual(plan.steps.map((step) => step.id), [
+      'rustup-update',
+      'hermes-update',
+      'pi-update',
+      'fx-update'
+    ]);
+
+    const rustup = plan.steps[0];
+    assert.equal(rustup.tool, 'rustup');
+    assert.equal(rustup.bin, '/home/user/.cargo/bin/rustup');
+    assert.deepEqual(rustup.args, ['update']);
+
+    const hermes = plan.steps[1];
+    assert.equal(hermes.bin, '/home/user/.local/bin/hermes');
+    assert.deepEqual(hermes.args, ['update', '--yes']);
+
+    const pi = plan.steps[2];
+    assert.equal(pi.bin, 'pi');
+    assert.deepEqual(pi.args, ['update']);
+
+    const fx = plan.steps[3];
+    assert.equal(fx.bin, '/home/user/.local/bin/fx');
+    assert.deepEqual(fx.args, ['update']);
+  });
+
+  test('omits hermes/pi/fx steps when those CLIs are unavailable', () => {
+    const plan = buildToolchainUpdatePlan(makeInventory({
+      aiClis: [
+        { name: 'hermes', available: false, path: '/stale/hermes' },
+        { name: 'pi', available: false },
+        { name: 'fx', available: false }
+      ]
+    }));
+
+    assert.deepEqual(plan.steps, []);
+  });
+
+  test('includes the lightning step only for the standalone binary', () => {
+    const standalone = buildToolchainUpdatePlan(makeInventory({
+      utilities: [
+        { name: 'lightning', available: true, path: '/home/user/.local/bin/lightning', standalone: true }
+      ]
+    }));
+    const lightning = standalone.steps.find((step) => step.id === 'lightning-update');
+    assert.ok(lightning, 'standalone lightning step should exist');
+    assert.equal(lightning.bin, '/home/user/.local/bin/lightning');
+    assert.deepEqual(lightning.args, ['update']);
+
+    const shim = buildToolchainUpdatePlan(makeInventory({
+      utilities: [
+        { name: 'lightning', available: true, path: '/home/user/.local/bin/lightning', standalone: false }
+      ]
+    }));
+    assert.deepEqual(shim.steps, []);
+
+    const legacy = buildToolchainUpdatePlan(makeInventory({
+      utilities: [
+        { name: 'lightning', available: true, path: '/home/user/.local/bin/lightning' }
+      ]
+    }));
+    assert.deepEqual(legacy.steps, []);
+  });
+
   test('handles a missing inventory without throwing', () => {
     const plan = buildToolchainUpdatePlan(undefined);
 

@@ -21,12 +21,14 @@ export function discoverPackageManagers({
         { name: 'winget', cmd: 'winget.exe', args: ['--version'] },
         { name: 'npm', cmd: 'npm.cmd', args: ['--version'] },
         { name: 'uv', cmd: 'uv.exe', args: ['--version'] },
+        { name: 'rustup', cmd: 'rustup.exe', args: ['--version'] },
         { name: 'pip', cmd: 'pip.exe', args: ['--version'] }
       ]
     : [
         { name: 'apt', cmd: 'apt-get', args: ['--version'] },
         { name: 'npm', cmd: 'npm', args: ['--version'] },
         { name: 'uv', cmd: 'uv', args: ['--version'] },
+        { name: 'rustup', cmd: 'rustup', args: ['--version'] },
         { name: 'pip', cmd: 'pip3', args: ['--version'] }
       ]
 
