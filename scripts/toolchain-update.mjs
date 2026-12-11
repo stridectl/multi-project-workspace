@@ -15,6 +15,8 @@ import {
   toolchainPlanRef
 } from '../apps/api/src/toolchain/configuration/operator-verdict.js'
 import { appendExecutionLedger } from '../apps/api/src/toolchain/configuration/execution-ledger.js'
+import { createScopedBackup } from '../apps/api/src/toolchain/configuration/scoped-backups.js'
+import { isAbsolute } from 'node:path'
 
 const argv = process.argv.slice(2)
 const isJson = argv.includes('--json')
@@ -101,11 +103,31 @@ if (wantApply) {
       process.exit(4)
     }
   }
+  // Scoped manifest backup of exactly the step binary paths about to be
+  // touched, taken before any step executes (fail-closed on backup error).
+  // The manifest reference lands in the same ledger entry as the run.
+  let backup
+  try {
+    backup = createScopedBackup({
+      kind: 'toolchain-update',
+      targets: plan.steps.map((s) => s.bin).filter((b) => typeof b === 'string' && isAbsolute(b)),
+      planDigest,
+      env: process.env
+    })
+  } catch (error) {
+    const payload = { ok: false, error: `backup_failed:${error?.message || error}` }
+    if (isJson) {
+      process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+    } else {
+      process.stderr.write(`Toolchain Update: ${payload.error}\n`)
+    }
+    process.exit(4)
+  }
   const execution = await executeToolchainUpdatePlan(plan, {
     apply: true,
     spawnFn: spawnPromise
   })
-  output = { plan, execution, dryRun: false, authorization, planDigest, planRef }
+  output = { plan, execution, dryRun: false, authorization, planDigest, planRef, backup }
   if (operatorVerdict) output.operatorVerdict = operatorVerdict
   // Post-apply verification: re-scan and doctor the resulting environment.
   // Reported alongside execution results; it does not retroactively fail the
@@ -127,6 +149,7 @@ if (wantApply) {
       : null,
     planDigest,
     planRef,
+    backupManifest: { root: backup.root, manifestPath: backup.manifestPath },
     steps: execution.results.map((r) => ({
       id: r.id, tool: r.tool, ok: r.ok, exitCode: r.exitCode, error: r.error ?? null
     })),
@@ -169,6 +192,9 @@ if (wantApply && output.authorization) {
 if (wantApply && output.operatorVerdict) {
   const v = output.operatorVerdict
   process.stdout.write(`OperatorVerdict: satisfied=${v.satisfied} task=${v.taskId} reason=${v.reason}\n`)
+}
+if (wantApply && output.backup) {
+  process.stdout.write(`Backup: manifest=${output.backup.manifestPath} targets=${output.backup.manifest.targets.length}\n`)
 }
 if (wantApply && output.ledger) {
   process.stdout.write(`Ledger: appended=${output.ledger.appended} path=${output.ledger.path}\n`)

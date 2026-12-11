@@ -14,6 +14,7 @@ import {
   toolchainPlanRef
 } from '../apps/api/src/toolchain/configuration/operator-verdict.js'
 import { appendExecutionLedger } from '../apps/api/src/toolchain/configuration/execution-ledger.js'
+import { createScopedBackup } from '../apps/api/src/toolchain/configuration/scoped-backups.js'
 
 const argv = process.argv.slice(2)
 const isJson = argv.includes('--json')
@@ -102,15 +103,33 @@ function authorizeOperatorVerdict(planDigest) {
   return verdict
 }
 
+// Scoped manifest backup of the target file, taken before any mutation
+// (fail-closed on backup error); referenced from the ledger entry.
+function createTargetBackup(kind, digest) {
+  try {
+    return createScopedBackup({ kind, targets: [targetPath], planDigest: digest, env: process.env })
+  } catch (error) {
+    const payload = { ok: false, error: `backup_failed:${error?.message || error}` }
+    if (isJson) {
+      process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+    } else {
+      process.stderr.write(`Toolchain Configure: ${payload.error}\n`)
+    }
+    process.exit(4)
+  }
+}
+
 let result
 let authorization = null
 let operatorVerdict = null
+let backupManifest = null
 let planDigest = null
 if (restoreArg) {
   planDigest = toolchainPlanDigest({ action: 'restore', backupPath: path.resolve(restoreArg) })
   if (applyFlag) {
     authorization = authorizeMutation('/toolchain/configure')
     operatorVerdict = authorizeOperatorVerdict(planDigest)
+    backupManifest = createTargetBackup('toolchain-configure-restore', planDigest)
   }
   result = restoreToolchainConfig({
     targetPath,
@@ -130,6 +149,7 @@ if (restoreArg) {
   if (applyFlag) {
     authorization = authorizeMutation('/toolchain/configure')
     operatorVerdict = authorizeOperatorVerdict(planDigest)
+    backupManifest = createTargetBackup('toolchain-configure', planDigest)
   }
   result = applyToolchainConfig({
     targetPath,
@@ -147,6 +167,9 @@ if (planDigest) {
   result.planRef = toolchainPlanRef(planDigest)
 }
 if (operatorVerdict) result.operatorVerdict = operatorVerdict
+if (backupManifest) {
+  result.backupManifest = { root: backupManifest.root, manifestPath: backupManifest.manifestPath }
+}
 
 // Post-apply verification: re-scan and doctor the resulting environment.
 // Verification is reported, not retroactively fail-closed — the apply already
@@ -176,6 +199,9 @@ if (result.applied || result.restored) {
     applied: Boolean(result.applied),
     restored: Boolean(result.restored),
     backupPath: result.backupPath ?? null,
+    backupManifest: backupManifest
+      ? { root: backupManifest.root, manifestPath: backupManifest.manifestPath }
+      : null,
     verification: result.verification
       ? {
           healthy: result.verification.healthy,
