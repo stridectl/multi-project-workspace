@@ -203,7 +203,7 @@ function runJob({ job, task, ctx }) {
     // different repos (e.g. multi-project-workspace vs agents), and the repository
     // feeds both the wrapper's idempotency key and the build execution cwd.
     const repoArg = task.repository || opts.repository || 'multi-project-workspace'
-    const execCwd = resolveExecutionCwd(opts.repository)
+    const execCwd = resolveExecutionCwd(repoArg)
     const args = [
       wrapper,
       '--session-policy', 'pinned',
@@ -617,7 +617,7 @@ async function main() {
   if (!opts['dry-run'] && !['review', 'publish'].includes(job.type)) {
     const readiness = collectSwarmReadiness({
       task: effectiveTask,
-      rootDir: resolveExecutionCwd(opts.repository) || process.cwd(),
+      rootDir: resolveExecutionCwd(task.repository || opts.repository || 'multi-project-workspace') || process.cwd(),
       env: stateEnv,
       registryPath,
       allowProviderBootstrap: job.type === 'plan'
