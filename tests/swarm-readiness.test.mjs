@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { strictEqual, ok } from 'node:assert'
 import { describe, test } from 'node:test'
 import { homedir } from 'node:os'
-import { evaluateSwarmReadiness, collectSwarmReadiness, canBootstrapProviderHealth, parseAgyUsage } from '../scripts/swarm-readiness.mjs'
+import { evaluateSwarmReadiness, collectSwarmReadiness, canBootstrapProviderHealth, parseAgyUsage, DEFAULT_POOL_USAGE_MAX_AGE_MS, POOL_USAGE_POLICY_VERSION } from '../scripts/swarm-readiness.mjs'
 
 const TMP_DIR = '/tmp/swarm-readiness-test-' + Date.now()
 
@@ -312,6 +312,57 @@ describe('collectSwarmReadiness', () => {
     // Provider evidence is stale, so the report should reflect unhealthy/unavailable provider state
     ok(result.evidenceFreshness.providerModel.state !== 'fresh_healthy')
     ok(result.evidenceFreshness.providerModel.model.detail.includes('stale'))
+  })
+
+  describe('pool-usage freshness (poolUsagePolicy v2026-12-11.1, 5h, tier-independent)', () => {
+    const HOUR = 60 * 60 * 1000
+    const runWithQuotaAge = (ageMs, extra = {}) => {
+      mkdirSync(TMP_DIR, { recursive: true })
+      const nowMs = Date.parse('2026-12-11T12:00:00.000Z')
+      const registryPath = resolve(TMP_DIR, 'swarm-sessions-pool-usage.json')
+      writeFileSync(registryPath, JSON.stringify({
+        sessions: [],
+        updatedAt: new Date(nowMs).toISOString(),
+        quotaObservations: [{ quotaPool: 'default', observedAt: new Date(nowMs - ageMs).toISOString(), policy: 'normal', exhausted: false }]
+      }))
+      return collectSwarmReadiness({
+        task: { taskId: 'test-pool-usage', pinned: { cli: 'opencode', provider: 'console-groq', model: 'llama3-8b', quotaPool: 'default' } },
+        rootDir: process.cwd(),
+        env: { SWARM_STATE_DIR: TMP_DIR, DISPATCH_STATE_DIR: TMP_DIR, HOME: homedir() },
+        registryPath,
+        stateDir: TMP_DIR,
+        leaseStoreObservations: [],
+        nowMs,
+        maxAgeMs: 24 * HOUR, // generous tier window must NOT widen pool-usage freshness
+        maxFutureSkewMs: 0,
+        ...extra
+      })
+    }
+
+    test('default pool-usage window is 5h under policy 2026-12-11.1', () => {
+      strictEqual(DEFAULT_POOL_USAGE_MAX_AGE_MS, 5 * HOUR)
+      strictEqual(POOL_USAGE_POLICY_VERSION, '2026-12-11.1')
+    })
+
+    test('pool used 4h ago passes the quota freshness gate', () => {
+      const result = runWithQuotaAge(4 * HOUR)
+      strictEqual(result.evidenceFreshness.quota.state, 'fresh_healthy')
+      strictEqual(result.evidenceFreshness.quota.maxAgeMs, 5 * HOUR)
+      strictEqual(result.checks.find(c => c.id === 'quota_freshness')?.state, 'PASS')
+    })
+
+    test('pool used 6h ago fails the gate even when tier maxAgeMs is 24h', () => {
+      const result = runWithQuotaAge(6 * HOUR)
+      strictEqual(result.evidenceFreshness.quota.state, 'stale')
+      strictEqual(result.evidenceFreshness.quota.poolUsagePolicy, '2026-12-11.1')
+      const check = result.checks.find(c => c.id === 'quota_freshness')
+      strictEqual(check?.state, 'BLOCKED')
+      ok(check.detail.includes('maxAgeMs=' + 5 * HOUR))
+    })
+
+    test('poolUsageMaxAgeMs remains overridable for callers/tests', () => {
+      strictEqual(runWithQuotaAge(6 * HOUR, { poolUsageMaxAgeMs: 7 * HOUR }).evidenceFreshness.quota.state, 'fresh_healthy')
+    })
   })
 
   test('evaluateSwarmReadiness handles empty input defaults gracefully', () => {
