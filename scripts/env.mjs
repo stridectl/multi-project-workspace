@@ -12,16 +12,16 @@ export const DEFAULT_ENV_FILE = resolve(ROOT_DIR, '.env')
 export const DEFAULT_DATABASE_PATH = resolve(ROOT_DIR, 'apps/api/data/workspace.sqlite')
 
 // --- Env contract versioning -------------------------------------------------
-// v1 remains the active contract during the refactor. v2 is accepted by every
-// loader so workflows can adopt it before the workspace is fully reconciled;
-// the flip to v2-as-default happens only when reconcile completes.
+// v2 is the active contract: every loader accepts it and all pool consumers use
+// the canonical (renamed) pool names, so reconcile is complete. v1 remains
+// loadable for legacy documents and pinned_v1 consumers.
 export const ENV_CONTRACT_V1 = 'workspace-env-name-aliases/v1'
 export const ENV_CONTRACT_V2 = 'workspace-env-name-aliases/v2'
 export const ENV_CONTRACT_SUPPORTED_VERSIONS = Object.freeze([ENV_CONTRACT_V1, ENV_CONTRACT_V2])
-export const DEFAULT_ENV_CONTRACT_VERSION = 'v1'
+export const DEFAULT_ENV_CONTRACT_VERSION = 'v2'
 
 export const ENV_CONTRACT = Object.freeze(
-  JSON.parse(readFileSync(new URL('./env-name-aliases.json', import.meta.url), 'utf8'))
+  JSON.parse(readFileSync(new URL('./env-name-aliases.v2.json', import.meta.url), 'utf8'))
 )
 export const ENV_CONTRACT_VALIDATION = validateEnvContract(ENV_CONTRACT)
 export const ENV_CONTRACT_VERSION = parseEnvContractVersion(ENV_CONTRACT)
@@ -29,7 +29,7 @@ export const ENV_CONTRACT_MIGRATION = Object.freeze({
   activeVersion: DEFAULT_ENV_CONTRACT_VERSION,
   targetVersion: 'v2',
   dualVersionSupported: true,
-  reconciled: false,
+  reconciled: true,
 })
 export const ENV_NAME_ALIASES = Object.freeze(ENV_CONTRACT.aliases)
 
@@ -39,10 +39,10 @@ export const ENV_CONTRACT_FILE_V2 = new URL('./env-name-aliases.v2.json', import
 /**
  * Pick which contract document governs loading for this process.
  *
- * During migration both documents exist: v1 stays the default until the
- * workspace is fully reconciled; a `SWARM_ENV_CONTRACT_VERSION=v2` pin (or a
- * `SWARM_ENV_CONTRACT_FILE` override) selects the v2 document for migrated
- * workflows without disturbing v1 consumers.
+ * v2 is the default contract now that reconcile is complete (all pool
+ * consumers use canonical names). A `SWARM_ENV_CONTRACT_VERSION=v1` pin (or a
+ * `SWARM_ENV_CONTRACT_FILE` override) still selects the v1 document for
+ * legacy consumers without disturbing v2 workflows.
  */
 export function resolveEnvContractSource({ env = process.env } = {}) {
   const override = String(env.SWARM_ENV_CONTRACT_FILE || '').trim()
@@ -54,18 +54,26 @@ export function resolveEnvContractSource({ env = process.env } = {}) {
   if (!pin.valid && pin.requested) {
     diagnostics.push({ type: 'invalid_version_pin', value: pin.requested, allowed: ['v1', 'v2'] })
   }
+  if (pin.valid && pin.requested === 'v1') {
+    try {
+      readFileSync(ENV_CONTRACT_FILE_V1, 'utf8')
+      return Object.freeze({ path: ENV_CONTRACT_FILE_V1, version: 'v1', reason: 'pinned_v1_document', diagnostics })
+    } catch {
+      diagnostics.push({ type: 'version_unavailable', requested: 'v1', available: 'v2' })
+    }
+  }
   if (pin.valid && pin.requested === 'v2') {
     try {
       readFileSync(ENV_CONTRACT_FILE_V2, 'utf8')
       return Object.freeze({ path: ENV_CONTRACT_FILE_V2, version: 'v2', reason: 'pinned_v2_document', diagnostics })
     } catch {
-      diagnostics.push({ type: 'version_unavailable', requested: 'v2', available: 'v1' })
+      diagnostics.push({ type: 'version_unavailable', requested: 'v2', available: 'v2-default' })
     }
   }
   return Object.freeze({
-    path: ENV_CONTRACT_FILE_V1,
-    version: 'v1',
-    reason: pin.valid && pin.requested === 'v1' ? 'pinned_v1_document' : 'default_during_refactor',
+    path: ENV_CONTRACT_FILE_V2,
+    version: 'v2',
+    reason: pin.valid ? 'pinned_v2_document' : 'default_after_reconcile',
     diagnostics,
   })
 }

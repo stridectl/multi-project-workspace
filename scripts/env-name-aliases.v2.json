@@ -1,9 +1,11 @@
 {
   "schemaVersion": "workspace-env-name-aliases/v2",
   "migration": {
-    "reconciled": false,
+    "reconciled": true,
     "reconciledFrom": "workspace-env-name-aliases/v1",
-    "removedAliases": []
+    "removedAliases": [],
+    "reconciledAt": "2026-12-11T10:15:00.000Z",
+    "reconcileNote": "Default contract flipped to v2: all pool consumers use canonical opencode-console-* names; v1 remains loadable via SWARM_ENV_CONTRACT_VERSION=v1 pin."
   },
   "poolAliases": {
     "mistral-vibe": [
