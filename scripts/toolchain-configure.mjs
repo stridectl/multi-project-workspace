@@ -13,6 +13,7 @@ import {
   toolchainPlanDigest,
   toolchainPlanRef
 } from '../apps/api/src/toolchain/configuration/operator-verdict.js'
+import { appendExecutionLedger } from '../apps/api/src/toolchain/configuration/execution-ledger.js'
 
 const argv = process.argv.slice(2)
 const isJson = argv.includes('--json')
@@ -154,6 +155,36 @@ if (result.applied || result.restored) {
   const verificationInventory = scanToolchain()
   assertToolchainInventory(verificationInventory)
   result.verification = runToolchainDoctor(verificationInventory)
+}
+
+// Append-only execution ledger (best-effort; never fails the apply).
+if (result.applied || result.restored) {
+  result.ledger = appendExecutionLedger({
+    kind: result.restored ? 'toolchain-configure-restore' : 'toolchain-configure-apply',
+    actorId: authorization?.actorId ?? null,
+    authorization: authorization
+      ? { authorized: authorization.authorized, mode: authorization.mode, reason: authorization.reason }
+      : null,
+    operatorVerdict: operatorVerdict
+      ? { taskId: operatorVerdict.taskId, satisfied: operatorVerdict.satisfied, reason: operatorVerdict.reason }
+      : null,
+    planDigest,
+    planRef: toolchainPlanRef(planDigest),
+    target: result.targetPath,
+    shell: restoreArg ? null : shellArg,
+    mode: result.mode,
+    applied: Boolean(result.applied),
+    restored: Boolean(result.restored),
+    backupPath: result.backupPath ?? null,
+    verification: result.verification
+      ? {
+          healthy: result.verification.healthy,
+          ok: result.verification.summary.ok,
+          warn: result.verification.summary.warn,
+          error: result.verification.summary.error
+        }
+      : null
+  }, { env: process.env })
 }
 
 if (isJson) {

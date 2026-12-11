@@ -14,6 +14,7 @@ import {
   toolchainPlanDigest,
   toolchainPlanRef
 } from '../apps/api/src/toolchain/configuration/operator-verdict.js'
+import { appendExecutionLedger } from '../apps/api/src/toolchain/configuration/execution-ledger.js'
 
 const argv = process.argv.slice(2)
 const isJson = argv.includes('--json')
@@ -112,6 +113,30 @@ if (wantApply) {
   const verificationInventory = scanToolchain()
   assertToolchainInventory(verificationInventory)
   output.verification = runToolchainDoctor(verificationInventory)
+  // Append-only execution ledger (best-effort; never fails the run).
+  output.ledger = appendExecutionLedger({
+    kind: 'toolchain-update-execute',
+    actorId: authorization.actorId ?? null,
+    authorization: {
+      authorized: authorization.authorized,
+      mode: authorization.mode,
+      reason: authorization.reason
+    },
+    operatorVerdict: operatorVerdict
+      ? { taskId: operatorVerdict.taskId, satisfied: operatorVerdict.satisfied, reason: operatorVerdict.reason }
+      : null,
+    planDigest,
+    planRef,
+    steps: execution.results.map((r) => ({
+      id: r.id, tool: r.tool, ok: r.ok, exitCode: r.exitCode, error: r.error ?? null
+    })),
+    verification: {
+      healthy: output.verification.healthy,
+      ok: output.verification.summary.ok,
+      warn: output.verification.summary.warn,
+      error: output.verification.summary.error
+    }
+  }, { env: process.env })
 }
 
 if (isJson) {
@@ -144,6 +169,9 @@ if (wantApply && output.authorization) {
 if (wantApply && output.operatorVerdict) {
   const v = output.operatorVerdict
   process.stdout.write(`OperatorVerdict: satisfied=${v.satisfied} task=${v.taskId} reason=${v.reason}\n`)
+}
+if (wantApply && output.ledger) {
+  process.stdout.write(`Ledger: appended=${output.ledger.appended} path=${output.ledger.path}\n`)
 }
 if (wantApply && output.verification) {
   const v = output.verification
