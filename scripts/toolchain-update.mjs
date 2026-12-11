@@ -7,6 +7,7 @@ import {
 import { spawn } from 'node:child_process'
 import { runToolchainDoctor } from '../apps/api/src/toolchain/diagnostics/toolchain-doctor.js'
 import { assertToolchainInventory } from '../apps/api/src/toolchain/schemas/validator.js'
+import { entrypointAuthorizationGate } from '../apps/api/src/toolchain/dispatch/auth-authority.js'
 
 const argv = process.argv.slice(2)
 const isJson = argv.includes('--json')
@@ -31,11 +32,35 @@ function spawnPromise(bin, args) {
 
 let output = plan
 if (wantApply) {
+  // Mutating entrypoint: same fail-closed authorization gate as the dispatch
+  // stack (case WISH-0DFDAC58, decision: governance-auth). Denied actors
+  // exit 4 before any step executes.
+  const authorization = entrypointAuthorizationGate({
+    actorId: process.env.SWARM_ACTOR_ID || null,
+    actionClass: 'mutate',
+    resource: '/toolchain/update',
+    env: process.env
+  })
+  if (!authorization.authorized) {
+    const payload = {
+      ok: false,
+      reason: authorization.reason,
+      actorId: authorization.actorId ?? null,
+      mode: authorization.mode ?? null,
+      error: `auth_denied:${authorization.reason}`
+    }
+    if (isJson) {
+      process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+    } else {
+      process.stderr.write(`Toolchain Update: ${payload.error}\n`)
+    }
+    process.exit(4)
+  }
   const execution = await executeToolchainUpdatePlan(plan, {
     apply: true,
     spawnFn: spawnPromise
   })
-  output = { plan, execution, dryRun: false }
+  output = { plan, execution, dryRun: false, authorization }
   // Post-apply verification: re-scan and doctor the resulting environment.
   // Reported alongside execution results; it does not retroactively fail the
   // run (steps already executed), `verification.healthy` carries the verdict.
@@ -66,6 +91,10 @@ if (wantApply && output.execution) {
       }\n`
     )
   }
+}
+if (wantApply && output.authorization) {
+  const a = output.authorization
+  process.stdout.write(`\nAuthorization: authorized=${a.authorized} mode=${a.mode} actor=${a.actorId} reason=${a.reason}\n`)
 }
 if (wantApply && output.verification) {
   const v = output.verification
