@@ -27,6 +27,9 @@ export function formatDotEnvEntry(key, value) {
   return `${key}=${value}`
 }
 
+// Symmetric builder alias (WISH-401D875D): same plan builder, planner-side naming.
+export const buildToolchainConfigPlan = generateToolchainPlan
+
 export function generateToolchainPlan(inventory, envConfig = null) {
   const isWindows = Boolean(inventory.os?.isWindows)
   const pathAdditions = uniqueSafePaths([

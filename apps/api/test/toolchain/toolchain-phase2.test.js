@@ -10,7 +10,7 @@ import {
   parseDotEnv
 } from '../../src/toolchain/configuration/env-config-loader.js'
 import { runToolchainDoctor } from '../../src/toolchain/diagnostics/toolchain-doctor.js'
-import { generateToolchainPlan } from '../../src/toolchain/configuration/shell-config-generator.js'
+import { buildToolchainConfigPlan, generateToolchainPlan } from '../../src/toolchain/configuration/shell-config-generator.js'
 
 const repoRoot = resolve(fileURLToPath(new URL('../../../..', import.meta.url)))
 
@@ -138,6 +138,19 @@ test('generateToolchainPlan emits idempotent, read-only snippets for bash, PS 5.
   assert.match(plan.snippets.pwsh7, /\$env:Path/)
   assert.match(plan.snippets.cmd, /activate\.bat/)
   assert.match(plan.snippets.dotenv, /UV_BIN=/)
+})
+
+test('buildToolchainConfigPlan is a symmetric alias of generateToolchainPlan (WISH-401D875D)', () => {
+  assert.equal(buildToolchainConfigPlan, generateToolchainPlan)
+  const inv = {
+    os: { family: 'linux', isWindows: false },
+    node: { npm: { globalBin: '/home/dev/.npm-global' } },
+    python: { uv: { installRoot: '/home/dev/.local' } }
+  }
+  const viaAlias = buildToolchainConfigPlan(inv)
+  const viaOriginal = generateToolchainPlan(inv)
+  assert.deepEqual(viaAlias, viaOriginal)
+  assert.equal(viaAlias.mode, 'plan')
 })
 
 test('shell snippets escape adversarial paths and dotenv rejects newline injection', () => {
