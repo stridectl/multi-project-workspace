@@ -130,7 +130,7 @@ test('swarm doctor prints a relay quota summary block', () => {
     // Minimal registry so `swarm status` (the doctor's first step) can run offline.
     mkdirSync(join(stateRoot, 'sessions'), { recursive: true })
     writeFileSync(join(stateRoot, 'sessions/swarm-sessions.json'), JSON.stringify({ sessions: [] }))
-    const out = execFileSync('bash', [cli, 'doctor'], { encoding: 'utf8', cwd: resolve(new URL('../../', import.meta.url).pathname), env: { ...process.env, HOME: home, SWARM_STATE_ROOT: stateRoot }, timeout: 60_000 })
+    const out = execFileSync('bash', [cli, 'doctor'], { encoding: 'utf8', cwd: resolve(new URL('../../', import.meta.url).pathname), env: { ...process.env, HOME: home, SWARM_STATE_ROOT: stateRoot, SWARM_STATE_LAYOUT: 'legacy', SWARM_MIGRATION_GENERATION: '1' }, timeout: 60_000 })
     assert.match(out, /relay_quota:/)
     assert.ok(out.includes('available pools (') && out.includes('round-robin allocation'))
     // The per-lane lines are the doctor's added value over the raw guardrails line.

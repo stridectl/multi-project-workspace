@@ -118,7 +118,8 @@ export function statePaths(env = process.env) {
   }
   const canonicalPathKeys = new Set([
     'activeRoot', 'ledgerRoot', 'intakeRoot', 'relayDir', 'queueDir', 'casesDir',
-    'queueActiveDir', 'overnightDir', 'quotaLedgerDir', 'handoffsDir',
+    'queueActiveDir', 'todosDir', 'wishlistDir', 'artifactsDir',
+    'overnightDir', 'quotaLedgerDir', 'handoffsDir',
     'notificationsDir', 'identityDir', 'authorityStatePath', 'lessonsDir',
     'sessionsDir', 'sessionsRegistryPath', 'repoCheckpointsDir', 'backupsDir',
     'ringStatePath', 'orchestratorLockDir', 'orchestratorLockPath',
