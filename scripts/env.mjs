@@ -533,14 +533,26 @@ export function resolveSwarmStateEnv(env = process.env) {
     ? DEFAULT_SWARM_STATE_ROOT
     : (String(rawStateDir).trim() || null)
   if (stateDir === null) diagnostics.push({ type: 'invalid_state_dir', reason: 'whitespace_only' })
-  const layoutRaw = String(normalized.values.SWARM_STATE_LAYOUT || 'legacy').trim().toLowerCase()
+  const layoutRaw = String(normalized.values.SWARM_STATE_LAYOUT ?? 'legacy').trim().toLowerCase()
   const layout = SWARM_STATE_LAYOUTS.includes(layoutRaw) ? layoutRaw : null
   if (layout === null) diagnostics.push({ type: 'invalid_layout', value: layoutRaw, allowed: [...SWARM_STATE_LAYOUTS] })
-  const generationRaw = String(normalized.values.SWARM_MIGRATION_GENERATION || '1').trim()
+  // The default generation follows the selected layout; an explicitly supplied
+  // generation is never normalized or silently corrected.
+  const generationDefault = layout === 'canonical' ? '2' : '1'
+  const generationRaw = String(normalized.values.SWARM_MIGRATION_GENERATION ?? generationDefault).trim()
   const migrationGeneration = SWARM_MIGRATION_GENERATIONS.includes(generationRaw) ? generationRaw : null
   if (migrationGeneration === null) diagnostics.push({ type: 'invalid_migration_generation', value: generationRaw, allowed: [...SWARM_MIGRATION_GENERATIONS] })
+  if (layout !== null && migrationGeneration !== null
+    && ((layout === 'canonical' && migrationGeneration !== '2') || (layout === 'legacy' && migrationGeneration !== '1'))) {
+    diagnostics.push({
+      type: 'state_layout_generation_mismatch',
+      layout,
+      migrationGeneration,
+      requiredGeneration: layout === 'canonical' ? '2' : '1'
+    })
+  }
   const manifestRoot = String(normalized.values.SWARM_MIGRATION_MANIFEST_ROOT || '').trim() || null
-  const witnessRoot = String(normalized.values.SWARM_MIGRATION_WITNESS_ROOT || '').trim() || manifestRoot
+  const witnessRoot = String(normalized.values.SWARM_MIGRATION_WITNESS_ROOT || '').trim() || null
   if (layout === 'canonical' && (!manifestRoot || !witnessRoot)) {
     diagnostics.push({ type: 'canonical_migration_context_missing', missing: [!manifestRoot && 'SWARM_MIGRATION_MANIFEST_ROOT', !witnessRoot && 'SWARM_MIGRATION_WITNESS_ROOT'].filter(Boolean) })
   }
