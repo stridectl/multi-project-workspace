@@ -32,6 +32,7 @@ import {
 } from './case-task-lifecycle.js'
 
 export const TIERS = Object.freeze({
+  WISHLIST: 'wishlist',
   DISCOVERY: 'discovery',
   CASE: 'case',
   TASK: 'task',
@@ -43,6 +44,13 @@ export const TIERS = Object.freeze({
 
 /** authority: true means the transition grants execution power and needs an authorization ref. */
 export const TRANSITIONS = Object.freeze({
+  'wishlist>discovery': { authority: false },
+  'wishlist>case': { authority: false },
+  'wishlist>task': { authority: false },
+  'discovery>wishlist': { authority: false },
+  'case>wishlist': { authority: false },
+  'task>wishlist': { authority: false },
+  'todo>wishlist': { authority: false },
   'discovery>task': { authority: false },
   'discovery>case': { authority: false },
   'task>discovery': { authority: false },
@@ -67,6 +75,13 @@ export const TRANSITIONS = Object.freeze({
 
 /** Source states from which a transition is legal. Absent state = not checked. */
 const LEGAL_SOURCE_STATES = Object.freeze({
+  'wishlist>discovery': Object.freeze(['open_wishlist', 'deferred']),
+  'wishlist>case': Object.freeze(['open_wishlist', 'deferred']),
+  'wishlist>task': Object.freeze(['open_wishlist', 'deferred']),
+  'discovery>wishlist': Object.freeze(['open_discovery', 'deferred']),
+  'case>wishlist': Object.freeze(['open_case']),
+  'task>wishlist': Object.freeze(['queued', 'awaiting_verification', 'failed']),
+  'todo>wishlist': Object.freeze(['pending', 'claimed', 'blocked']),
   'discovery>task': Object.freeze(['open_discovery', 'deferred']),
   'discovery>case': Object.freeze(['open_discovery', 'deferred']),
   'task>discovery': Object.freeze(['queued', 'awaiting_verification', 'failed']),
@@ -192,8 +207,30 @@ function recordHistory(record) {
   return []
 }
 
+function mergeArtifacts(record, ctx = {}) {
+  const prev = Array.isArray(record?.artifacts)
+    ? record.artifacts
+    : Array.isArray(record?.metadata?.artifacts)
+      ? record.metadata.artifacts
+      : []
+  const next = Array.isArray(ctx.artifacts) ? ctx.artifacts : []
+  const seen = new Set()
+  const out = []
+  for (const item of [...prev, ...next]) {
+    if (!item) continue
+    const normalized = typeof item === 'string'
+      ? { path: item.trim() }
+      : { ...item, path: String(item.path || item.ref || item.id || '').trim() }
+    if (!normalized.path || seen.has(normalized.path)) continue
+    seen.add(normalized.path)
+    out.push(normalized)
+  }
+  return out
+}
+
 function lifecycleMetadata(record, ctx = {}) {
   const metadata = record?.metadata && typeof record.metadata === 'object' ? record.metadata : {}
+  const artifacts = mergeArtifacts(record, ctx)
   return {
     objective: ctx.objective ?? record?.objective ?? record?.intent?.objective ?? metadata.objective,
     goal: ctx.goal ?? record?.goal ?? record?.intent?.goal ?? metadata.goal,
@@ -204,8 +241,84 @@ function lifecycleMetadata(record, ctx = {}) {
     constraints: ctx.constraints ?? record?.constraints ?? metadata.constraints,
     assumptions: ctx.assumptions ?? record?.assumptions ?? metadata.assumptions,
     scope: ctx.scope ?? record?.scope ?? metadata.scope,
-    provenance: ctx.provenance ?? record?.provenance ?? metadata.provenance
+    provenance: ctx.provenance ?? record?.provenance ?? metadata.provenance,
+    ...(artifacts.length > 0 ? { artifacts } : {})
   }
+}
+
+export function promoteWishlistToDiscoveryRecord(item, ctx = {}) {
+  const at = nowIso()
+  const created = createTrioItem({
+    id: ctx.id || recordId(item),
+    title: ctx.title || item.title || item.summary || String(recordId(item)),
+    options: [],
+    priority: ctx.priority || item.priority || 'P2',
+    costTier: ctx.costTier || item.costTier || 'local',
+    ...lifecycleMetadata(item, ctx)
+  })
+  const promoted = {
+    ...created,
+    sourceWishlistId: String(recordId(item)),
+    history: [...recordHistory(item), ...created.history, { event: 'promoted_wishlist_to_discovery', wishlistId: String(recordId(item)), reason: ctx.reason || null, at }]
+  }
+  return { ...promoted, contentHash: canonicalContentHash(promoted) }
+}
+
+export function promoteWishlistToCaseRecord(item, options, ctx = {}) {
+  const at = nowIso()
+  const created = createTrioItem({
+    id: ctx.id || recordId(item),
+    title: ctx.title || item.title || item.summary || String(recordId(item)),
+    options,
+    priority: ctx.priority || item.priority || 'P2',
+    costTier: ctx.costTier || item.costTier || 'local',
+    ...lifecycleMetadata(item, ctx)
+  })
+  if (created.kind !== TIERS.CASE) throw new Error(`wishlist_case_requires_multiple_options:${options?.length ?? 0}`)
+  const promoted = {
+    ...created,
+    sourceWishlistId: String(recordId(item)),
+    history: [...recordHistory(item), ...created.history, { event: 'promoted_wishlist_to_case', wishlistId: String(recordId(item)), reason: ctx.reason || null, at }]
+  }
+  return { ...promoted, contentHash: canonicalContentHash(promoted) }
+}
+
+export function promoteWishlistToTaskRecord(item, option, ctx = {}) {
+  const at = nowIso()
+  const chosen = Array.isArray(option) ? option : (option ? [option] : [ctx.title || item.title || item.summary || String(recordId(item))])
+  const created = createTrioItem({
+    id: ctx.id || recordId(item),
+    title: ctx.title || item.title || item.summary || String(recordId(item)),
+    options: chosen,
+    priority: ctx.priority || item.priority || 'P2',
+    costTier: ctx.costTier || item.costTier || 'local',
+    ...lifecycleMetadata(item, ctx)
+  })
+  if (created.kind !== TIERS.TASK) throw new Error(`wishlist_task_requires_single_option:${chosen.length}`)
+  const promoted = {
+    ...created,
+    sourceWishlistId: String(recordId(item)),
+    history: [...recordHistory(item), ...created.history, { event: 'promoted_wishlist_to_task', wishlistId: String(recordId(item)), reason: ctx.reason || null, at }]
+  }
+  return { ...promoted, contentHash: canonicalContentHash(promoted) }
+}
+
+export function demoteToWishlistRecord(item, fromTier, ctx = {}) {
+  const at = nowIso()
+  const id = ctx.id || recordId(item)
+  const wishlist = {
+    id: String(id),
+    kind: TIERS.WISHLIST,
+    state: 'open_wishlist',
+    title: ctx.title || item.title || item.summary || String(id),
+    priority: ctx.priority || item.priority || 'P3',
+    costTier: ctx.costTier || item.costTier || 'local',
+    sourceTier: fromTier,
+    sourceId: String(recordId(item)),
+    ...lifecycleMetadata(item, ctx),
+    history: [...recordHistory(item), { event: `demoted_${fromTier}_to_wishlist`, sourceId: String(recordId(item)), reason: ctx.reason || null, at }]
+  }
+  return { ...wishlist, contentHash: canonicalContentHash(wishlist) }
 }
 
 function nextStepSuggestion(record, ctx) {
@@ -309,6 +422,18 @@ export function transitionWorkRecord(record, toTier, ctx = {}) {
   if (!fromTier) throw new Error('source_tier_required')
   assertLegalTransition(fromTier, toTier, record, ctx)
 
+  if (fromTier === TIERS.WISHLIST && toTier === TIERS.DISCOVERY) {
+    return promoteWishlistToDiscoveryRecord(record, ctx)
+  }
+  if (fromTier === TIERS.WISHLIST && toTier === TIERS.CASE) {
+    return promoteWishlistToCaseRecord(record, ctx.options, ctx)
+  }
+  if (fromTier === TIERS.WISHLIST && toTier === TIERS.TASK) {
+    return promoteWishlistToTaskRecord(record, ctx.option, ctx)
+  }
+  if (toTier === TIERS.WISHLIST && [TIERS.DISCOVERY, TIERS.CASE, TIERS.TASK, TIERS.TODO].includes(fromTier)) {
+    return demoteToWishlistRecord(record, fromTier, ctx)
+  }
   if (fromTier === TIERS.DISCOVERY && toTier === TIERS.TASK) {
     return promoteDiscoveryToTaskRecord(record, ctx.option, ctx)
   }

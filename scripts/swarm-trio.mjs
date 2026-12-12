@@ -9,19 +9,21 @@
  *   swarm trio demote  <id> --to case|discovery [--option <label>]... [--reason <text>] [--objective <text>] [--goal <text>] [--evidence-ref <ref>]... [--evidence-json <object>] [--acceptance-criterion <text>]... [--constraint <text>]... [--assumption <text>]... [--apply] [--json]
  */
 import {
+  decomposeTaskToTodos,
   disposeDiscovery,
+  escalateTodoToTask,
   findTrioItem,
   listTrioItems,
   transitionTrioItem,
   verifyTask
 } from '../apps/api/src/toolchain/dispatch/trio-workflow.js'
 
-const PROMOTE_TARGETS = new Set(['task', 'case'])
-const DEMOTE_TARGETS = new Set(['case', 'discovery'])
+const PROMOTE_TARGETS = new Set(['discovery', 'case', 'task', 'todo'])
+const DEMOTE_TARGETS = new Set(['wishlist', 'discovery', 'case', 'task'])
 
 function parseArgs(argv) {
   const positionals = []
-  const flags = { options: [], scope: [], evidence: [], evidenceRefs: [], acceptanceCriteria: [], constraints: [], assumptions: [] }
+  const flags = { options: [], scope: [], evidence: [], evidenceRefs: [], acceptanceCriteria: [], constraints: [], assumptions: [], artifacts: [], todos: [] }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === '--json') flags.json = true
@@ -47,9 +49,13 @@ function parseArgs(argv) {
     else if (arg === '--verifier') flags.verifier = argv[++i]
     else if (arg === '--evidence') flags.evidence.push(argv[++i])
     else if (arg === '--demote-to') flags.demoteTo = argv[++i]
+    else if (arg === '--artifact') flags.artifacts.push(argv[++i])
+    else if (arg === '--todo') flags.todos.push(argv[++i])
+    else if (arg === '--wishlist-dir') flags.wishlistDir = argv[++i]
     else if (arg === '--discoveries-dir') flags.discoveriesDir = argv[++i]
     else if (arg === '--cases-dir') flags.casesDir = argv[++i]
     else if (arg === '--queue-dir') flags.queueActiveDir = argv[++i]
+    else if (arg === '--todos-dir') flags.todosDir = argv[++i]
     else positionals.push(arg)
   }
   return { positionals, flags }
@@ -84,9 +90,11 @@ function main() {
   }
 
   const dirs = {
+    wishlistDir: flags.wishlistDir,
     discoveriesDir: flags.discoveriesDir,
     casesDir: flags.casesDir,
-    queueActiveDir: flags.queueActiveDir
+    queueActiveDir: flags.queueActiveDir,
+    todosDir: flags.todosDir
   }
 
   if (cmd === 'list') {
@@ -95,10 +103,12 @@ function main() {
       console.log(JSON.stringify(res, null, 2))
       return
     }
-    console.log(`trio: discoveries=${res.counts.discoveries} cases=${res.counts.cases} tasks=${res.counts.tasks}`)
+    console.log(`trio: wishlists=${res.counts.wishlists} discoveries=${res.counts.discoveries} cases=${res.counts.cases} tasks=${res.counts.tasks} todos=${res.counts.todos}`)
+    for (const w of res.wishlists) console.log(`  [wishlist]  ${w.id} (${w.priority || 'P3'}, ${w.state}) — ${w.title || ''}`)
     for (const d of res.discoveries) console.log(`  [discovery] ${d.id} (${d.priority || 'P2'}, ${d.state}) — ${d.title || ''}`)
     for (const c of res.cases) console.log(`  [case]      ${c.id} (${c.priority || 'P2'}, ${c.state}, opts=${(c.options || []).length}) — ${c.title || ''}`)
     for (const t of res.tasks) console.log(`  [task]      ${t.id} (${t.priority || 'P2'}, ${t.state}) — ${t.title || ''}`)
+    for (const td of res.todos) console.log(`  [todo]      ${td.id} (${td.state}, parent=${td.taskId || td.parentTaskId || 'none'}) — ${td.title || ''}`)
     return
   }
 
@@ -143,6 +153,7 @@ function main() {
       acceptanceCriteria: flags.acceptanceCriteria,
       constraints: flags.constraints,
       assumptions: flags.assumptions,
+      artifacts: flags.artifacts,
       permissionClass: flags.permissionClass || null,
       scope: flags.scope.length > 0 ? flags.scope : null,
       apply: Boolean(flags.apply),
@@ -195,6 +206,43 @@ function main() {
       return
     }
     console.log(`trio verify [${res.mode}]: ${res.id} verdict=${res.verdict} state=${res.after.state}${res.demotedTo ? ` demotedTo=${res.demotedTo}` : ''}${res.recommendedDemotion ? ` recommendedDemotion=${res.recommendedDemotion}` : ''}`)
+    return
+  }
+
+  if (cmd === 'decompose') {
+    const id = positionals[1]
+    if (!id) throw new Error('missing_trio_id')
+    const res = decomposeTaskToTodos({
+      id,
+      todos: flags.todos,
+      reason: flags.reason || null,
+      artifacts: flags.artifacts,
+      apply: Boolean(flags.apply),
+      ...dirs
+    })
+    if (flags.json) {
+      console.log(JSON.stringify(res, null, 2))
+      return
+    }
+    console.log(`trio decompose [${res.mode}]: ${res.id} -> ${res.todos.map((t) => t.id).join(', ')}`)
+    return
+  }
+
+  if (cmd === 'escalate') {
+    const id = positionals[1]
+    if (!id) throw new Error('missing_trio_id')
+    const res = escalateTodoToTask({
+      id,
+      reason: flags.reason || null,
+      artifacts: flags.artifacts,
+      apply: Boolean(flags.apply),
+      ...dirs
+    })
+    if (flags.json) {
+      console.log(JSON.stringify(res, null, 2))
+      return
+    }
+    console.log(`trio escalate [${res.mode}]: ${res.id} (todo -> task, state=${res.after.state})`)
     return
   }
 
