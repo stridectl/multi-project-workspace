@@ -31,9 +31,14 @@ export function statePath(env = process.env, ...segments) {
 export const STATE_LAYOUTS = Object.freeze(['legacy', 'canonical'])
 
 export function resolveStateLayout(env = process.env) {
-  const layout = resolveSwarmStateEnv(env).layout
+  const resolved = resolveSwarmStateEnv(env)
+  const layout = resolved.layout
   if (layout === null) {
-    throw new Error(`state_layout_invalid:${String(env.SWARM_STATE_LAYOUT || '').trim().toLowerCase()}`)
+    throw new Error('state_layout_invalid:' + String(env.SWARM_STATE_LAYOUT || '').trim().toLowerCase())
+  }
+  const mismatch = resolved.diagnostics.find((entry) => entry.type === 'state_layout_generation_mismatch')
+  if (mismatch) {
+    throw new Error('state_layout_generation_mismatch:' + mismatch.layout + ':' + mismatch.migrationGeneration + ':required=' + mismatch.requiredGeneration)
   }
   return layout
 }
@@ -67,15 +72,12 @@ export function statePaths(env = process.env) {
   const lifecycleTransitionsPath = pathFor('lifecycle-transitions.jsonl', 'ledger/lifecycle-transitions.jsonl')
   const poolCallsPath = pathFor('overnight/pool-calls-5h.jsonl', 'ledger/overnight/pool-calls-5h.jsonl')
 
-  return {
+  const pathValues = {
     root,
-    layout,
     activeRoot,
     ledgerRoot,
     intakeRoot,
     relayDir: pathFor('relay', 'active/relay'),
-    // Registries were not part of the CP-2 mutable-state snapshot; retain their
-    // existing root-level paths until a separately verified migration covers them.
     registriesDir: join(root, 'registries'),
     discoveriesDir: join(root, 'discoveries'),
     jobsDir: join(root, 'registries', 'jobs'),
@@ -113,6 +115,36 @@ export function statePaths(env = process.env) {
     translationUsagePath: pathFor('translation-usage.jsonl', 'ledger/translation-usage.jsonl'),
     workflowsDir: pathFor('workflows', 'active/workflows'),
     workspaceIndexPath: pathFor('workspace-index.json', 'active/workspace-index.json')
+  }
+  const canonicalPathKeys = new Set([
+    'activeRoot', 'ledgerRoot', 'intakeRoot', 'relayDir', 'queueDir', 'casesDir',
+    'queueActiveDir', 'overnightDir', 'quotaLedgerDir', 'handoffsDir',
+    'notificationsDir', 'identityDir', 'authorityStatePath', 'lessonsDir',
+    'sessionsDir', 'sessionsRegistryPath', 'repoCheckpointsDir', 'backupsDir',
+    'ringStatePath', 'orchestratorLockDir', 'orchestratorLockPath',
+    'checkpointLedgerPath', 'lifecycleTransitionsPath', 'poolCallsPath',
+    'rotationPath', 'stopSwitchPath', 'translationUsagePath', 'workflowsDir',
+    'workspaceIndexPath'
+  ])
+  const sharedRootKeys = new Set([
+    'root', 'registriesDir', 'discoveriesDir', 'jobsDir', 'workItemsDir',
+    'supervisorSessionsPath', 'reportsDir', 'sqliteBackupsDir', 'quarantineDir',
+    'translationRegistryPath'
+  ])
+  const pathClassifications = Object.freeze(Object.fromEntries(
+    Object.keys(pathValues).map((key) => [
+      key,
+      sharedRootKeys.has(key) ? 'shared_root'
+        : canonical && canonicalPathKeys.has(key) ? 'canonical_gen2'
+          : !canonical && canonicalPathKeys.has(key) ? 'legacy_only'
+            : 'unresolved'
+    ])
+  ))
+  return {
+    ...pathValues,
+    layout,
+    pathClassifications,
+    unresolvedPathKeys: Object.freeze(Object.keys(pathValues).filter((key) => pathClassifications[key] === 'unresolved'))
   }
 }
 

@@ -34,7 +34,7 @@ test('every state path stays inside the override: no write can leak into the rea
     const paths = statePaths(env)
     assert.equal(paths.root, join(dir, 'swarm-state'))
     for (const [key, value] of Object.entries(paths)) {
-      if (key === 'root' || key === 'layout') continue
+      if (key === 'root' || key === 'layout' || key === 'pathClassifications' || key === 'unresolvedPathKeys') continue
       assert.ok(value.startsWith(paths.root), `${key} escaped the state root: ${value}`)
       assert.ok(!value.startsWith(realHome), `${key} pointed at the real HOME: ${value}`)
     }
@@ -94,8 +94,21 @@ test('F4 layout defaults to legacy, canonical is explicit, and unknown layouts f
   assert.equal(canonical.lifecycleTransitionsPath, join(root, 'ledger', 'lifecycle-transitions.jsonl'))
   assert.equal(canonical.stopSwitchPath, join(root, 'ledger', 'STOP_SWARM'))
   assert.equal(canonical.sqliteBackupsDir, join(root, 'backups', 'sqlite'))
+  assert.equal(canonical.pathClassifications.casesDir, 'canonical_gen2')
+  assert.equal(canonical.pathClassifications.registriesDir, 'shared_root')
+  assert.equal(canonical.pathClassifications.reportsDir, 'shared_root')
+  assert.deepEqual(canonical.unresolvedPathKeys, [])
+  assert.ok(Object.values(canonical.pathClassifications).every((value) =>
+    ['canonical_gen2', 'shared_root', 'legacy_only', 'unresolved'].includes(value)
+  ))
+
+  assert.equal(legacy.pathClassifications.casesDir, 'legacy_only')
+  assert.equal(legacy.pathClassifications.registriesDir, 'shared_root')
+  assert.deepEqual(legacy.unresolvedPathKeys, [])
   assert.throws(() => resolveStateLayout({ SWARM_STATE_LAYOUT: 'unknown' }), /state_layout_invalid/)
   assert.throws(() => statePaths({ SWARM_STATE_LAYOUT: 'unknown' }), /state_layout_invalid/)
+  assert.throws(() => statePaths({ SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '1' }), /state_layout_generation_mismatch/)
+  assert.throws(() => statePaths({ SWARM_STATE_LAYOUT: 'legacy', SWARM_MIGRATION_GENERATION: '2' }), /state_layout_generation_mismatch/)
 })
 
 test('F4 canonical namespace mapping is exact and rejects unapproved paths', () => {

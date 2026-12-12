@@ -175,19 +175,35 @@ test('swarm state env resolver reports canonical migration context without value
   const withManifest = resolveSwarmStateEnv({
     SWARM_STATE_LAYOUT: 'canonical',
     SWARM_MIGRATION_MANIFEST_ROOT: '/tmp/manifest-root',
-    SWARM_MIGRATION_GENERATION: '2'
+    SWARM_MIGRATION_GENERATION: '2',
+    SWARM_MIGRATION_WITNESS_ROOT: '/tmp/witness-root'
   })
-  assert.equal(withManifest.witnessRoot, '/tmp/manifest-root')
   assert.equal(withManifest.migrationGeneration, '2')
+  assert.equal(withManifest.witnessRoot, '/tmp/witness-root')
   assert.ok(!withManifest.diagnostics.some((entry) => entry.type === 'canonical_migration_context_missing'))
 
   const invalidLayout = resolveSwarmStateEnv({ SWARM_STATE_LAYOUT: 'bogus' })
   assert.equal(invalidLayout.layout, null)
   assert.ok(invalidLayout.diagnostics.some((entry) => entry.type === 'invalid_layout'))
+  const blankLayout = resolveSwarmStateEnv({ SWARM_STATE_LAYOUT: '   ' })
+  assert.equal(blankLayout.layout, null)
+  assert.ok(blankLayout.diagnostics.some((entry) => entry.type === 'invalid_layout'))
 
   const invalidGeneration = resolveSwarmStateEnv({ SWARM_MIGRATION_GENERATION: '3' })
   assert.equal(invalidGeneration.migrationGeneration, null)
   assert.ok(invalidGeneration.diagnostics.some((entry) => entry.type === 'invalid_migration_generation'))
+
+  const canonicalWithGeneration1 = resolveSwarmStateEnv({
+    SWARM_STATE_LAYOUT: 'canonical',
+    SWARM_MIGRATION_GENERATION: '1'
+  })
+  assert.ok(canonicalWithGeneration1.diagnostics.some((entry) => entry.type === 'state_layout_generation_mismatch'))
+
+  const legacyWithGeneration2 = resolveSwarmStateEnv({
+    SWARM_STATE_LAYOUT: 'legacy',
+    SWARM_MIGRATION_GENERATION: '2'
+  })
+  assert.ok(legacyWithGeneration2.diagnostics.some((entry) => entry.type === 'state_layout_generation_mismatch'))
 })
 
 test('swarm state paths resolve through the shared swarm state env resolver', () => {
