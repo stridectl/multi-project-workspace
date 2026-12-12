@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { statePaths } from '../scripts/swarm-state-paths.mjs'
 import {
@@ -110,7 +111,8 @@ describe('trio upgrade: wishlist + todos + artifacts + progressive layout', () =
     writeFileSync(join(dirs.queueActiveDir, 'T-9.json'), JSON.stringify({
       taskId: 'T-9', id: 'T-9', kind: 'task', state: 'queued', title: 'Big task', options: [{ id: 'opt-1', label: 'Do it' }]
     }))
-    const baseArgs = ['scripts/swarm-trio.mjs', '--wishlist-dir', dirs.wishlistDir, '--discoveries-dir', dirs.discoveriesDir, '--cases-dir', dirs.casesDir, '--queue-dir', dirs.queueActiveDir, '--todos-dir', dirs.todosDir]
+    const trioCli = fileURLToPath(new URL('../scripts/swarm-trio.mjs', import.meta.url))
+    const baseArgs = [trioCli, '--wishlist-dir', dirs.wishlistDir, '--discoveries-dir', dirs.discoveriesDir, '--cases-dir', dirs.casesDir, '--queue-dir', dirs.queueActiveDir, '--todos-dir', dirs.todosDir]
     const out1 = JSON.parse(execFileSync(process.execPath, [...baseArgs, 'decompose', 'T-9', '--todo', 'Sub 1', '--artifact', 'a.md', '--apply', '--json'], { encoding: 'utf8' }))
     assert.equal(out1.todos.length, 1)
     const out2 = JSON.parse(execFileSync(process.execPath, [...baseArgs, 'escalate', 'T-9-TODO-1', '--reason', 'heavy', '--apply', '--json'], { encoding: 'utf8' }))
