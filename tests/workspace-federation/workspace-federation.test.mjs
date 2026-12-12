@@ -56,6 +56,8 @@ if (existsSync(bridge)) {
 const temp = mkdtempSync(join(tmpdir(), 'workspace-subtree-check-'));
 try {
   execFileSync('git', ['init', '-q', temp]);
+  execFileSync('git', ['-C', temp, 'config', 'user.name', 'Workspace Federation Fixture']);
+  execFileSync('git', ['-C', temp, 'config', 'user.email', 'workspace-federation-fixture@example.invalid']);
   mkdirSync(join(temp, 'schemas'));
   const fixtureDescriptor = structuredClone(descriptor);
   delete fixtureDescriptor.runtime.pythonManager;
