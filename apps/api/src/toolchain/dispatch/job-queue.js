@@ -316,9 +316,32 @@ export function applyVerdict(task, { verdict, reason = null, reviewedAt = null }
   return { ...task, jobs }
 }
 
-/** Mark a job's outcome and advance the task state. */
-export function completeJob(task, jobId, { status, result = {}, reason = null, state = null }) {
-  const jobs = task.jobs.map((j) => (j.id === jobId ? { ...j, status, result, reason } : j))
+/**
+ * Mark a job's outcome and advance the task state.
+ *
+ * SWARM-DISPATCH-RULES-HARDENING-001 rule 3 — reason preservation: a failed
+ * attempt must never overwrite `job.reason` when it already carries operator or
+ * review feedback (that text feeds the next replan prompt). The failure reason is
+ * appended to `lastFailureReason` instead, and preserved `reason` stays verbatim.
+ */
+export function completeJob(task, jobId, { status, result = {}, reason = null, state = null, now = nowIso() }) {
+  const jobs = task.jobs.map((j) => {
+    if (j.id !== jobId) return j
+    if (status !== 'failed') return { ...j, status, result, reason }
+    const hadFeedback = typeof j.reason === 'string' ? j.reason.trim().length > 0 : j.reason !== null && j.reason !== undefined
+    const next = {
+      ...j,
+      status,
+      result,
+      reason: hadFeedback ? j.reason : reason
+    }
+    if (reason !== null && reason !== undefined) {
+      next.lastFailureReason = reason
+      next.lastFailureAt = now
+    }
+    next.failedAttempts = Number(j.failedAttempts || 0) + 1
+    return next
+  })
   return { ...task, jobs, ...(state ? { state } : {}) }
 }
 

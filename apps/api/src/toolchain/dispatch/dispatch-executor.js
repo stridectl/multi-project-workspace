@@ -146,6 +146,7 @@ export async function runDispatch({
   let runHandle, slotHandle, leaseHandle
   let timer = null
   let roConfigDir = null
+  let onTerminate = null
   const cleanupWarnings = []
   const startTime = now()
 
@@ -205,6 +206,19 @@ export async function runDispatch({
       shell: false,
       detached: process.platform !== 'win32'
     })
+
+    // SWARM-DISPATCH-RULES-HARDENING-001 rule 4: on SIGTERM/SIGINT finalize the run
+    // record as `failed` synchronously and reap the CLI tree before exiting, so a
+    // killed wrapper cannot leave a `running` record squatting the idempotency key.
+    // (SIGKILL cannot be caught; lease-store dead-pid reaping covers that path.)
+    // prependListener ensures this runs before the wrapper's own signal handlers.
+    onTerminate = () => {
+      try { store.finalizeRun(runHandle, 'failed') } catch { /* best effort */ }
+      try { terminateTree({ child, platform: process.platform, signal: 'SIGKILL' }) } catch { /* gone */ }
+      process.exit(143)
+    }
+    process.prependListener('SIGTERM', onTerminate)
+    process.prependListener('SIGINT', onTerminate)
 
     // Renewal Timer
     const renew = async () => {
@@ -273,13 +287,25 @@ export async function runDispatch({
 
     const observationKind = classified.upstream?.kind ?? (classified.outcome === 'succeeded' ? 'ok' : null)
     if (observationKind) {
+      // SWARM-DISPATCH-RULES-HARDENING-001 rule 2: each observation cites the exact
+      // probe that proved it (scope + target + quota pool). Provider success is
+      // recorded as a provider probe only — never inferred into model health.
+      // Only an explicitly pinned quotaPool is pool attribution. Provider and CLI
+      // labels identify execution routes, not quota pools; never promote them.
+      const probePool = typeof plan.quotaPool === 'string' && plan.quotaPool.trim()
+        ? plan.quotaPool.trim()
+        : null
       for (const [scope, target] of [['model', plan.model], ['provider', plan.provider]]) {
         if (target === undefined || target === null || String(target).trim() === '') continue
+        // A model observation without an exact quota pool cannot establish Rule-2
+        // model health. Keep provider-only evidence as explicitly non-pool evidence.
+        if (scope === 'model' && !probePool) continue
         store.recordObservation({
           scope,
           target,
           kind: observationKind,
-          ...(classified.upstream?.retryAfterMs !== undefined ? { retryAfterMs: classified.upstream.retryAfterMs } : {})
+          ...(classified.upstream?.retryAfterMs !== undefined ? { retryAfterMs: classified.upstream.retryAfterMs } : {}),
+          probe: { scope, target, ...(probePool ? { pool: probePool } : {}) }
         })
       }
     }
@@ -307,6 +333,10 @@ export async function runDispatch({
     if (runHandle) store.finalizeRun(runHandle, 'failed')
     return record('failed', { reason: err.message })
   } finally {
+    if (onTerminate) {
+      process.removeListener('SIGTERM', onTerminate)
+      process.removeListener('SIGINT', onTerminate)
+    }
     if (timer) clearInterval(timer)
     if (leaseHandle) {
       try { store.release(leaseHandle) } catch (e) { cleanupWarnings.push(e) }
