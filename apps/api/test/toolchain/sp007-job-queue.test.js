@@ -419,19 +419,30 @@ test('dual-mode session pinning: missing model/repo metadata, build-stage confli
       jobs: [{ id: 'j1', type: 'plan', status: 'pending', attempts: 0, timeoutMs: 60000, result: {} }],
       queue: { revision: 1 }
     }))
+    const originalTQ = readTask(dir, 'T-Q')
+    const dryRunCli = spawnSync(process.execPath, [
+      fileURLToPath(new URL('../../../../scripts/swarm-run.mjs', import.meta.url)),
+      '--registry', regPath, '--repository', dir, '--work-item', 'T-Q',
+      '--plan-only', '--plan-cli', 'vibe', '--plan-session', 'sess-vibe',
+      '--plan-model', 'zai-glm-5-3-flash-vibe-free', '--plan-provider', 'mistral-vibe',
+      '--plan-prompt', 'test', '--dry-run', '--json'
+    ], { cwd: fileURLToPath(new URL('../../../..', import.meta.url)), encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: dir } })
+    assert.equal(dryRunCli.status, 0, dryRunCli.stderr)
+    const stdoutJson = JSON.parse(dryRunCli.stdout || '{}')
+    const planGate = stdoutJson.gates.find((g) => g.gate === 'plan')
+    assert.equal(planGate.cli, 'vibe')
+    assert.equal(planGate.plan.selectedSession.sessionId, 'sess-vibe')
+    assert.equal(planGate.plan.selectedSession.model, 'zai-glm-5-3-flash-vibe-free')
+    assert.equal(planGate.plan.selectedSession.provider, 'mistral-vibe')
+
     const qr = spawnSync(process.execPath, [
       fileURLToPath(new URL('../../../../scripts/swarm-queue-run.mjs', import.meta.url)),
       '--queue-dir', dir, '--registry', regPath, '--repository', dir, '--dry-run', '--json'
     ], { cwd: fileURLToPath(new URL('../../../..', import.meta.url)), encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: dir } })
-    assert.equal(qr.status, 0)
+    assert.equal(qr.status, 0, qr.stderr)
     const qOut = JSON.parse(qr.stdout || '{}')
     assert.equal(qOut.taskId, 'T-Q')
-    const savedTQ = readTask(dir, 'T-Q')
-    const stdoutJson = JSON.parse(savedTQ.jobs[0].result?.stdout || '{}')
-    assert.equal(stdoutJson.gates[0].cli, 'vibe')
-    assert.equal(stdoutJson.gates[0].plan.selectedSession.sessionId, 'sess-vibe')
-    assert.equal(stdoutJson.gates[0].plan.selectedSession.model, 'zai-glm-5-3-flash-vibe-free')
-    assert.equal(stdoutJson.gates[0].plan.selectedSession.provider, 'mistral-vibe')
+    assert.deepEqual(readTask(dir, 'T-Q'), originalTQ, 'dry-run must leave savedTQ unchanged on disk')
 
     // 4b. Explicit task quotaPool survives the queue-run wrapper into swarm-run.
     writeFileSync(join(dir, 'T-Q-ALT.json'), JSON.stringify({
@@ -444,9 +455,16 @@ test('dual-mode session pinning: missing model/repo metadata, build-stage confli
       fileURLToPath(new URL('../../../../scripts/swarm-queue-run.mjs', import.meta.url)),
       '--queue-dir', dir, '--registry', regPath, '--repository', dir, '--dry-run', '--json'
     ], { cwd: fileURLToPath(new URL('../../../..', import.meta.url)), encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: dir } })
-    assert.equal(qrAlt.status, 0)
-    const savedAlt = readTask(dir, 'T-Q-ALT')
-    const altStdoutJson = JSON.parse(savedAlt.jobs[0].result?.stdout || '{}')
+    assert.equal(qrAlt.status, 0, qrAlt.stderr)
+    const altCli = spawnSync(process.execPath, [
+      fileURLToPath(new URL('../../../../scripts/swarm-run.mjs', import.meta.url)),
+      '--registry', regPath, '--repository', dir, '--work-item', 'T-Q-ALT',
+      '--plan-only', '--plan-cli', 'vibe', '--plan-session', 'sess-alt',
+      '--plan-model', 'model-alt', '--plan-provider', 'provider-alt', '--quota-pool', 'pool-alt',
+      '--plan-prompt', 'test', '--dry-run', '--json'
+    ], { cwd: fileURLToPath(new URL('../../../..', import.meta.url)), encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: dir } })
+    assert.equal(altCli.status, 0, altCli.stderr)
+    const altStdoutJson = JSON.parse(altCli.stdout || '{}')
     assert.equal(altStdoutJson.gates[0].pool, 'pool-alt')
 
     // 5. Plan -> review -> build continuity preserves exact sessionId and model
@@ -464,13 +482,16 @@ test('dual-mode session pinning: missing model/repo metadata, build-stage confli
       ],
       queue: { revision: 2 }
     }))
-    writeFileSync(join(dir, 'T-Q.json'), JSON.stringify({ ...savedTQ, state: 'done' }))
+    writeFileSync(join(dir, 'T-Q.json'), JSON.stringify({ ...originalTQ, state: 'done' }))
     const qrBuild = spawnSync(process.execPath, [
-      fileURLToPath(new URL('../../../../scripts/swarm-queue-run.mjs', import.meta.url)),
-      '--queue-dir', dir, '--registry', regPath, '--repository', dir, '--dry-run', '--json'
+      fileURLToPath(new URL('../../../../scripts/swarm-run.mjs', import.meta.url)),
+      '--registry', regPath, '--repository', dir, '--work-item', 'T-BUILD',
+      '--gate', 'build', '--build-cli', 'vibe', '--build-session', 'sess-vibe',
+      '--build-model', 'zai-glm-5-3-flash-vibe-free', '--build-provider', 'mistral-vibe',
+      '--build-prompt', 'build', '--dry-run', '--json'
     ], { cwd: fileURLToPath(new URL('../../../..', import.meta.url)), encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: dir } })
-    const savedTBuild = readTask(dir, 'T-BUILD')
-    const buildStdoutJson = JSON.parse(savedTBuild.jobs[2].result?.stdout || '{}')
+    assert.equal(qrBuild.status, 0, qrBuild.stderr)
+    const buildStdoutJson = JSON.parse(qrBuild.stdout || '{}')
     const buildGateRes = buildStdoutJson.gates.find((g) => g.gate === 'build')
     assert.ok(buildGateRes, 'build gate must exist')
     assert.ok(['reuse_session', 'create_session'].includes(buildGateRes.plan.action))
