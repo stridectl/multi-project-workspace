@@ -155,6 +155,23 @@ export function resolveRepositoryExecutionCwd(repository) {
   return resolveRepositoryRoot({ repository }) || resolveExecutionCwd(repository)
 }
 
+/** Install SIGINT/SIGTERM cleanup only for a lease owned by this process. */
+export function installOwnedLeaseSignalCleanup({ processRef = process, release, inherited = false, exitCode = 130 } = {}) {
+  if (inherited || typeof release !== 'function') return () => {}
+  let handled = false
+  const cleanup = () => {
+    if (handled) return
+    handled = true
+    try { release() } finally { processRef.exit(exitCode) }
+  }
+  processRef.on('SIGINT', cleanup)
+  processRef.on('SIGTERM', cleanup)
+  return () => {
+    processRef.removeListener('SIGINT', cleanup)
+    processRef.removeListener('SIGTERM', cleanup)
+  }
+}
+
 const SIBLING_POOL_TO_CLI = Object.freeze({
   'openai-codex': 'codex',
   'codex-exec': 'codex',
@@ -482,7 +499,7 @@ async function main() {
 
     if (orchLease) {
       process.on('exit', releaseOrchestrator)
-      for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { releaseOrchestrator(); process.exit(130) })
+      installOwnedLeaseSignalCleanup({ processRef: process, release: releaseOrchestrator })
     }
   }
 

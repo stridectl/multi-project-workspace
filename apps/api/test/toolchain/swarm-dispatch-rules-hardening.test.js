@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { EventEmitter } from 'node:events'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -11,6 +12,9 @@ import { createLeaseStore } from '../../src/toolchain/dispatch/lease-store.js'
 import { completeJob, createTask, readTask, writeTask } from '../../src/toolchain/dispatch/job-queue.js'
 import { drainVerdictInbox, verdictInboxDir } from '../../src/toolchain/dispatch/verdict-inbox.js'
 import { acquireOrchestratorLock, orchestratorLockPath, releaseOrchestratorLock } from '../../../../scripts/swarm-orchestrator-lock.mjs'
+import { installOwnedLeaseSignalCleanup } from '../../../../scripts/swarm-queue-run.mjs'
+import { assessAvailability } from '../../src/toolchain/dispatch/provider-availability.js'
+import { runDispatch } from '../../src/toolchain/dispatch/dispatch-executor.js'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
 const QUEUE_RUN = join(REPO, 'scripts', 'swarm-queue-run.mjs')
@@ -146,7 +150,49 @@ test('rule 2: recordObservation requires a matching probe and model health needs
     })
     const model = store.readObservations().find((o) => o.scope === 'model')
     assert.equal(model.pool, 'pool-a')
+    assert.equal(model.probeScope, 'model')
     assert.equal(model.target, 'model-a')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('rule 2: manual refresh without an exact quota pool records provider-only evidence', async () => {
+  const dir = tmp('hardening-rule2-manual-refresh-')
+  try {
+    const nowMs = Date.parse('2026-12-04T00:00:00.000Z')
+    const store = createLeaseStore({ stateDir: dir, now: () => nowMs })
+    const plan = {
+      schemaVersion: 'v1.1', idempotencyKey: 'manual-refresh', compositeKey: 'provider:manual',
+      sessionId: 'manual', action: 'reuse_session', cli: 'agy', model: 'test-model',
+      provider: 'provider-a', prompt: 'refresh', cwd: dir,
+      cliArtifactBoundary: { mergeNativeArtifacts: false }
+    }
+    const gate = { evaluateResourceGate: () => ({ verdict: 'admitted', limits: { maxConcurrentProcesses: 1 }, primaryReason: null }) }
+    const child = new EventEmitter()
+    child.pid = 12345
+    child.kill = () => true
+    child.stdout = new EventEmitter()
+    child.stderr = new EventEmitter()
+    const result = await runDispatch({
+      plan, mode: 'execute', store, gate, telemetry: {},
+      spawnFn: () => {
+        queueMicrotask(() => { child.stdout.emit('data', Buffer.from('ok')); child.emit('close', 0, null) })
+        return child
+      }
+    })
+    // The exact pool is absent, so no model-health observation may be fabricated.
+    assert.equal(result.outcome, 'succeeded', JSON.stringify(result))
+    const observations = store.readObservations()
+    assert.equal(observations.some((o) => o.scope === 'model'), false)
+    assert.equal(observations.some((o) => o.scope === 'provider' && o.pool), false)
+    assert.equal(observations.every((o) => o.probeScope === o.scope), true)
+    const legacy = [{ scope: 'provider', target: 'provider-a', kind: 'ok', observedAt: new Date(nowMs).toISOString() }]
+    const availability = assessAvailability([...legacy, { scope: 'model', target: 'model-a', kind: 'ok', observedAt: new Date(nowMs).toISOString(), probeScope: 'model' }], nowMs)
+    assert.equal(availability.entries.has('provider:provider-a'), false)
+    assert.equal(availability.entries.has('model:model-a'), false, 'model evidence without an explicit quota pool is rejected')
+    assert.ok(availability.warnings.some((warning) => warning.startsWith('invalid_probe_scope:')))
+    assert.ok(availability.warnings.some((warning) => warning.startsWith('missing_probe_pool:')))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -363,6 +409,32 @@ test('rejected verdict files are never destroyed when rejected/ is unwritable â€
   rmSync(stateDir, { recursive: true, force: true })
 })
 
+
+test('SIGTERM releases only an owned orchestrator lease before exiting', () => {
+  const ownedProcess = new EventEmitter()
+  const order = []
+  ownedProcess.exit = (code) => order.push(`exit:${code}`)
+  const removeOwned = installOwnedLeaseSignalCleanup({
+    processRef: ownedProcess,
+    release: () => order.push('release'),
+    inherited: false
+  })
+  ownedProcess.emit('SIGTERM')
+  assert.deepEqual(order, ['release', 'exit:130'])
+  removeOwned()
+
+  const inheritedProcess = new EventEmitter()
+  inheritedProcess.exit = (code) => order.push(`inherited-exit:${code}`)
+  let inheritedReleaseCalls = 0
+  installOwnedLeaseSignalCleanup({
+    processRef: inheritedProcess,
+    release: () => { inheritedReleaseCalls++ },
+    inherited: true
+  })
+  inheritedProcess.emit('SIGTERM')
+  assert.equal(inheritedReleaseCalls, 0)
+  assert.deepEqual(order, ['release', 'exit:130'])
+})
 
 function setupRunnerVerdictFixture(root, taskId) {
   const stateDir = join(root, 'state')

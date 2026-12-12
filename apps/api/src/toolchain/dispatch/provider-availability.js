@@ -28,6 +28,16 @@ export function assessAvailability(observations = [], nowMs) {
     const scope = o?.scope
     const target = o?.target === undefined || o?.target === null ? null : String(o.target)
     if (!SCOPES.has(scope) || !target) continue
+    // Reader-side Rule-2 validation: legacy or manually refreshed records without
+    // an explicit matching probe scope are not availability evidence.
+    if (o?.probeScope !== scope) {
+      warnings.push(`invalid_probe_scope:providerObservations.${scope}:${target}`)
+      continue
+    }
+    if ((scope === 'model' || scope === 'quotaPool') && !(typeof o?.pool === 'string' && o.pool.trim())) {
+      warnings.push(`missing_probe_pool:providerObservations.${scope}:${target}`)
+      continue
+    }
     const at = parseIsoStrict(o.observedAt)
     if (at === null) {
       warnings.push(`invalid_timestamp:providerObservations.${scope}:${target}.observedAt`)

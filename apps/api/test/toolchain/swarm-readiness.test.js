@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { evaluateSwarmReadiness, collectSwarmReadiness, READINESS_SCHEMA } from '../../../../scripts/swarm-readiness.mjs'
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runDispatch } from '../../src/toolchain/dispatch/dispatch-executor.js'
@@ -84,13 +84,16 @@ test('an unpinned task may select an exact registered session or create a new on
 test('OpenCode headless readiness treats explicit --model dispatch as strict without bypassing auth or health gates', () => {
   const tempDir = mkdtempSync(join(tmpdir(), 'readiness-opencode-isolated-'))
   const registryPath = join(tempDir, 'swarm-sessions.json')
+  const fakeOpenCode = join(tempDir, 'opencode')
+  writeFileSync(fakeOpenCode, '#!/bin/sh\nprintf \"--standalone --session --model\\n\"\n')
+  chmodSync(fakeOpenCode, 0o755)
   writeFileSync(registryPath, JSON.stringify({ sessions: [], quotaObservations: [] }))
   const report = collectSwarmReadiness({
     task: { taskId: 'OPENCODE-HEADLESS-EVAL', pinned: {
       cli: 'opencode', provider: 'opencode', model: 'opencode/beam-free', quotaPool: 'opencode-console-opencode'
     } },
     rootDir: process.cwd(),
-    env: { ...process.env, HOME: tempDir, SWARM_STATE_DIR: tempDir, DISPATCH_STATE_DIR: join(tempDir, 'dispatch') },
+    env: { ...process.env, HOME: tempDir, OPENCODE_BIN: fakeOpenCode, SWARM_STATE_DIR: tempDir, DISPATCH_STATE_DIR: join(tempDir, 'dispatch') },
     registryPath,
     stateDir: join(tempDir, 'dispatch'),
     leaseStoreObservations: []
@@ -155,7 +158,8 @@ test('readiness exact candidate matching requires all four target dimensions', a
     })
     assert.equal(report.evidenceFreshness.providerModel.candidateCount, 1)
     assert.equal(report.evidenceFreshness.providerModel.sessionId, 'exact-match')
-    assert.equal(report.evidenceFreshness.providerModel.state, 'fresh_healthy')
+    assert.equal(report.evidenceFreshness.providerModel.state, 'missing')
+    assert.equal(report.checks.find(check => check.id === 'provider_model_health').state, 'BLOCKED')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -219,7 +223,7 @@ test('dispatch executor emits model/provider scopes accepted by assessAvailabili
   const telemetry = { freeMemoryMb: 2048, loadAvg1: 0.1, cpuCount: 2, platform: 'linux' }
   const plan = {
     schemaVersion: 'v1.1', idempotencyKey: 'readiness-observation-test', compositeKey: 'test:session-1',
-    sessionId: 'session-1', action: 'reuse_session', cli: 'agy', model: 'test-model', provider: 'test-provider',
+    sessionId: 'session-1', action: 'reuse_session', cli: 'agy', model: 'test-model', provider: 'test-provider', quotaPool: 'test-pool',
     prompt: 'isolated test prompt', cwd: tmpdir(), cliArtifactBoundary: { mergeNativeArtifacts: false }
   }
   const spawnFor = (stderrText, exitCode) => () => ({
@@ -290,14 +294,63 @@ test('readiness consumes fresh exact-target lease-store model and provider obser
   }
 })
 
+test('readiness does not promote generic session health into provider/model probe evidence', () => {
+  const nowMs = Date.parse('2026-12-02T12:00:00.000Z')
+  const registry = {
+    sessions: [{
+      sessionId: 'generic-health-session', cli: 'test-cli', provider: 'test-provider', model: 'test-model', quotaPool: 'test-pool',
+      health: { state: 'healthy', observedAt: new Date(nowMs).toISOString() }
+    }],
+    quotaObservations: []
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-readiness-generic-health-'))
+  try {
+    const registryPath = join(dir, 'registry.json')
+    writeFileSync(registryPath, JSON.stringify(registry))
+    const report = collectSwarmReadiness({
+      task: { taskId: 'GENERIC-SESSION-HEALTH', pinned: { cli: 'test-cli', provider: 'test-provider', model: 'test-model', quotaPool: 'test-pool' } },
+      rootDir: process.cwd(),
+      env: { ...process.env, SWARM_STATE_DIR: dir },
+      registryPath,
+      leaseStoreObservations: [],
+      nowMs,
+      maxAgeMs: 60_000
+    })
+    assert.equal(report.evidenceFreshness.providerModel.model.state, 'missing')
+    assert.equal(report.evidenceFreshness.providerModel.provider.state, 'missing')
+    assert.equal(report.checks.find(check => check.id === 'provider_model_health').state, 'BLOCKED')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('readiness rejects legacy lease-store observations without Rule-2 probe scope and exact pool', () => {
+  const nowMs = Date.parse('2026-12-02T12:00:00.000Z')
+  const report = collectSwarmReadiness({
+    task: { taskId: 'LEGACY-PROBE-EVIDENCE', pinned: { cli: 'test-cli', provider: 'test-provider', model: 'test-model', quotaPool: 'test-pool' } },
+    rootDir: process.cwd(),
+    env: { ...process.env, SWARM_STATE_DIR: join(tmpdir(), 'legacy-probe-state') },
+    leaseStoreObservations: [
+      { scope: 'model', target: 'test-model', kind: 'ok', observedAt: new Date(nowMs).toISOString(), pool: 'test-pool' },
+      { scope: 'provider', target: 'test-provider', kind: 'ok', observedAt: new Date(nowMs).toISOString() }
+    ],
+    nowMs,
+    maxAgeMs: 60_000
+  })
+  assert.equal(report.evidenceFreshness.providerModel.model.state, 'missing')
+  assert.equal(report.evidenceFreshness.providerModel.provider.state, 'missing')
+  assert.match(report.evidenceFreshness.providerModel.model.detail, /rejected: explicit probe scope/)
+  assert.equal(report.checks.find(check => check.id === 'provider_model_health').state, 'BLOCKED')
+})
+
 test('readiness fails closed for missing, stale, future, unhealthy, and mismatched lease-store evidence', () => {
   const dir = mkdtempSync(join(tmpdir(), 'swarm-readiness-fail-closed-'))
   try {
     const nowMs = Date.parse('2026-12-02T12:00:00.000Z')
     const at = offset => new Date(nowMs + offset).toISOString()
     const pair = ({ modelTarget = 'test-model', providerTarget = 'test-provider', kind = 'ok', observedAt = at(-1000) } = {}) => [
-      { scope: 'model', target: modelTarget, kind, observedAt },
-      { scope: 'provider', target: providerTarget, kind, observedAt }
+      { scope: 'model', target: modelTarget, kind, observedAt, probeScope: 'model', pool: 'test-pool' },
+      { scope: 'provider', target: providerTarget, kind, observedAt, probeScope: 'provider' }
     ]
     const scenarios = [
       { name: 'missing', observations: [], expected: 'missing' },
