@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { safeGitArgs } from '../apps/api/src/gitSafe.js'
+import { resolveOpenCodeBin } from './opencode-resolver.mjs'
 /**
  * SWARM RELAY — graceful, quota-aware multi-sibling relay runner.
  *
@@ -988,10 +989,23 @@ export function isEligibleAgyModelRetry({ failureClass, stderr = '', stdout = ''
   return modelFirst.test(text) || signalFirst.test(text)
 }
 
+export function buildOpenCodeResolutionTelemetry(result) {
+  if (!result || typeof result !== 'object') return null
+  return {
+    ok: result.ok === true,
+    ...(result.binPath ? { binPath: result.binPath } : {}),
+    ...(result.realPath ? { realPath: result.realPath } : {}),
+    ...(result.source ? { source: result.source } : {}),
+    ...(result.reason ? { reason: result.reason } : {}),
+    ...(result.checked ? { checked: result.checked } : {}),
+    ...(result.skipped ? { skipped: result.skipped } : {})
+  }
+}
+
 export function runChild({
   command, args, cwd, env, stallKillSec, windowStartMs,
   horizonDeadlineMs = null, turnDeadlineMs = null, maxTurnMs = MAX_POOL_TURN_MS,
-  echoStdout = true, progressAwareStall = true
+  echoStdout = true, progressAwareStall = true, spawnImpl = spawn
 }) {
   return new Promise((resolvePromise) => {
     const startedAtMs = Number(windowStartMs) || Date.now()
@@ -1010,7 +1024,28 @@ export function runChild({
       return
     }
 
-    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], cwd, env, detached: true })
+    let executable = command
+    let opencodeResolution = null
+    if (command === 'opencode') {
+      opencodeResolution = resolveOpenCodeBin({
+        env: env ?? process.env,
+        cwd: cwd || process.cwd(),
+        callerPath: fileURLToPath(import.meta.url)
+      })
+      if (!opencodeResolution.ok) {
+        const error = new Error(opencodeResolution.detail || `OpenCode resolution failed: ${opencodeResolution.reason}`)
+        error.code = opencodeResolution.reason
+        resolvePromise({
+          status: 127, signal: null, error, stallKilled: false,
+          terminationReason: 'opencode_resolution_failed',
+          elapsedMs: Date.now() - startedAtMs, stdout: '', stderr: '',
+          resolution: buildOpenCodeResolutionTelemetry(opencodeResolution)
+        })
+        return
+      }
+      executable = opencodeResolution.binPath
+    }
+    const child = spawnImpl(executable, args, { stdio: ['ignore', 'pipe', 'pipe'], cwd, env, detached: true })
     let settled = false
     let stallTimer = null
     let absoluteTimer = null
@@ -1035,7 +1070,8 @@ export function runChild({
         status, signal, error, stallKilled: interrupted,
         terminationReason: stopReason,
         elapsedMs: Date.now() - startedAtMs,
-        stdout: stdoutText, stderr: stderrText
+        stdout: stdoutText, stderr: stderrText,
+        ...(opencodeResolution ? { resolution: buildOpenCodeResolutionTelemetry(opencodeResolution) } : {})
       })
     }
     const requestGracefulStop = (reason) => {
@@ -1686,6 +1722,7 @@ export async function runRelay(argv) {
       signal: res.signal || null,
       status: resolveWindowStatus({ error: res.error, stallKilled: res.stallKilled === true, exitCode, findingsWritten }),
       error: res.error ? String(res.error.code || res.error.message) : null,
+      ...(res.resolution ? { executableResolution: buildOpenCodeResolutionTelemetry(res.resolution) } : {}),
       findingsPath,
       findingsWritten,
       findingsFallback
@@ -1705,6 +1742,7 @@ export async function runRelay(argv) {
     const recordAttempt = ({ model, status, exitCode = null, signal = null, error = null, res = null, usage = null }) => {
       const attempt = { model: model ?? null, status, exitCode: exitCode ?? null, signal: res?.signal ?? signal ?? null }
       if (error) attempt.error = String(error)
+      if (res?.resolution) attempt.resolution = buildOpenCodeResolutionTelemetry(res.resolution)
       // CACHE-C-314: capture provider usage (incl. cached input tokens) when reported.
       if (usage && typeof usage === 'object') attempt.usage = usage
       if (res && (exitCode !== 0 || status !== 'ok')) {
@@ -1735,9 +1773,11 @@ export async function runRelay(argv) {
     }
     const primaryAttemptStatus = exitCode === 0
       ? 'ok'
-      : res.error?.code === 'ENOENT'
+      : ['ENOENT', 'opencode_not_found'].includes(res.error?.code)
         ? 'missing_cli'
-        : `exit_${exitCode ?? 'null'}`
+        : res.error?.code === 'invalid_opencode_bin'
+          ? 'invalid_cli_override'
+          : `exit_${exitCode ?? 'null'}`
     if (exitCode === 0) windowTelemetry.answeredModel = choice.model || null
     recordAttempt({
       model: choice.model,
@@ -2038,7 +2078,9 @@ export async function runRelay(argv) {
         if (agyRecovered) continue
       }
 
-      if (choice.sibling === 'opencode') {
+      // A resolver or spawn failure is a local executable problem, not a model
+      // failure. Never mask it by trying alternate models or another provider.
+      if (choice.sibling === 'opencode' && !res.error) {
         const fallbackModels = opencodeFallbackModelsForPool(choice.pool, windowTelemetry.primaryModel).slice(0, 2)
         let opencodeRecovered = false
         for (const altModel of fallbackModels) {
