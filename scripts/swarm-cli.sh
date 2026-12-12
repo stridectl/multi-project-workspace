@@ -4,11 +4,12 @@ set -euo pipefail
 # Resolve this script's own physical directory through symlinks (e.g. ~/.local/bin/swarm -> entry/swarm -> scripts/swarm-cli.sh).
 SWARM_CLI_SOURCE="$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")"
 SWARM_CLI_DIR="$(CDPATH= cd -- "$(dirname -- "$SWARM_CLI_SOURCE")" && pwd -P)"
-for CLI_BIN_DIR in "$HOME/.opencode/bin" "$HOME/.kilo/bin"; do
-  if [ -d "$CLI_BIN_DIR" ]; then
-    PATH="$CLI_BIN_DIR${PATH:+:$PATH}"
-  fi
-done
+# Keep Kilo discoverable globally; OpenCode is resolved through the canonical
+# four-tier binding on demand, so the legacy directory cannot shadow PATH order.
+CLI_BIN_DIR="$HOME/.kilo/bin"
+if [ -d "$CLI_BIN_DIR" ]; then
+  PATH="$CLI_BIN_DIR${PATH:+:$PATH}"
+fi
 export PATH
 MPW_DIR="${MPW_DIR:-$(dirname -- "$SWARM_CLI_DIR")}"
 SWARM_WORKSPACE_ROOT="${SWARM_WORKSPACE_ROOT:-$(dirname -- "$MPW_DIR")}"
@@ -104,7 +105,40 @@ case "$cmd" in
   queue)        exec node "$MPW_DIR/scripts/swarm-queue-run.mjs" "$@" ;;
   run)       exec node "$MPW_DIR/scripts/swarm-run.mjs" "$@" ;;
   overnight) exec node "$MPW_DIR/scripts/swarm-overnight.mjs" "$@" ;;
-  relay)        exec node "$MPW_DIR/scripts/swarm-relay.mjs" "$@" ;;
+  relay)
+    # Resolve OpenCode only when the selected relay roster actually contains it.
+    # This keeps every other subcommand and non-OpenCode relay free of legacy PATH changes.
+    relay_args=("$@")
+    relay_needs_opencode=0
+    for ((i=0; i<${#relay_args[@]}; i++)); do
+      case "${relay_args[$i]}" in
+        --siblings)
+          if [ $((i + 1)) -lt ${#relay_args[@]} ]; then
+            IFS=',' read -r -a relay_siblings <<< "${relay_args[$((i + 1))]}"
+            for relay_sibling in "${relay_siblings[@]}"; do
+              [[ "$relay_sibling" =~ ^[[:space:]]*opencode[[:space:]]*$ ]] && relay_needs_opencode=1
+            done
+          fi
+          ;;
+        --preset)
+          if [ "${relay_args[$((i + 1))]:-}" = "tier1-ring" ]; then
+            relay_needs_opencode=1
+          fi
+          ;;
+      esac
+    done
+    if [ "$relay_needs_opencode" -eq 1 ]; then
+      if resolved_opencode=$(OPENCODE_CALLER_PATH="$0" "$SWARM_CLI_DIR/opencode-resolver.sh"); then
+        export OPENCODE_BIN="$resolved_opencode"
+      else
+        resolver_status=$?
+        # A roster that explicitly requires OpenCode cannot proceed unresolved.
+        printf 'swarm: OpenCode resolution failed (resolver exit %s)\n' "$resolver_status" >&2
+        exit "$resolver_status"
+      fi
+    fi
+    exec node "$MPW_DIR/scripts/swarm-relay.mjs" "${relay_args[@]}"
+    ;;
   lessons)      exec node "$MPW_DIR/scripts/swarm-lesson-sync.mjs" "$@" ;;
   workflow)     exec node "$MPW_DIR/scripts/swarm-workflow.mjs" "$@" ;;
   compact)      exec node "$MPW_DIR/scripts/swarm-compact.mjs" "$@" ;;
