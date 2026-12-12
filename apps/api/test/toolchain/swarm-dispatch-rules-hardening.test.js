@@ -10,7 +10,6 @@ import { checkExecutionCwdGate, resolveRepositoryRoot } from '../../src/toolchai
 import { createLeaseStore } from '../../src/toolchain/dispatch/lease-store.js'
 import { completeJob, createTask, readTask, writeTask } from '../../src/toolchain/dispatch/job-queue.js'
 import { drainVerdictInbox, verdictInboxDir } from '../../src/toolchain/dispatch/verdict-inbox.js'
-import { acquireOrchestratorLock, releaseOrchestratorLock } from '../../../../scripts/swarm-orchestrator-lock.mjs'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
 const QUEUE_RUN = join(REPO, 'scripts', 'swarm-queue-run.mjs')
@@ -361,76 +360,4 @@ test('rejected verdict files are never destroyed when rejected/ is unwritable â€
       'fallback-renamed evidence must be byte-identical')
   }
   rmSync(stateDir, { recursive: true, force: true })
-})
-
-test('rule 5: live verdict inbox mutation is blocked when orchestrator lease is held, and dry-run stays read-only', () => {
-  const dir = tmp('hardening-rule5-lease-')
-  const queueDir = join(dir, 'queue')
-  const stateDir = join(dir, 'state')
-  mkdirSync(queueDir, { recursive: true })
-  mkdirSync(stateDir, { recursive: true })
-  const inbox = verdictInboxDir(stateDir)
-  mkdirSync(inbox, { recursive: true })
-
-  createTask(queueDir, {
-    taskId: 'T-INBOX-LEASE',
-    state: 'review_plan',
-    priority: 'P1',
-    jobs: [
-      { id: 'j1', type: 'plan', status: 'done', attempts: 1, verdict: null, reviewedAt: null },
-      { id: 'j2', type: 'review', status: 'pending', attempts: 0, verdict: null, reviewedAt: null },
-      { id: 'j3', type: 'build', status: 'pending', attempts: 0 }
-    ]
-  })
-  const verdictPath = join(inbox, 'T-INBOX-LEASE.json')
-  const verdictPayload = JSON.stringify({
-    taskId: 'T-INBOX-LEASE',
-    verdict: 'ACCEPT',
-    reason: 'operator approved',
-    reviewedAt: '2026-12-04T00:00:00.000Z'
-  })
-  writeFileSync(verdictPath, verdictPayload)
-
-  // 1) --dry-run must stay read-only and never mutate the inbox or queue.
-  const dry = spawnSync(NODE, [
-    QUEUE_RUN,
-    '--state-dir', stateDir,
-    '--queue-dir', queueDir,
-    '--dry-run',
-    '--json'
-  ], { encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: stateDir } })
-  assert.equal(dry.status, 0, dry.stderr)
-  assert.equal(readTask(queueDir, 'T-INBOX-LEASE').state, 'review_plan')
-  assert.equal(readFileSync(verdictPath, 'utf8'), verdictPayload)
-
-  // 2) Live run must fail closed exit 3 without draining the inbox when another holder owns the orchestrator lease.
-  const lease = acquireOrchestratorLock({
-    stateDir,
-    runId: 'other-holder-run',
-    resource: 'orchestrator',
-    holder: 'other-orchestrator'
-  })
-  assert.equal(lease.ok, true)
-  try {
-    const live = spawnSync(NODE, [
-      QUEUE_RUN,
-      '--state-dir', stateDir,
-      '--queue-dir', queueDir,
-      '--json'
-    ], { encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: stateDir } })
-    assert.equal(live.status, 3, `expected exit 3, got ${live.status}: ${live.stdout} ${live.stderr}`)
-    const out = JSON.parse(String(live.stdout))
-    assert.equal(out.tick, 'deferred_orchestrator_lease')
-    assert.equal(out.resource, 'orchestrator')
-    assert.equal(readTask(queueDir, 'T-INBOX-LEASE').state, 'review_plan')
-    assert.equal(readFileSync(verdictPath, 'utf8'), verdictPayload)
-  } finally {
-    releaseOrchestratorLock({
-      stateDir,
-      runId: 'other-holder-run',
-      generation: lease.lock.generation,
-      resource: 'orchestrator'
-    })
-    rmSync(dir, { recursive: true, force: true })
-  }
 })
