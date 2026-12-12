@@ -564,7 +564,7 @@ async function main() {
     else process.stderr.write(`swarm-queue-run: ${planGate.reason} (${task.taskId})\n`)
     return process.exit(2)
   }
-  if (planGate.recorded) {
+  if (planGate.recorded && !opts['dry-run']) {
     writeTask(queueDir, task)
   }
 
@@ -596,26 +596,30 @@ async function main() {
   // the wrapper's lease store is the swarm state root (the overnight path).
   const leaseStateDir = stateDir
   try {
-    createLeaseStore({ stateDir: leaseStateDir }).reap()
+    if (!opts['dry-run']) createLeaseStore({ stateDir: leaseStateDir }).reap()
   } catch (err) {
     process.stderr.write(`swarm-queue-run: reap warn: ${err?.message || err}\n`)
   }
 
   // #216: this runner mutates the job queue and drives pool spend, so it must hold the
   // quota-ledger lease for the duration of the bounded job. A live holder fails closed.
-  const inheritedLedger = resolveInheritedQuotaLedgerLease({ quotaLedgerDir })
+  const inheritedLedger = opts['dry-run']
+    ? { ok: true, inherited: true, dryRun: true, lock: null }
+    : resolveInheritedQuotaLedgerLease({ quotaLedgerDir })
   const ledgerRunId = inheritedLedger.inherited
     ? String(process.env.SWARM_QUOTA_LEDGER_LEASE_PARENT || '')
     : 'queue-run-' + process.pid + '-' + Date.now()
-  const ledgerRes = inheritedLedger.inherited
+  const ledgerRes = opts['dry-run']
     ? inheritedLedger
-    : acquireOrchestratorLock({
-      stateDir: quotaLedgerDir,
-      runId: ledgerRunId,
-      resource: 'quota-ledger',
-      holder: 'swarm-queue-run',
-      auditDir: stateDir
-    })
+    : inheritedLedger.inherited
+      ? inheritedLedger
+      : acquireOrchestratorLock({
+        stateDir: quotaLedgerDir,
+        runId: ledgerRunId,
+        resource: 'quota-ledger',
+        holder: 'swarm-queue-run',
+        auditDir: stateDir
+      })
   if (!ledgerRes.ok) {
     releaseOrchestrator()
     if (opts.json) {
@@ -770,7 +774,9 @@ async function main() {
     next = completeJob(task, job.id, { status: 'failed', result: outcome.result, reason: outcome.reason, state: 'parked' })
   }
 
-  const written = writeTask(queueDir, next, { expectedRevision: task.queue?.revision ?? null })
+  const written = opts['dry-run']
+    ? { ...task, state: task.state, queue: task.queue }
+    : writeTask(queueDir, next, { expectedRevision: task.queue?.revision ?? null })
 
   if (opts.json) {
     process.stdout.write(`${JSON.stringify({ tick: 'job', taskId: task.taskId, job: job.id, type: job.type, status: outcome.status, reason: outcome.reason, priority: task.priority || null, sp009Score: Math.round(Number(scoreTask(task)) * 100) / 100, paths: { stateRoot: stateDir, queueDir, quotaLedgerDir, correction: resolvedRunnerPaths.stateDirCorrection }, ...failureTelemetry, ...simTelemetry, state: written.state, revision: written.queue.revision }, null, 2)}\n`)

@@ -2,7 +2,7 @@ import test from 'node:test'
 import { EventEmitter } from 'node:events'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -554,6 +554,87 @@ test('queue-run dry-run previews the inbox without authorization, lease, or file
     assert.equal(readFileSync(fixture.verdictFile, 'utf8'), fixture.verdictBytes)
     assert.equal(readTask(fixture.queueDir, 'T-DRY-PREVIEW').state, 'review_plan')
     assert.equal(existsSync(lockPath), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('queue-run dry-run with explicit plan verdict preserves task and verdict bytes, timestamps, and leases', () => {
+  const root = tmp('queue-run-dry-verdict-')
+  try {
+    const stateDir = join(root, 'state')
+    const queueDir = join(root, 'queue')
+    mkdirSync(stateDir, { recursive: true })
+    mkdirSync(queueDir, { recursive: true })
+    const taskId = 'T-DRY-VERDICT'
+    createTask(queueDir, {
+      taskId,
+      state: 'queued',
+      jobs: [
+        { id: 'plan', type: 'plan', status: 'done', attempts: 1, verdict: null },
+        { id: 'build', type: 'build', status: 'pending', attempts: 0 }
+      ]
+    })
+    const taskPath = join(queueDir, `${taskId}.json`)
+    const taskBytes = readFileSync(taskPath)
+    const taskMtime = statSync(taskPath).mtimeMs
+    const verdictFile = join(root, 'operator-verdict.json')
+    const verdictBytes = JSON.stringify({ taskId, attempt: 1, verdict: 'ACCEPT', reviewedAt: '2026-12-12T00:00:00.000Z' })
+    writeFileSync(verdictFile, verdictBytes)
+    const verdictMtime = statSync(verdictFile).mtimeMs
+    const wrapper = join(root, 'dry-wrapper.mjs')
+    const marker = join(root, 'wrapper-dry-run-flag.txt')
+    writeFileSync(wrapper, `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(marker)}, String(process.argv.includes('--dry-run')))\nprocess.stdout.write(JSON.stringify({ simulated: true }))\n`)
+
+    const child = runQueueRunner({
+      stateDir,
+      queueDir,
+      args: ['--dry-run', '--task-id', taskId, '--verdict-file', verdictFile, '--wrapper', wrapper]
+    })
+    assert.equal(child.status, 0, `${child.stdout} ${child.stderr}`)
+    const outcome = JSON.parse(child.stdout)
+    assert.equal(outcome.status, 'done')
+    assert.equal(readFileSync(marker, 'utf8'), 'true', 'runJob wrapper must receive --dry-run')
+    assert.deepEqual(readFileSync(taskPath), taskBytes)
+    assert.equal(statSync(taskPath).mtimeMs, taskMtime)
+    assert.deepEqual(readFileSync(verdictFile), Buffer.from(verdictBytes))
+    assert.equal(statSync(verdictFile).mtimeMs, verdictMtime)
+    assert.equal(existsSync(orchestratorLockPath(stateDir, { resource: 'orchestrator' })), false)
+    assert.equal(existsSync(orchestratorLockPath(stateDir, { resource: 'quota-ledger' })), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('queue-run dry-run runJob outcome does not persist the completed task', () => {
+  const root = tmp('queue-run-dry-job-')
+  try {
+    const stateDir = join(root, 'state')
+    const queueDir = join(root, 'queue')
+    mkdirSync(stateDir, { recursive: true })
+    mkdirSync(queueDir, { recursive: true })
+    const taskId = 'T-DRY-JOB'
+    createTask(queueDir, {
+      taskId,
+      state: 'queued',
+      jobs: [{ id: 'plan', type: 'plan', status: 'pending', attempts: 0 }]
+    })
+    const taskPath = join(queueDir, `${taskId}.json`)
+    const taskBytes = readFileSync(taskPath)
+    const taskMtime = statSync(taskPath).mtimeMs
+    const wrapper = join(root, 'dry-wrapper.mjs')
+    const marker = join(root, 'wrapper-dry-run-flag.txt')
+    writeFileSync(wrapper, `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(marker)}, String(process.argv.includes('--dry-run')))\nprocess.stdout.write(JSON.stringify({ simulated: true }))\n`)
+
+    const child = runQueueRunner({ stateDir, queueDir, args: ['--dry-run', '--task-id', taskId, '--wrapper', wrapper] })
+    assert.equal(child.status, 0, `${child.stdout} ${child.stderr}`)
+    const outcome = JSON.parse(child.stdout)
+    assert.equal(outcome.status, 'done')
+    assert.equal(readFileSync(marker, 'utf8'), 'true', 'runJob wrapper must receive --dry-run')
+    assert.deepEqual(readFileSync(taskPath), taskBytes)
+    assert.equal(statSync(taskPath).mtimeMs, taskMtime)
+    assert.equal(existsSync(orchestratorLockPath(stateDir, { resource: 'orchestrator' })), false)
+    assert.equal(existsSync(orchestratorLockPath(stateDir, { resource: 'quota-ledger' })), false)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
