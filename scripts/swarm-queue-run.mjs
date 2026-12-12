@@ -34,6 +34,8 @@ import { acquireOrchestratorLock, releaseOrchestratorLock, orchestratorLockPath,
 import { classifyFailure, classifyFailureTail } from './swarm-relay.mjs'
 import { entrypointAuthorizationGate } from '../apps/api/src/toolchain/dispatch/auth-authority.js'
 import { collectSwarmReadiness } from './swarm-readiness.mjs'
+import { resolveRepositoryRoot, checkExecutionCwdGate } from '../apps/api/src/toolchain/dispatch/repository-root.js'
+import { drainVerdictInbox } from '../apps/api/src/toolchain/dispatch/verdict-inbox.js'
 
 const argv = process.argv.slice(2)
 const opts = {}
@@ -144,6 +146,15 @@ export function resolveExecutionCwd(repository) {
   }
 }
 
+/**
+ * Resolve the canonical execution cwd for a task repository pin, including bare
+ * slugs (`stridectl` -> `$SWARM_REPOS_ROOT/stridectl` or the matching checkout).
+ * Returns null when the pin cannot be proven to be a directory.
+ */
+export function resolveRepositoryExecutionCwd(repository) {
+  return resolveRepositoryRoot({ repository }) || resolveExecutionCwd(repository)
+}
+
 const SIBLING_POOL_TO_CLI = Object.freeze({
   'openai-codex': 'codex',
   'codex-exec': 'codex',
@@ -203,7 +214,7 @@ function runJob({ job, task, ctx }) {
     // different repos (e.g. multi-project-workspace vs agents), and the repository
     // feeds both the wrapper's idempotency key and the build execution cwd.
     const repoArg = task.repository || opts.repository || 'multi-project-workspace'
-    const execCwd = resolveExecutionCwd(repoArg)
+    const execCwd = resolveRepositoryExecutionCwd(repoArg)
     const args = [
       wrapper,
       '--session-policy', 'pinned',
@@ -255,7 +266,7 @@ function runJob({ job, task, ctx }) {
     else args.push('--execute')
 
     const child = spawn(process.execPath, args, {
-      cwd: process.cwd(),
+      cwd: execCwd || process.cwd(),
       detached: true, // own process group, so a timeout can reap the whole CLI tree
       stdio: ['ignore', 'pipe', 'pipe'],
       // SOLVE-005: the wrapper must inherit the parent's orchestrator lease instead
@@ -393,6 +404,73 @@ export function checkPlanReviewGate(task, job, { verdict = null } = {}) {
 }
 
 async function main() {
+  // MC-206-LOCK-SCOPE: the shared orchestrator lease fences every mutating
+  // entrypoint (including live verdict-inbox draining and queue mutations).
+  // Dry-runs stay lease-free and inspect the inbox read-only.
+  const parentLeaseRunId = process.env.SWARM_ORCHESTRATOR_LEASE_PARENT || null
+  const orchRunId = `queue-run-${process.pid}-${Date.now()}`
+  let orchLease = null
+
+  if (!opts['dry-run']) {
+    // AUTH-001 #307: mechanical authorization pre-flight — an unauthorized actor
+    // never reaches the lease or mutates the queue/inbox. Fail-closed exit 4.
+    const authGate = entrypointAuthorizationGate({ actorId: process.env.SWARM_ACTOR_ID || null, actionClass: 'mutate', resource: '/orchestrator', env: stateEnv })
+    if (!authGate.authorized) {
+      process.stderr.write(`auth denied: ${authGate.reason} actor=${authGate.actorId}\n`)
+      process.exit(4)
+    }
+    if (!parentLeaseRunId) {
+      const orchRes = acquireOrchestratorLock({
+        stateDir,
+        runId: orchRunId,
+        resource: 'orchestrator',
+        holder: 'swarm-queue-run',
+        auditDir: stateDir
+      })
+      if (!orchRes.ok) {
+        if (opts.json) {
+          process.stdout.write(`${JSON.stringify({ tick: 'deferred_orchestrator_lease', resource: 'orchestrator', reason: orchRes.reason, holder: orchRes.holder, runId: orchRes.runId }, null, 2)}\n`)
+        } else {
+          process.stderr.write(`swarm-queue-run: ${orchRes.reason}: orchestrator held by ${orchRes.holder}\n`)
+        }
+        process.exit(3)
+      }
+      orchLease = orchRes
+      activeOrchestratorLeaseRunId = orchRunId
+    }
+  }
+  const releaseOrchestrator = () => {
+    if (!orchLease) return
+    try {
+      releaseOrchestratorLock({
+        stateDir, runId: orchRunId, generation: orchLease.lock.generation, resource: 'orchestrator'
+      })
+    } catch { /* already released */ }
+    orchLease = null
+  }
+  if (orchLease) {
+    process.on('exit', releaseOrchestrator)
+    for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { releaseOrchestrator(); process.exit(130) })
+  }
+
+  // SWARM-DISPATCH-RULES-HARDENING-001 rule 5: apply operator verdicts queued in
+  // the inbox between ticks before selecting work, strictly after acquiring the
+  // shared orchestrator lease (or read-only in --dry-run). A verdict for a task
+  // with a live job stays queued (deferred) instead of forcing manual retries.
+  try {
+    const drain = drainVerdictInbox({
+      stateDir,
+      queueDir,
+      dir: opts['verdict-inbox'] ? resolve(opts['verdict-inbox']) : null,
+      apply: !opts['dry-run']
+    })
+    if (drain.deferred > 0 || drain.rejected > 0) {
+      process.stderr.write(`swarm-queue-run: verdict inbox applied=${drain.applied} deferred=${drain.deferred} rejected=${drain.rejected}\n`)
+    }
+  } catch (err) {
+    process.stderr.write(`swarm-queue-run: verdict inbox warn: ${err?.message || err}\n`)
+  }
+
   const tasks = readQueue(queueDir)
   const lastUsedByPool = {}
   for (const t of tasks) {
@@ -441,6 +519,28 @@ async function main() {
     writeTask(queueDir, task)
   }
 
+  // SWARM-DISPATCH-RULES-HARDENING-001 rule 1: refuse to spawn a mutating build CLI
+  // when the resolved execution cwd is not the repository the task pins. Fail-closed
+  // before readiness/lease/provider work so the wrong checkout can never be mutated.
+  if (!opts['dry-run'] && job.type === 'build') {
+    const repoArg = task.repository || opts.repository || 'multi-project-workspace'
+    const execCwd = resolveRepositoryExecutionCwd(repoArg)
+    const cwdGate = checkExecutionCwdGate({ repository: repoArg, cwd: execCwd || process.cwd() })
+    if (!cwdGate.ok) {
+      const result = {
+        tick: 'pre_build_cwd_gate_blocked',
+        taskId: task.taskId,
+        job: job.id,
+        reason: `pre_build_cwd_gate:${cwdGate.reason}`,
+        expectedRoot: cwdGate.expectedRoot,
+        actualCwd: cwdGate.actualCwd
+      }
+      if (opts.json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+      else process.stderr.write(`swarm-queue-run: pre-build cwd gate blocked (${cwdGate.reason}) for ${task.taskId}\n`)
+      process.exit(2)
+    }
+  }
+
   // Reap runs/slots left behind by dead pids before taking the bounded job lease.
   // Reap the SAME lease store the spawned wrapper uses (--state-dir = stateDir);
   // reaping resolveDispatchStateDir(env) here would miss orphaned runs whenever
@@ -452,52 +552,7 @@ async function main() {
     process.stderr.write(`swarm-queue-run: reap warn: ${err?.message || err}\n`)
   }
 
-  // MC-206-LOCK-SCOPE: the shared orchestrator lease fences every mutating
-  // entrypoint. A queue-run spawned by overnight inherits the parent's lease via
-  // SWARM_ORCHESTRATOR_LEASE_PARENT instead of re-acquiring (no self-deadlock).
-  const parentLeaseRunId = process.env.SWARM_ORCHESTRATOR_LEASE_PARENT || null
-  const orchRunId = `queue-run-${process.pid}-${Date.now()}`
-  let orchLease = null
 
-  // AUTH-001 #307: mechanical authorization pre-flight — an unauthorized actor
-  // never reaches the lease. Fail-closed exit 4.
-  const authGate = entrypointAuthorizationGate({ actorId: process.env.SWARM_ACTOR_ID || null, actionClass: 'mutate', resource: '/orchestrator', env: stateEnv })
-  if (!authGate.authorized) {
-    process.stderr.write(`auth denied: ${authGate.reason} actor=${authGate.actorId}\n`)
-    process.exit(4)
-  }
-  if (!parentLeaseRunId) {
-    const orchRes = acquireOrchestratorLock({
-      stateDir,
-      runId: orchRunId,
-      resource: 'orchestrator',
-      holder: 'swarm-queue-run',
-      auditDir: stateDir
-    })
-    if (!orchRes.ok) {
-      if (opts.json) {
-        process.stdout.write(`${JSON.stringify({ tick: 'deferred_orchestrator_lease', resource: 'orchestrator', reason: orchRes.reason, holder: orchRes.holder, runId: orchRes.runId }, null, 2)}\n`)
-      } else {
-        process.stderr.write(`swarm-queue-run: ${orchRes.reason}: orchestrator held by ${orchRes.holder}\n`)
-      }
-      process.exit(3)
-    }
-    orchLease = orchRes
-    activeOrchestratorLeaseRunId = orchRunId
-  }
-  const releaseOrchestrator = () => {
-    if (!orchLease) return
-    try {
-      releaseOrchestratorLock({
-        stateDir, runId: orchRunId, generation: orchLease.lock.generation, resource: 'orchestrator'
-      })
-    } catch { /* already released */ }
-    orchLease = null
-  }
-  if (orchLease) {
-    process.on('exit', releaseOrchestrator)
-    for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { releaseOrchestrator(); process.exit(130) })
-  }
 
   // #216: this runner mutates the job queue and drives pool spend, so it must hold the
   // quota-ledger lease for the duration of the bounded job. A live holder fails closed.
@@ -617,7 +672,7 @@ async function main() {
   if (!opts['dry-run'] && !['review', 'publish'].includes(job.type)) {
     const readiness = collectSwarmReadiness({
       task: effectiveTask,
-      rootDir: resolveExecutionCwd(task.repository || opts.repository || 'multi-project-workspace') || process.cwd(),
+      rootDir: resolveRepositoryExecutionCwd(task.repository || opts.repository || 'multi-project-workspace') || process.cwd(),
       env: stateEnv,
       registryPath,
       allowProviderBootstrap: job.type === 'plan'
