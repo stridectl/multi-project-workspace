@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -10,6 +10,7 @@ import { checkExecutionCwdGate, resolveRepositoryRoot } from '../../src/toolchai
 import { createLeaseStore } from '../../src/toolchain/dispatch/lease-store.js'
 import { completeJob, createTask, readTask, writeTask } from '../../src/toolchain/dispatch/job-queue.js'
 import { drainVerdictInbox, verdictInboxDir } from '../../src/toolchain/dispatch/verdict-inbox.js'
+import { acquireOrchestratorLock, orchestratorLockPath, releaseOrchestratorLock } from '../../../../scripts/swarm-orchestrator-lock.mjs'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
 const QUEUE_RUN = join(REPO, 'scripts', 'swarm-queue-run.mjs')
@@ -360,4 +361,146 @@ test('rejected verdict files are never destroyed when rejected/ is unwritable â€
       'fallback-renamed evidence must be byte-identical')
   }
   rmSync(stateDir, { recursive: true, force: true })
+})
+
+
+function setupRunnerVerdictFixture(root, taskId) {
+  const stateDir = join(root, 'state')
+  const queueDir = join(root, 'queue')
+  mkdirSync(stateDir, { recursive: true })
+  mkdirSync(queueDir, { recursive: true })
+  createTask(queueDir, {
+    taskId,
+    state: 'review_plan',
+    jobs: [
+      { id: 'plan', type: 'plan', status: 'done', attempts: 1, verdict: null },
+      { id: 'review', type: 'review', status: 'pending', attempts: 0 }
+    ]
+  })
+  const inbox = verdictInboxDir(stateDir)
+  mkdirSync(inbox, { recursive: true })
+  const verdictFile = join(inbox, `${taskId}.json`)
+  const verdictBytes = JSON.stringify({
+    taskId,
+    verdict: 'ACCEPT',
+    reason: 'authorized operator approval',
+    reviewedAt: '2026-12-12T00:00:00.000Z'
+  })
+  writeFileSync(verdictFile, verdictBytes)
+  return { stateDir, queueDir, inbox, verdictFile, verdictBytes }
+}
+
+function runQueueRunner({ stateDir, queueDir, env = {}, args = [] }) {
+  return spawnSync(NODE, [QUEUE_RUN, '--state-dir', stateDir, '--queue-dir', queueDir, '--json', ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, SWARM_STATE_DIR: stateDir, ...env }
+  })
+}
+
+test('AUTH-001: unauthorized queue-run exits before draining or changing a queued verdict', () => {
+  const root = tmp('auth001-queue-run-')
+  try {
+    const fixture = setupRunnerVerdictFixture(root, 'T-AUTH-DENIED')
+    const authorityDir = join(fixture.stateDir, 'identity')
+    mkdirSync(authorityDir, { recursive: true })
+    writeFileSync(join(authorityDir, 'authority-state.json'), JSON.stringify({
+      schema: 'auth-authority/v1',
+      operator: { id: 'authorized-operator' },
+      delegations: []
+    }))
+
+    const child = runQueueRunner({
+      ...fixture,
+      env: { SWARM_ACTOR_ID: 'unauthorized-agent' }
+    })
+    assert.equal(child.status, 4, `${child.stdout} ${child.stderr}`)
+    assert.match(child.stderr, /auth denied: no_delegation/)
+    assert.equal(existsSync(fixture.verdictFile), true)
+    assert.equal(readFileSync(fixture.verdictFile, 'utf8'), fixture.verdictBytes)
+    assert.equal(existsSync(orchestratorLockPath(fixture.stateDir, { resource: 'orchestrator' })), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('orchestrator lease contention exits before draining or changing a queued verdict', () => {
+  const root = tmp('queue-run-lease-held-')
+  const fixture = setupRunnerVerdictFixture(root, 'T-LEASE-HELD')
+  const held = acquireOrchestratorLock({
+    stateDir: fixture.stateDir,
+    runId: 'other-live-run',
+    resource: 'orchestrator',
+    holder: 'test-holder'
+  })
+  assert.equal(held.ok, true)
+  try {
+    const child = runQueueRunner(fixture)
+    assert.equal(child.status, 3, `${child.stdout} ${child.stderr}`)
+    const out = JSON.parse(child.stdout)
+    assert.equal(out.tick, 'deferred_orchestrator_lease')
+    assert.equal(out.reason, 'orchestrator_lock_held')
+    assert.equal(existsSync(fixture.verdictFile), true)
+    assert.equal(readFileSync(fixture.verdictFile, 'utf8'), fixture.verdictBytes)
+  } finally {
+    releaseOrchestratorLock({
+      stateDir: fixture.stateDir,
+      runId: 'other-live-run',
+      generation: held.lock.generation,
+      resource: 'orchestrator'
+    })
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('missing inherited orchestrator lease exits before draining or changing a queued verdict', () => {
+  const root = tmp('queue-run-parent-lease-missing-')
+  try {
+    const fixture = setupRunnerVerdictFixture(root, 'T-PARENT-LEASE-MISSING')
+    const child = runQueueRunner({
+      ...fixture,
+      env: { SWARM_ORCHESTRATOR_LEASE_PARENT: 'missing-parent-run' }
+    })
+    assert.equal(child.status, 3, `${child.stdout} ${child.stderr}`)
+    const out = JSON.parse(child.stdout)
+    assert.equal(out.tick, 'deferred_orchestrator_lease')
+    assert.equal(out.reason, 'orchestrator_parent_lease_mismatch')
+    assert.equal(existsSync(fixture.verdictFile), true)
+    assert.equal(readFileSync(fixture.verdictFile, 'utf8'), fixture.verdictBytes)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('queue-run dry-run previews the inbox without authorization, lease, or file mutation', () => {
+  const root = tmp('queue-run-dry-preview-')
+  try {
+    const fixture = setupRunnerVerdictFixture(root, 'T-DRY-PREVIEW')
+    const lockPath = orchestratorLockPath(fixture.stateDir, { resource: 'orchestrator' })
+    const child = runQueueRunner({ ...fixture, args: ['--dry-run'] })
+    assert.equal(child.status, 0, `${child.stdout} ${child.stderr}`)
+    assert.equal(existsSync(fixture.verdictFile), true)
+    assert.equal(readFileSync(fixture.verdictFile, 'utf8'), fixture.verdictBytes)
+    assert.equal(readTask(fixture.queueDir, 'T-DRY-PREVIEW').state, 'review_plan')
+    assert.equal(existsSync(lockPath), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('authorized queue-run acquires lease, applies a valid verdict, and releases its lease', () => {
+  const root = tmp('queue-run-authorized-lease-')
+  try {
+    const fixture = setupRunnerVerdictFixture(root, 'T-LEASE-APPLY')
+    const lockPath = orchestratorLockPath(fixture.stateDir, { resource: 'orchestrator' })
+    const child = runQueueRunner(fixture)
+    assert.equal(child.status, 0, `${child.stdout} ${child.stderr}`)
+    const task = readTask(fixture.queueDir, 'T-LEASE-APPLY')
+    assert.equal(task.state, 'queued')
+    assert.equal(task.jobs.find((job) => job.type === 'plan').verdict, 'ACCEPT')
+    assert.equal(task.jobs.find((job) => job.type === 'review').status, 'done')
+    assert.equal(existsSync(fixture.verdictFile), false)
+    assert.equal(existsSync(lockPath), false, 'runner must release its own orchestrator lease on exit')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

@@ -404,6 +404,88 @@ export function checkPlanReviewGate(task, job, { verdict = null } = {}) {
 }
 
 async function main() {
+  // AUTH-001 and the shared orchestrator lease must fence every mutating tick
+  // before the verdict inbox can consume, reject, move, or apply operator files.
+  // Dry-run remains a read-only preview and therefore takes neither gate nor lease.
+  let orchLease = null
+  const parentLeaseRunId = process.env.SWARM_ORCHESTRATOR_LEASE_PARENT || null
+  const orchRunId = `queue-run-${process.pid}-${Date.now()}`
+  const releaseOrchestrator = () => {
+    if (!orchLease) return
+    try {
+      releaseOrchestratorLock({
+        stateDir, runId: orchRunId, generation: orchLease.lock.generation, resource: 'orchestrator'
+      })
+    } catch { /* already released */ }
+    orchLease = null
+  }
+
+  if (!opts['dry-run']) {
+    const authGate = entrypointAuthorizationGate({ actorId: process.env.SWARM_ACTOR_ID || null, actionClass: 'mutate', resource: '/orchestrator', env: stateEnv })
+    if (!authGate.authorized) {
+      process.stderr.write(`auth denied: ${authGate.reason} actor=${authGate.actorId}\n`)
+      process.exit(4)
+    }
+
+    if (parentLeaseRunId) {
+      const lockPath = orchestratorLockPath(stateDir, { resource: 'orchestrator' })
+      const inheritedLock = readOrchestratorLock(lockPath)
+      const expiryMs = Number.isFinite(Number(inheritedLock?.expiresAtMs))
+        ? Number(inheritedLock.expiresAtMs)
+        : Date.parse(inheritedLock?.expiresAt || '')
+      let parentAlive = false
+      if (Number.isInteger(Number(inheritedLock?.pid)) && Number(inheritedLock.pid) > 0) {
+        try {
+          process.kill(Number(inheritedLock.pid), 0)
+          parentAlive = true
+        } catch (err) {
+          parentAlive = String(err?.code) === 'EPERM'
+        }
+      }
+      const inheritedLeaseValid = Boolean(inheritedLock)
+        && String(inheritedLock.runId) === String(parentLeaseRunId)
+        && String(inheritedLock.resource) === 'orchestrator'
+        && Number.isFinite(expiryMs)
+        && Date.now() <= expiryMs
+        && parentAlive
+      if (!inheritedLeaseValid) {
+        const result = {
+          tick: 'deferred_orchestrator_lease',
+          resource: 'orchestrator',
+          reason: 'orchestrator_parent_lease_mismatch',
+          runId: parentLeaseRunId,
+          lockPath
+        }
+        if (opts.json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+        else process.stderr.write('swarm-queue-run: orchestrator_parent_lease_mismatch\n')
+        process.exit(3)
+      }
+    } else {
+      const orchRes = acquireOrchestratorLock({
+        stateDir,
+        runId: orchRunId,
+        resource: 'orchestrator',
+        holder: 'swarm-queue-run',
+        auditDir: stateDir
+      })
+      if (!orchRes.ok) {
+        if (opts.json) {
+          process.stdout.write(`${JSON.stringify({ tick: 'deferred_orchestrator_lease', resource: 'orchestrator', reason: orchRes.reason, holder: orchRes.holder, runId: orchRes.runId }, null, 2)}\n`)
+        } else {
+          process.stderr.write(`swarm-queue-run: ${orchRes.reason}: orchestrator held by ${orchRes.holder}\n`)
+        }
+        process.exit(3)
+      }
+      orchLease = orchRes
+      activeOrchestratorLeaseRunId = orchRunId
+    }
+
+    if (orchLease) {
+      process.on('exit', releaseOrchestrator)
+      for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { releaseOrchestrator(); process.exit(130) })
+    }
+  }
+
   // SWARM-DISPATCH-RULES-HARDENING-001 rule 5: apply operator verdicts queued in
   // the inbox between ticks before selecting work. A verdict for a task with a live
   // job stays queued (deferred) instead of forcing the operator to retry manually.
@@ -500,53 +582,6 @@ async function main() {
     createLeaseStore({ stateDir: leaseStateDir }).reap()
   } catch (err) {
     process.stderr.write(`swarm-queue-run: reap warn: ${err?.message || err}\n`)
-  }
-
-  // MC-206-LOCK-SCOPE: the shared orchestrator lease fences every mutating
-  // entrypoint. A queue-run spawned by overnight inherits the parent's lease via
-  // SWARM_ORCHESTRATOR_LEASE_PARENT instead of re-acquiring (no self-deadlock).
-  const parentLeaseRunId = process.env.SWARM_ORCHESTRATOR_LEASE_PARENT || null
-  const orchRunId = `queue-run-${process.pid}-${Date.now()}`
-  let orchLease = null
-
-  // AUTH-001 #307: mechanical authorization pre-flight — an unauthorized actor
-  // never reaches the lease. Fail-closed exit 4.
-  const authGate = entrypointAuthorizationGate({ actorId: process.env.SWARM_ACTOR_ID || null, actionClass: 'mutate', resource: '/orchestrator', env: stateEnv })
-  if (!authGate.authorized) {
-    process.stderr.write(`auth denied: ${authGate.reason} actor=${authGate.actorId}\n`)
-    process.exit(4)
-  }
-  if (!parentLeaseRunId) {
-    const orchRes = acquireOrchestratorLock({
-      stateDir,
-      runId: orchRunId,
-      resource: 'orchestrator',
-      holder: 'swarm-queue-run',
-      auditDir: stateDir
-    })
-    if (!orchRes.ok) {
-      if (opts.json) {
-        process.stdout.write(`${JSON.stringify({ tick: 'deferred_orchestrator_lease', resource: 'orchestrator', reason: orchRes.reason, holder: orchRes.holder, runId: orchRes.runId }, null, 2)}\n`)
-      } else {
-        process.stderr.write(`swarm-queue-run: ${orchRes.reason}: orchestrator held by ${orchRes.holder}\n`)
-      }
-      process.exit(3)
-    }
-    orchLease = orchRes
-    activeOrchestratorLeaseRunId = orchRunId
-  }
-  const releaseOrchestrator = () => {
-    if (!orchLease) return
-    try {
-      releaseOrchestratorLock({
-        stateDir, runId: orchRunId, generation: orchLease.lock.generation, resource: 'orchestrator'
-      })
-    } catch { /* already released */ }
-    orchLease = null
-  }
-  if (orchLease) {
-    process.on('exit', releaseOrchestrator)
-    for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { releaseOrchestrator(); process.exit(130) })
   }
 
   // #216: this runner mutates the job queue and drives pool spend, so it must hold the
