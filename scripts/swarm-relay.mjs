@@ -145,9 +145,25 @@ fi
 exit 0
 `
 
+/** Resolve the effective hooks directory through Git (supports linked worktrees). */
+export function resolveGitHooksDir(repoDir) {
+  const root = resolve(repoDir)
+  const result = spawnSync('git', ['-C', root, 'rev-parse', '--git-path', 'hooks'], {
+    encoding: 'utf8',
+    timeout: 5000,
+    windowsHide: true
+  })
+  const hooksPath = String(result.stdout || '').trim()
+  if (result.status !== 0 || !hooksPath) {
+    const detail = String(result.stderr || '').trim()
+    throw new Error(`git_hooks_path_resolution_failed${detail ? `: ${detail}` : ''}`)
+  }
+  return isAbsolute(hooksPath) ? hooksPath : resolve(root, hooksPath)
+}
+
 /** Install the W1..W4 forbid-commit hooks only where no hook already exists. */
 export function installForbidCommitHook(repoDir) {
-  const hooksDir = join(resolve(repoDir), '.git', 'hooks')
+  const hooksDir = resolveGitHooksDir(repoDir)
   if (!existsSync(hooksDir)) mkdirSync(hooksDir, { recursive: true, mode: 0o700 })
   let installed = false
   for (const name of ['pre-commit', 'pre-push']) {
@@ -160,9 +176,9 @@ export function installForbidCommitHook(repoDir) {
   return installed
 }
 
-/** Idempotent cleanup: missing hooks and missing .git/hooks are both fine. */
+/** Idempotent cleanup: missing hooks and missing Git hooks directories are both fine. */
 export function removeForbidCommitHook(repoDir) {
-  const hooksDir = join(resolve(repoDir), '.git', 'hooks')
+  const hooksDir = resolveGitHooksDir(repoDir)
   if (!existsSync(hooksDir)) return
   for (const name of ['pre-commit', 'pre-push']) {
     rmSync(join(hooksDir, name), { force: true })
