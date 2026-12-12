@@ -57,6 +57,9 @@ export function statePaths(env = process.env) {
   const queueDir = pathFor('queue', 'active/queue')
   const casesDir = pathFor('queue/cases', 'active/queue/cases')
   const queueActiveDir = pathFor('queue/active', 'active/queue/active')
+  const todosDir = pathFor('queue/todos', 'active/queue/todos')
+  const wishlistDir = pathFor('wishlist', 'active/wishlist')
+  const artifactsDir = pathFor('artifacts', 'active/artifacts')
   const overnightDir = pathFor('overnight', 'active/overnight')
   const sessionsDir = pathFor('sessions', 'active/sessions')
   const quotaLedgerDir = pathFor('overnight', 'ledger/overnight')
@@ -80,6 +83,9 @@ export function statePaths(env = process.env) {
     queueDir,
     casesDir,
     queueActiveDir,
+    todosDir,
+    wishlistDir,
+    artifactsDir,
     overnightDir,
     quotaLedgerDir,
     handoffsDir: pathFor('handoffs', 'active/handoffs'),
