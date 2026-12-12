@@ -5,15 +5,16 @@
  * and Graphn AI (`graphn`)
  * with allowlisted local tools (`read_file`, `git_grep`, opt-in `protected_write`).
  */
-import { existsSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { runDirectToolLoop } from '../apps/api/src/toolchain/dispatch/direct-tool-loop.js'
 
 const argv = process.argv.slice(2)
 if (argv.includes('--help') || argv.includes('-h')) {
-  process.stdout.write(`Usage: node scripts/swarm-direct.mjs --provider <cloudflare|vercel|graphn> --prompt <text> [options]
-      --provider <cloudflare|vercel|graphn>  Direct endpoint (default: cloudflare)
+  process.stdout.write(`Usage: node scripts/swarm-direct.mjs --provider <cloudflare|vercel|graphn|ai-ask|ai-ask-opencode|ai-ask-gemini|ai-ask-cf> --prompt <text> [options]
+      --provider <cloudflare|vercel|graphn|ai-ask-*>  Direct endpoint (default: cloudflare; ai-ask defaults to opencode)
   -p, --prompt <text>                 Prompt text (required)
       --repo <dir>                    Repository root for local tools (default: cwd)
       --max-turns <n>                 Max tool-loop turns (default: 4)
@@ -81,6 +82,46 @@ if (opts.provider === 'cloudflare') {
       body: JSON.stringify({ model: 'google/gemini-2.5-flash-lite', messages })
     }).then((x) => x.json()).then(captureUsage)
     return r?.choices?.[0]?.message?.content ?? ''
+  }
+} else if (['ai-ask', 'ai-ask-opencode', 'ai-ask-gemini', 'ai-ask-cf'].includes(opts.provider)) {
+  const aiAskProvider = ({
+    'ai-ask': 'opencode',
+    'ai-ask-opencode': 'opencode',
+    'ai-ask-gemini': 'gemini',
+    'ai-ask-cf': 'cf'
+  })[opts.provider]
+  const aiAskBin = process.env.AI_ASK_BIN || join(home, 'Code/entry/AI/ai-ask.sh')
+  try {
+    if (!statSync(aiAskBin).isFile()) throw new Error('not_a_regular_file')
+    accessSync(aiAskBin, constants.X_OK)
+  } catch {
+    process.stderr.write(`swarm-direct: ai-ask executable unavailable or not executable: ${aiAskBin}\n`)
+    process.exit(127)
+  }
+  callModel = async (messages) => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'swarm-direct-ai-ask-'))
+    const promptFile = join(tempDir, 'prompt.md')
+    const outputFile = join(tempDir, 'response.md')
+    try {
+      const promptText = messages.map((message) => `### ${String(message.role || 'message').toUpperCase()}\n\n${String(message.content ?? '')}`).join('\n\n')
+      writeFileSync(promptFile, promptText, { encoding: 'utf8', mode: 0o600 })
+      const result = spawnSync(aiAskBin, ['--provider', aiAskProvider, '--prompt', promptFile, '--out', outputFile], {
+        cwd: opts.repoDir,
+        encoding: 'utf8',
+        maxBuffer: 10 * 1024 * 1024
+      })
+      if (result.error) throw new Error(`ai_ask_spawn_failed:${result.error.message}`)
+      if (result.status !== 0) {
+        const detail = String(result.stderr || result.stdout || '').trim()
+        throw new Error(`ai_ask_failed:${result.status}${detail ? `:${detail}` : ''}`)
+      }
+      if (!existsSync(outputFile) || !statSync(outputFile).isFile()) {
+        throw new Error('ai_ask_output_missing')
+      }
+      return readFileSync(outputFile, 'utf8')
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true })
+    }
   }
 } else if (opts.provider === 'graphn') {
   // Graphn AI: OpenAI-compatible gateway (model.graphn.ai). Credentials live in a
