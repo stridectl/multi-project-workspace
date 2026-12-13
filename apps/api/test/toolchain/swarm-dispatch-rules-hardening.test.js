@@ -657,3 +657,42 @@ test('authorized queue-run acquires lease, applies a valid verdict, and releases
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('rule 5: a verdict that arrives before its task is deferred, then applied once the task exists', () => {
+  const dir = tmp('hardening-rule5-order-')
+  try {
+    const queueDir = join(dir, 'queue')
+    const stateDir = join(dir, 'state')
+    mkdirSync(queueDir)
+    mkdirSync(stateDir)
+    const inbox = verdictInboxDir(stateDir)
+    mkdirSync(inbox, { recursive: true })
+    writeFileSync(join(inbox, 'T-LATE.json'), JSON.stringify({
+      taskId: 'T-LATE', verdict: 'ACCEPT', reason: 'approved', reviewedAt: '2026-12-04T00:00:00.000Z'
+    }))
+
+    const first = drainVerdictInbox({ stateDir, queueDir, apply: true })
+    assert.equal(first.applied, 0)
+    assert.equal(first.deferred, 1)
+    assert.equal(first.rejected, 0)
+    assert.equal(first.results[0].reason, 'queue_task_not_found:T-LATE')
+    assert.equal(readdirSync(inbox).filter((n) => n === 'T-LATE.json').length, 1, 'verdict must stay durably pending')
+
+    createTask(queueDir, {
+      taskId: 'T-LATE',
+      state: 'review_plan',
+      jobs: [
+        { id: 'j1', type: 'plan', status: 'done', attempts: 1, verdict: null, reviewedAt: null },
+        { id: 'j2', type: 'review', status: 'pending', attempts: 0 },
+        { id: 'j3', type: 'build', status: 'pending', attempts: 0 }
+      ]
+    })
+    const second = drainVerdictInbox({ stateDir, queueDir, apply: true })
+    assert.equal(second.applied, 1)
+    assert.equal(second.deferred, 0)
+    assert.equal(readTask(queueDir, 'T-LATE').state, 'queued')
+    assert.equal(readdirSync(inbox).filter((n) => n === 'T-LATE.json').length, 0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

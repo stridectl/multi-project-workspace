@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve, dirname } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -136,6 +136,45 @@ test('swarm-queue-lifecycle.mjs enforces dry-run default, auth gate, orchestrato
     assert.equal(readTask(dir, 'T-REV-CLI').state, 'queued')
     assert.equal(readTask(dir, 'T-REV-CLI').queue.revision, 2)
     assert.equal(readOrchestratorLock(lockFile), null)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('swarm-queue-lifecycle.mjs repair surfaces anomalies and restores a legacy record without losing provenance', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-lifecycle-repair-'))
+  try {
+    writeFileSync(join(dir, 'LEGACY-9.json'), JSON.stringify({
+      id: 'LEGACY-9', kind: 'task', state: 'queued', priority: 'P1',
+      source: 'seed', objective: 'promoted discovery objective'
+    }))
+    const run = (extra) => spawnSync(process.execPath, [
+      LIFECYCLE_CLI, 'repair', '--queue-dir', dir, '--state-dir', dir, '--task-id', 'LEGACY-9', '--json', ...extra
+    ], { cwd: REPO, encoding: 'utf8' })
+
+    const dry = run([])
+    assert.equal(dry.status, 0, dry.stderr)
+    const dryOut = JSON.parse(dry.stdout)
+    assert.equal(dryOut.applied, false)
+    assert.equal(dryOut.changed, true)
+    assert.deepEqual(dryOut.anomalies, ['jobs_missing', 'revision_missing'])
+    assert.equal(JSON.parse(readFileSync(join(dir, 'LEGACY-9.json'), 'utf8')).jobs, undefined)
+
+    const refused = run(['--apply'])
+    assert.equal(refused.status, 2, refused.stderr)
+    assert.equal(JSON.parse(refused.stdout).error, 'queue_repair_revision_missing:LEGACY-9')
+
+    const applied = run(['--apply', '--accept-missing-revision'])
+    assert.equal(applied.status, 0, applied.stderr)
+    assert.equal(JSON.parse(applied.stdout).applied, true)
+    const record = JSON.parse(readFileSync(join(dir, 'LEGACY-9.json'), 'utf8'))
+    assert.equal(record.id, undefined)
+    assert.equal(record.taskId, 'LEGACY-9')
+    assert.deepEqual(record.jobs.map((j) => j.type), ['plan', 'build', 'review'])
+    assert.equal(record.provenance.registryId, 'LEGACY-9')
+    assert.equal(record.provenance.repair.source, 'queue-repair/v1')
+    assert.equal(record.objective, 'promoted discovery objective')
+    assert.equal(record.queue.revision, 1)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
