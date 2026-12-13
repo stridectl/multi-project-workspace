@@ -42,12 +42,12 @@ requires a new task.
 ```bash
 # SWARM-REMOTE-CONTROL-001 boundary 1: dry-run poll (never executes directives)
 # Replace --dry-run with --execute only after operator verdict at boundary 4.
-if [ -n "${REMOTE_CONTROL_ALLOWLIST_FILE:-}" ] && [ -f "${REMOTE_CONTROL_ALLOWLIST_FILE}" ]; then
+if [ -n "${REMOTE_CONTROL_ALLOWLIST_FILE:-}" ] && [ -f "${REMOTE_CONTROL_ALLOWLIST_FILE}" ] && [ -n "${DROPBOX_DIR:-}" ]; then
   set +e
   node "${SWARM_REPOS_ROOT:-${HOME}/Code}/multi-project-workspace/scripts/remote-control-poll.mjs" \
     --dry-run \
     --allowlist-file "${REMOTE_CONTROL_ALLOWLIST_FILE}" \
-    --control-file "${DROPBOX_DIR:+${DROPBOX_DIR}/swarm-control.json}" \
+    --control-file "${DROPBOX_DIR}/swarm-control.json" \
     --json \
     >> "${LOG_FILE}" 2>&1
   set -e
@@ -55,7 +55,9 @@ fi
 ```
 
 The block is a no-op when `REMOTE_CONTROL_ALLOWLIST_FILE` is unset or points
-to a missing file, so it is safe to land before the allowlist exists.
+to a missing file, or when `DROPBOX_DIR` is unset. All three variables must
+be populated for the poller to run, so it cannot produce `invalid_control_path`
+errors during the observation window.
 
 **Does not activate execution.** `--dry-run` parses and validates directives
 but never calls `dispatch()`.
