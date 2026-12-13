@@ -12,7 +12,8 @@ const normalizePath = (p) => { if (typeof p !== 'string' || !p) throw Error('wor
 const assertNoSymlinkComponents = (p) => { let cur = resolve(p); const chain = []; while (true) { chain.push(cur); const parent = dirname(cur); if (parent === cur) break; cur = parent } for (const part of chain) { if (lstatSync(part).isSymbolicLink()) throw Error('worktree_path_symlink') } }
 function validateWorktreePin({ db, pin, repoRow }) {
   if (!pin.worktreePath) return
-  const canonicalBranch = execFileSync('git', safeGitArgs(repoRow.root_path, ['branch', '--show-current']), { encoding: 'utf8' }).trim()
+  const canonicalBranchRaw = execFileSync('git', safeGitArgs(repoRow.root_path, ['branch', '--show-current']), { encoding: 'utf8' }).trim()
+  const canonicalBranch = canonicalBranchRaw || execFileSync('git', safeGitArgs(repoRow.root_path, ['rev-parse', '--abbrev-ref', 'HEAD']), { encoding: 'utf8' }).trim()
   const canonicalHead = execFileSync('git', safeGitArgs(repoRow.root_path, ['rev-parse', 'HEAD']), { encoding: 'utf8' }).trim()
   if (canonicalBranch !== pin.branch || canonicalHead !== pin.headCommit) throw Error('writer_lease_repository_anchor_changed:' + pin.name)
   const row = db.prepare('SELECT * FROM git_worktrees WHERE worktree_path = ?').get(pin.worktreePath)

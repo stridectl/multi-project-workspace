@@ -93,6 +93,8 @@ test('OpenCode headless readiness treats explicit --model dispatch as strict wit
       cli: 'opencode', provider: 'opencode', model: 'opencode/beam-free', quotaPool: 'opencode-console-opencode'
     } },
     rootDir: process.cwd(),
+    // OPENCODE_BIN points at the fake executable above so the cli_runtime check
+    // passes without requiring a real opencode installation on CI runners.
     env: { ...process.env, HOME: tempDir, OPENCODE_BIN: fakeOpenCode, SWARM_STATE_DIR: tempDir, DISPATCH_STATE_DIR: join(tempDir, 'dispatch') },
     registryPath,
     stateDir: join(tempDir, 'dispatch'),
