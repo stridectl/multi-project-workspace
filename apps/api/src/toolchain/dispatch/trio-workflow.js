@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFile
 import { join } from 'node:path'
 import { statePaths } from '../../../../../scripts/swarm-state-paths.mjs'
 import { appendLifecycleTransition } from './lifecycle-audit.js'
+import { writeTask as writeQueueTask } from './job-queue.js'
 import {
   deleteDiscovery,
   getDiscovery,
@@ -65,6 +66,28 @@ function taskFilePath(queueActiveDir, id) {
   return join(queueActiveDir, `${assertSafeId(id)}.json`)
 }
 
+function toQueueNative(record) {
+  const taskId = assertSafeId(record?.taskId ?? record?.id)
+  const { id: _legacyId, ...rest } = record || {}
+  const jobs = Array.isArray(rest.jobs) && rest.jobs.length
+    ? rest.jobs
+    : [{ type: 'plan' }, { type: 'build' }, { type: 'review' }]
+  const provenance = {
+    ...(rest.provenance && typeof rest.provenance === 'object' ? rest.provenance : {}),
+    ...(record?.id && record.id !== taskId ? { registryId: record.id } : {}),
+    ...(record?.parentDiscoveryId ? { parentDiscoveryId: record.parentDiscoveryId } : {}),
+    ...(record?.parentCaseId ? { parentCaseId: record.parentCaseId } : {}),
+    registryKind: rest.kind || 'task'
+  }
+  return {
+    ...rest,
+    taskId,
+    state: rest.state || 'queued',
+    jobs,
+    provenance
+  }
+}
+
 function readTasks(queueActiveDir) {
   if (!queueActiveDir || !existsSync(queueActiveDir)) return []
   const out = []
@@ -73,10 +96,11 @@ function readTasks(queueActiveDir) {
     try {
       const raw = JSON.parse(readFileSync(join(queueActiveDir, name), 'utf8'))
       if (!raw || typeof raw !== 'object') continue
-      const id = String(raw.id || name.replace(/\.json$/, ''))
+      const id = String(raw.taskId || raw.id || name.replace(/\.json$/, ''))
       out.push({
         ...raw,
         id,
+        taskId: raw.taskId || id,
         kind: raw.kind || 'task',
         state: raw.state || 'queued'
       })
@@ -94,25 +118,16 @@ function readTask(queueActiveDir, id) {
   const raw = JSON.parse(readFileSync(file, 'utf8'))
   return {
     ...raw,
-    id: String(raw.id || safeId),
+    id: String(raw.id || raw.taskId || safeId),
+    taskId: raw.taskId || String(raw.id || safeId),
     kind: raw.kind || 'task',
     state: raw.state || 'queued'
   }
 }
 
 function writeTask(queueActiveDir, record) {
-  const safeId = assertSafeId(record?.id)
-  mkdirSync(queueActiveDir, { recursive: true })
-  const file = taskFilePath(queueActiveDir, safeId)
-  const next = {
-    ...record,
-    id: safeId,
-    kind: 'task',
-    state: record.state || 'queued',
-    updatedAt: new Date().toISOString()
-  }
-  writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
-  return next
+  const normalized = toQueueNative(record)
+  return writeQueueTask(queueActiveDir, normalized)
 }
 
 function deleteTask(queueActiveDir, id) {
