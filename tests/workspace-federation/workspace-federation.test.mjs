@@ -56,6 +56,8 @@ if (existsSync(bridge)) {
 const temp = mkdtempSync(join(tmpdir(), 'workspace-subtree-check-'));
 try {
   execFileSync('git', ['init', '-q', temp]);
+  execFileSync('git', ['-C', temp, 'config', 'user.name', 'Workspace Federation Fixture']);
+  execFileSync('git', ['-C', temp, 'config', 'user.email', 'workspace-federation-fixture@example.invalid']);
   mkdirSync(join(temp, 'schemas'));
   const fixtureDescriptor = structuredClone(descriptor);
   delete fixtureDescriptor.runtime.pythonManager;
@@ -115,7 +117,7 @@ try {
   writeFileSync(join(temp, 'workspace-repo.json'), JSON.stringify(pythonDescriptor, null, 2));
   rmSync(join(temp, 'linked-descriptor.json'), { force: true });
   execFileSync('git', ['-C', temp, 'add', '.']);
-  execFileSync('git', ['-C', temp, 'commit', '-q', '-m', 'add python fixture']);
+  execFileSync('git', ['-C', temp, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '-m', 'add python fixture']);
   const validPython = spawnSync(process.execPath, ['scripts/workspace-subtree.mjs', 'preflight', '--repo', temp], { cwd: root, encoding: 'utf8' });
   assert.equal(validPython.status, 0, validPython.stderr || validPython.stdout);
   rmSync(join(temp, 'apps/python/uv.lock'));

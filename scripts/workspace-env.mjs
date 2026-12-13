@@ -76,8 +76,10 @@ function parseDotEnvKeys(filePath) {
   return keys
 }
 
-export function getAgyPluginState() {
-  const cliResult = runCommandSafe('agy', ['plugin', 'list', '--json'])
+export function getAgyPluginState({ offline = false } = {}) {
+  const cliResult = offline
+    ? { ok: false, stdout: '' }
+    : runCommandSafe('agy', ['plugin', 'list', '--json'])
   if (cliResult.ok && cliResult.stdout) {
     try {
       const parsed = JSON.parse(cliResult.stdout)
@@ -115,7 +117,7 @@ export function isPythonVersionCompatible(versionText) {
   return major > 3 || (major === 3 && minor >= 12)
 }
 
-export function getPythonVenvState(_profile, { rootDir = ROOT_DIR, probePython } = {}) {
+export function getPythonVenvState(_profile, { rootDir = ROOT_DIR, probePython, offline = false } = {}) {
   const venvAbs = path.join(rootDir, 'apps', 'python', '.venv')
   const pyBin = process.platform === 'win32'
     ? path.join(venvAbs, 'Scripts', 'python.exe')
@@ -123,6 +125,10 @@ export function getPythonVenvState(_profile, { rootDir = ROOT_DIR, probePython }
 
   if (!fs.existsSync(pyBin)) {
     return { exists: false, path: pyBin, version: null, compatible: false, matchesPreferredPin: false, preferredPin: null }
+  }
+
+  if (offline) {
+    return { exists: true, path: pyBin, version: null, compatible: null, matchesPreferredPin: false, preferredPin: null, inspectionSkipped: true }
   }
 
   const probe = probePython
@@ -174,7 +180,10 @@ export function evaluateReadiness({ nodeVersion = process.versions.node, require
   return { executionReady, toolingReady, ok: executionReady && toolingReady, diagnostics, issues }
 }
 
-function getLocalInferenceState() {
+function getLocalInferenceState({ offline = false } = {}) {
+  if (offline) {
+    return { resourceGated: true, running: null, status: 'not inspected (offline)' }
+  }
   const pgrep = runCommandSafe('pgrep', ['-af', 'llama-server'])
   const running = pgrep.ok && pgrep.stdout.length > 0
   return {
@@ -184,7 +193,7 @@ function getLocalInferenceState() {
   }
 }
 
-export function getEnvSnapshot(profileName = getActiveProfileName(), { operation = 'core' } = {}) {
+export function getEnvSnapshot(profileName = getActiveProfileName(), { operation = 'core', offline = false } = {}) {
   const { profiles } = loadProfiles()
   const profile = profiles[profileName] || profiles.default || {}
 
@@ -195,9 +204,9 @@ export function getEnvSnapshot(profileName = getActiveProfileName(), { operation
   const requiredEnv = (profile.env?.required || []).map((k) => ({ key: k, present: hasKey(k) }))
   const optionalEnv = (profile.env?.optional || []).map((k) => ({ key: k, present: hasKey(k) }))
 
-  const agy = getAgyPluginState()
-  const python = getPythonVenvState(profile)
-  const localInference = getLocalInferenceState()
+  const agy = getAgyPluginState({ offline })
+  const python = getPythonVenvState(profile, { offline })
+  const localInference = getLocalInferenceState({ offline })
   const readiness = evaluateReadiness({ requiredEnv, python, agy, operation })
 
   return {

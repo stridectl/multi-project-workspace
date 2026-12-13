@@ -28,6 +28,8 @@ import {
   classifyTaskLifecycle,
   applyPlanReviewVerdict,
   parkTask,
+  queueRecordAnomalies,
+  repairQueueRecord,
   DEFAULT_JOB_TIMEOUT_MS
 } from '../../src/toolchain/dispatch/job-queue.js'
 
@@ -116,7 +118,7 @@ test('default job timeouts match the operator decision', () => {
 test('writeTask is atomic and increments revision', () => {
   const dir = tmp()
   try {
-    const a = createTask(dir, { taskId: 'T1' })
+    const a = createTask(dir, { taskId: 'T1', jobs: [{ type: 'plan' }] })
     assert.equal(a.queue.revision, 1)
     const b = writeTask(dir, { ...a, state: 'planning' }, { expectedRevision: 1 })
     assert.equal(b.queue.revision, 2)
@@ -131,7 +133,7 @@ test('writeTask is atomic and increments revision', () => {
 test('writeTask rejects a stale revision instead of clobbering', () => {
   const dir = tmp()
   try {
-    const a = createTask(dir, { taskId: 'T1' })
+    const a = createTask(dir, { taskId: 'T1', jobs: [{ type: 'plan' }] })
     writeTask(dir, { ...a, state: 'planning' }, { expectedRevision: 1 })
     assert.throws(
       () => writeTask(dir, { ...a, state: 'done' }, { expectedRevision: 1 }),
@@ -419,19 +421,30 @@ test('dual-mode session pinning: missing model/repo metadata, build-stage confli
       jobs: [{ id: 'j1', type: 'plan', status: 'pending', attempts: 0, timeoutMs: 60000, result: {} }],
       queue: { revision: 1 }
     }))
+    const originalTQ = readTask(dir, 'T-Q')
+    const dryRunCli = spawnSync(process.execPath, [
+      fileURLToPath(new URL('../../../../scripts/swarm-run.mjs', import.meta.url)),
+      '--registry', regPath, '--repository', dir, '--work-item', 'T-Q',
+      '--plan-only', '--plan-cli', 'vibe', '--plan-session', 'sess-vibe',
+      '--plan-model', 'zai-glm-5-3-flash-vibe-free', '--plan-provider', 'mistral-vibe',
+      '--plan-prompt', 'test', '--dry-run', '--json'
+    ], { cwd: fileURLToPath(new URL('../../../..', import.meta.url)), encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: dir } })
+    assert.equal(dryRunCli.status, 0, dryRunCli.stderr)
+    const stdoutJson = JSON.parse(dryRunCli.stdout || '{}')
+    const planGate = stdoutJson.gates.find((g) => g.gate === 'plan')
+    assert.equal(planGate.cli, 'vibe')
+    assert.equal(planGate.plan.selectedSession.sessionId, 'sess-vibe')
+    assert.equal(planGate.plan.selectedSession.model, 'zai-glm-5-3-flash-vibe-free')
+    assert.equal(planGate.plan.selectedSession.provider, 'mistral-vibe')
+
     const qr = spawnSync(process.execPath, [
       fileURLToPath(new URL('../../../../scripts/swarm-queue-run.mjs', import.meta.url)),
       '--queue-dir', dir, '--registry', regPath, '--repository', dir, '--dry-run', '--json'
     ], { cwd: fileURLToPath(new URL('../../../..', import.meta.url)), encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: dir } })
-    assert.equal(qr.status, 0)
+    assert.equal(qr.status, 0, qr.stderr)
     const qOut = JSON.parse(qr.stdout || '{}')
     assert.equal(qOut.taskId, 'T-Q')
-    const savedTQ = readTask(dir, 'T-Q')
-    const stdoutJson = JSON.parse(savedTQ.jobs[0].result?.stdout || '{}')
-    assert.equal(stdoutJson.gates[0].cli, 'vibe')
-    assert.equal(stdoutJson.gates[0].plan.selectedSession.sessionId, 'sess-vibe')
-    assert.equal(stdoutJson.gates[0].plan.selectedSession.model, 'zai-glm-5-3-flash-vibe-free')
-    assert.equal(stdoutJson.gates[0].plan.selectedSession.provider, 'mistral-vibe')
+    assert.deepEqual(readTask(dir, 'T-Q'), originalTQ, 'dry-run must leave savedTQ unchanged on disk')
 
     // 4b. Explicit task quotaPool survives the queue-run wrapper into swarm-run.
     writeFileSync(join(dir, 'T-Q-ALT.json'), JSON.stringify({
@@ -444,9 +457,16 @@ test('dual-mode session pinning: missing model/repo metadata, build-stage confli
       fileURLToPath(new URL('../../../../scripts/swarm-queue-run.mjs', import.meta.url)),
       '--queue-dir', dir, '--registry', regPath, '--repository', dir, '--dry-run', '--json'
     ], { cwd: fileURLToPath(new URL('../../../..', import.meta.url)), encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: dir } })
-    assert.equal(qrAlt.status, 0)
-    const savedAlt = readTask(dir, 'T-Q-ALT')
-    const altStdoutJson = JSON.parse(savedAlt.jobs[0].result?.stdout || '{}')
+    assert.equal(qrAlt.status, 0, qrAlt.stderr)
+    const altCli = spawnSync(process.execPath, [
+      fileURLToPath(new URL('../../../../scripts/swarm-run.mjs', import.meta.url)),
+      '--registry', regPath, '--repository', dir, '--work-item', 'T-Q-ALT',
+      '--plan-only', '--plan-cli', 'vibe', '--plan-session', 'sess-alt',
+      '--plan-model', 'model-alt', '--plan-provider', 'provider-alt', '--quota-pool', 'pool-alt',
+      '--plan-prompt', 'test', '--dry-run', '--json'
+    ], { cwd: fileURLToPath(new URL('../../../..', import.meta.url)), encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: dir } })
+    assert.equal(altCli.status, 0, altCli.stderr)
+    const altStdoutJson = JSON.parse(altCli.stdout || '{}')
     assert.equal(altStdoutJson.gates[0].pool, 'pool-alt')
 
     // 5. Plan -> review -> build continuity preserves exact sessionId and model
@@ -464,13 +484,16 @@ test('dual-mode session pinning: missing model/repo metadata, build-stage confli
       ],
       queue: { revision: 2 }
     }))
-    writeFileSync(join(dir, 'T-Q.json'), JSON.stringify({ ...savedTQ, state: 'done' }))
+    writeFileSync(join(dir, 'T-Q.json'), JSON.stringify({ ...originalTQ, state: 'done' }))
     const qrBuild = spawnSync(process.execPath, [
-      fileURLToPath(new URL('../../../../scripts/swarm-queue-run.mjs', import.meta.url)),
-      '--queue-dir', dir, '--registry', regPath, '--repository', dir, '--dry-run', '--json'
+      fileURLToPath(new URL('../../../../scripts/swarm-run.mjs', import.meta.url)),
+      '--registry', regPath, '--repository', dir, '--work-item', 'T-BUILD',
+      '--gate', 'build', '--build-cli', 'vibe', '--build-session', 'sess-vibe',
+      '--build-model', 'zai-glm-5-3-flash-vibe-free', '--build-provider', 'mistral-vibe',
+      '--build-prompt', 'build', '--dry-run', '--json'
     ], { cwd: fileURLToPath(new URL('../../../..', import.meta.url)), encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: dir } })
-    const savedTBuild = readTask(dir, 'T-BUILD')
-    const buildStdoutJson = JSON.parse(savedTBuild.jobs[2].result?.stdout || '{}')
+    assert.equal(qrBuild.status, 0, qrBuild.stderr)
+    const buildStdoutJson = JSON.parse(qrBuild.stdout || '{}')
     const buildGateRes = buildStdoutJson.gates.find((g) => g.gate === 'build')
     assert.ok(buildGateRes, 'build gate must exist')
     assert.ok(['reuse_session', 'create_session'].includes(buildGateRes.plan.action))
@@ -972,4 +995,101 @@ test('parkTask parks zombie tasks with CAS, refuses running jobs and non-parked 
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+
+test('legacy id-keyed queue records normalize on read and preserve registry identity', () => {
+  const dir = tmp()
+  try {
+    const legacy = {
+      id: 'legacy-queue-item',
+      title: 'Legacy registry task',
+      kind: 'task',
+      state: 'queued',
+      priority: 'P1',
+      jobs: [{ id: 'j1', type: 'plan', status: 'pending', attempts: 0 }]
+    }
+    writeFileSync(join(dir, 'legacy-queue-item.json'), JSON.stringify(legacy))
+
+    const fromReadTask = readTask(dir, 'legacy-queue-item')
+    assert.equal(fromReadTask.taskId, 'legacy-queue-item')
+    assert.equal(fromReadTask.id, undefined)
+    assert.equal(fromReadTask.provenance.registryId, 'legacy-queue-item')
+
+    const fromReadQueue = readQueue(dir)
+    assert.equal(fromReadQueue.length, 1)
+    assert.equal(fromReadQueue[0].taskId, 'legacy-queue-item')
+    assert.equal(fromReadQueue[0].provenance.registryId, 'legacy-queue-item')
+
+    const written = writeTask(dir, fromReadTask)
+    assert.equal(written.taskId, 'legacy-queue-item')
+    const onDisk = JSON.parse(readFileSync(join(dir, 'legacy-queue-item.json'), 'utf8'))
+    assert.equal(onDisk.id, undefined)
+    assert.equal(onDisk.taskId, 'legacy-queue-item')
+    assert.equal(onDisk.provenance.registryId, 'legacy-queue-item')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('legacy queue identity conflicts fail closed', () => {
+  const dir = tmp()
+  try {
+    writeFileSync(join(dir, 'expected.json'), JSON.stringify({ id: 'different', state: 'queued', jobs: [] }))
+    assert.throws(() => readQueue(dir), /queue_record_identity_mismatch:different:expected/)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('an executable task without jobs is rejected at the write boundary and repair restores it', () => {
+  const dir = tmp()
+  try {
+    // Fail closed: a queued record with no jobs can never be dispatched.
+    assert.throws(() => createTask(dir, { taskId: 'T-NOJOBS' }), /queue_task_jobs_required:T-NOJOBS/)
+    assert.throws(
+      () => writeTask(dir, { taskId: 'T-NOJOBS', state: 'queued', jobs: [] }),
+      /queue_task_jobs_required:T-NOJOBS/
+    )
+    // Terminal records may legitimately carry no jobs.
+    assert.equal(createTask(dir, { taskId: 'T-LEGACY-DONE', state: 'done' }).state, 'done')
+
+    // A record written outside this module (legacy registry promotion) is detected.
+    writeFileSync(join(dir, 'T-LEGACY.json'), JSON.stringify({
+      id: 'T-LEGACY', kind: 'task', state: 'queued', priority: 'P1',
+      source: 'seed', objective: 'legacy promoted discovery'
+    }))
+    assert.deepEqual(queueRecordAnomalies(readTask(dir, 'T-LEGACY')), ['jobs_missing', 'revision_missing'])
+
+    const dry = repairQueueRecord(dir, 'T-LEGACY')
+    assert.equal(dry.applied, false)
+    assert.equal(dry.changed, true)
+    assert.deepEqual(dry.task.jobs.map((j) => j.type), ['plan', 'build', 'review'])
+    assert.equal(JSON.parse(readFileSync(join(dir, 'T-LEGACY.json'), 'utf8')).jobs, undefined, 'dry-run must not write')
+
+    assert.throws(
+      () => repairQueueRecord(dir, 'T-LEGACY', { apply: true }),
+      /queue_repair_revision_missing:T-LEGACY/
+    )
+    const repaired = repairQueueRecord(dir, 'T-LEGACY', { apply: true, acceptMissingRevision: true })
+    assert.equal(repaired.applied, true)
+    assert.equal(repaired.task.taskId, 'T-LEGACY')
+    assert.equal(repaired.task.queue.revision, 1)
+    assert.equal(repaired.task.provenance.registryId, 'T-LEGACY')
+    assert.equal(repaired.task.provenance.repair.source, 'queue-repair/v1')
+    assert.equal(repaired.task.objective, 'legacy promoted discovery')
+    assert.equal(nextPendingJob(repaired.task)?.type, 'plan')
+    assert.deepEqual(queueRecordAnomalies(repaired.task), [])
+
+    // A job in flight is not an anomaly: it can still advance on its own.
+    const running = createTask(dir, {
+      taskId: 'T-RUNNING',
+      state: 'building',
+      jobs: [{ id: 'j1', type: 'build', status: 'running', attempts: 1 }]
+    })
+    assert.deepEqual(queueRecordAnomalies(readTask(dir, 'T-RUNNING')), [])
+    assert.equal(repairQueueRecord(dir, 'T-RUNNING').changed, false)
+    assert.equal(readTask(dir, 'T-RUNNING').queue.revision, running.queue.revision)
+
+    // Repairing an already-executable record is a no-op, never a rewrite.
+    const idempotent = repairQueueRecord(dir, 'T-LEGACY', { apply: true, acceptMissingRevision: true })
+    assert.equal(idempotent.changed, false)
+    assert.equal(idempotent.task.queue.revision, 1)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })

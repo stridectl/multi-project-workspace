@@ -11,12 +11,18 @@ test('rejects traversal, symlink escape and Task 142 reserved paths',()=>{const 
 import { createDatabase } from '../src/database.js'
 import { execFileSync } from 'node:child_process'
 test('managed task and event writes fail closed without lease and pass with current fenced generation',()=>{
- const d=mkdtempSync(join(tmpdir(),'task-fence-')),dbPath=join(d,'workspace.sqlite'),repoRoot=process.cwd(),bridgeRoot=join(d,'bridge-repo')
- mkdirSync(bridgeRoot);execFileSync('git',['init','-q',bridgeRoot]);execFileSync('git',['-C',bridgeRoot,'config','user.email','lease-test@example.invalid']);execFileSync('git',['-C',bridgeRoot,'config','user.name','Lease Test']);writeFileSync(join(bridgeRoot,'README.md'),'fixture\n');execFileSync('git',['-C',bridgeRoot,'add','README.md']);execFileSync('git',['-C',bridgeRoot,'commit','-qm','fixture'])
+ const d=mkdtempSync(join(tmpdir(),'task-fence-')),dbPath=join(d,'workspace.sqlite'),repoRoot=join(d,'workspace-repo'),bridgeRoot=join(d,'bridge-repo')
+ for(const repo of [repoRoot,bridgeRoot]){mkdirSync(repo);execFileSync('git',['init','-q',repo]);execFileSync('git',['-C',repo,'config','user.email','lease-test@example.invalid']);execFileSync('git',['-C',repo,'config','user.name','Lease Test']);writeFileSync(join(repo,'README.md'),'fixture\n');execFileSync('git',['-C',repo,'add','README.md']);execFileSync('git',['-C',repo,'commit','-qm','fixture'])}
  const seed=new Database(dbPath);seed.exec('CREATE TABLE repositories(id INTEGER PRIMARY KEY,name TEXT UNIQUE,root_path TEXT UNIQUE,created_at TEXT,updated_at TEXT)');seed.prepare('INSERT INTO repositories VALUES(?,?,?,?,?)').run(1,'multi-project-workspace',repoRoot,new Date().toISOString(),new Date().toISOString());seed.prepare('INSERT INTO repositories VALUES(?,?,?,?,?)').run(4,'curl-ai-bridge',bridgeRoot,new Date().toISOString(),new Date().toISOString());seed.close()
  const db=createDatabase(dbPath,{rootDir:repoRoot})
  try {
-  const branch=execFileSync('git',safeGitArgs(repoRoot,['branch','--show-current']),{encoding:'utf8'}).trim()
+  // git branch --show-current returns empty in detached HEAD (e.g. GitHub Actions PR checkout).
+  // Fall back to rev-parse --abbrev-ref HEAD which returns 'HEAD' in that case — still a
+  // valid non-empty anchor for this fixture. 'HEAD' is acceptable as a detached-state anchor
+  // because headCommit provides the SHA pin; production code must not treat 'HEAD' as a
+  // named-branch identity for routing or pool selection purposes.
+  const branchRaw=execFileSync('git',safeGitArgs(repoRoot,['branch','--show-current']),{encoding:'utf8'}).trim()
+  const branch=branchRaw||execFileSync('git',safeGitArgs(repoRoot,['rev-parse','--abbrev-ref','HEAD']),{encoding:'utf8'}).trim()
   const head=execFileSync('git',safeGitArgs(repoRoot,['rev-parse','HEAD']),{encoding:'utf8'}).trim(),bridgeBranch=execFileSync('git',['-C',bridgeRoot,'branch','--show-current'],{encoding:'utf8'}).trim(),bridgeHead=execFileSync('git',['-C',bridgeRoot,'rev-parse','HEAD'],{encoding:'utf8'}).trim()
   const fixtureTask=db.createTask({title:'fenced mutation test',project:'workspace'})
   const lease=db.writerLeases.acquire({taskId:fixtureTask.id,runId:'mutation-test',workerId:'mutation-test-worker',authorizationRef:'test:mutation-guard',repositories:[{repositoryId:1,name:'multi-project-workspace',rootPath:repoRoot,branch,headCommit:head},{repositoryId:4,name:'curl-ai-bridge',rootPath:bridgeRoot,branch:bridgeBranch,headCommit:bridgeHead}],allowlist:{files:[],mutations:['tasks','task_events']},idempotencyKey:'mutation-test-lease'})
