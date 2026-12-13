@@ -8,7 +8,7 @@ Review for correctness, security, data integrity, lifecycle safety, and regressi
 
 - Never expose, persist, or log API keys, bearer tokens, agent run tokens, passwords, or other credentials. Preserve the existing redaction and keyring-only credential-resolution boundaries.
 - Agent identity must come from authenticated request context, not caller-controlled message fields. Keep worker-to-worker and worker-to-reviewer routing prohibited; workers report to the parent, and only the parent may write tasks.
-- Preserve loopback-only service binding by default. Any new network listener, remote endpoint, or broadened filesystem/process access needs an explicit security rationale and tests.
+- Preserve loopback-only service binding by default. Any new network listener, remote endpoint, or broadened filesystem/process access needs an explicit security rationale in the PR description—what surface is added, who can reach it, and why it is necessary—and tests. Tests for these changes must use loopback or mock transport and introduce no external side effects.
 - Do not introduce implicit provider calls, paid usage, remote notebook submissions, unattended polling, or external side effects into tests or ordinary diagnostics. Keep remote work finite and explicitly invoked.
 - Keep `.env`, credentials, SQLite database files, downloaded models, notebook outputs, and generated runtime artifacts out of version control.
 
@@ -25,7 +25,7 @@ Review for correctness, security, data integrity, lifecycle safety, and regressi
 - Preserve the single-parent star topology: one parent, at most one reviewer, at most six workers; workers cannot address other workers or the reviewer, and task writes remain parent-only.
 - Model dispatch must pass run-budget, provider quota, cooldown, billing, and concurrency admission before an assignment is queued or a provider is called. A billing category or fallback label is not permission to spend.
 - Keep provider-pool rotation distinct from generic API fallback and from per-provider concurrency controls. Do not bypass `429`/`503` cooldowns, `402` billing circuit breakers, or explicit paid-lane opt-ins.
-- Respect local CPU, memory, disk, and GPU gates. Resource-gated local inference being idle is not itself a defect; do not add background daemons or automatic starts that bypass the gates.
+- Respect local CPU, memory, disk, GPU, and swap gates. Resource-gated local inference being idle is not itself a defect; do not add background daemons or automatic starts that bypass the gates.
 - Preserve explicit dry-run previews and fail-closed behavior when required capability, permission, quota, or provenance information is absent.
 
 ## API, CLI, and compatibility
@@ -37,7 +37,7 @@ Review for correctness, security, data integrity, lifecycle safety, and regressi
 
 ## Severity calibration
 
-- **Critical:** credential or token exposure; privilege/tenant boundary bypass; unauthorized provider spend; destructive data loss; corruption of durable state; remote execution or process control without authorization.
+- **Critical:** credential or token exposure; agent-identity or task-authority bypass; unauthorized provider spend; destructive data loss; corruption of durable state; remote execution or process control without authorization.
 - **High:** broken task/agent authority; quota or billing guard bypass; unsafe queue/lease/cancellation behavior; non-deterministic or stale evidence accepted as current; migration/restart failure that can strand or corrupt work.
 - **Medium:** incorrect API/CLI behavior, portability regressions, missing validation, resource-gate bypass, or an untested lifecycle edge case with bounded impact.
 - **Low:** maintainability or clarity issue with concrete future risk. Do not report speculative concerns without a reachable code path and evidence.
