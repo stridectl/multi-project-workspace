@@ -16,7 +16,13 @@ test('managed task and event writes fail closed without lease and pass with curr
  const seed=new Database(dbPath);seed.exec('CREATE TABLE repositories(id INTEGER PRIMARY KEY,name TEXT UNIQUE,root_path TEXT UNIQUE,created_at TEXT,updated_at TEXT)');seed.prepare('INSERT INTO repositories VALUES(?,?,?,?,?)').run(1,'multi-project-workspace',repoRoot,new Date().toISOString(),new Date().toISOString());seed.prepare('INSERT INTO repositories VALUES(?,?,?,?,?)').run(4,'curl-ai-bridge',bridgeRoot,new Date().toISOString(),new Date().toISOString());seed.close()
  const db=createDatabase(dbPath,{rootDir:repoRoot})
  try {
-  const branch=execFileSync('git',safeGitArgs(repoRoot,['branch','--show-current']),{encoding:'utf8'}).trim()
+  // git branch --show-current returns empty in detached HEAD (e.g. GitHub Actions PR checkout).
+  // Fall back to rev-parse --abbrev-ref HEAD which returns 'HEAD' in that case — still a
+  // valid non-empty anchor for this fixture. 'HEAD' is acceptable as a detached-state anchor
+  // because headCommit provides the SHA pin; production code must not treat 'HEAD' as a
+  // named-branch identity for routing or pool selection purposes.
+  const branchRaw=execFileSync('git',safeGitArgs(repoRoot,['branch','--show-current']),{encoding:'utf8'}).trim()
+  const branch=branchRaw||execFileSync('git',safeGitArgs(repoRoot,['rev-parse','--abbrev-ref','HEAD']),{encoding:'utf8'}).trim()
   const head=execFileSync('git',safeGitArgs(repoRoot,['rev-parse','HEAD']),{encoding:'utf8'}).trim(),bridgeBranch=execFileSync('git',['-C',bridgeRoot,'branch','--show-current'],{encoding:'utf8'}).trim(),bridgeHead=execFileSync('git',['-C',bridgeRoot,'rev-parse','HEAD'],{encoding:'utf8'}).trim()
   const fixtureTask=db.createTask({title:'fenced mutation test',project:'workspace'})
   const lease=db.writerLeases.acquire({taskId:fixtureTask.id,runId:'mutation-test',workerId:'mutation-test-worker',authorizationRef:'test:mutation-guard',repositories:[{repositoryId:1,name:'multi-project-workspace',rootPath:repoRoot,branch,headCommit:head},{repositoryId:4,name:'curl-ai-bridge',rootPath:bridgeRoot,branch:bridgeBranch,headCommit:bridgeHead}],allowlist:{files:[],mutations:['tasks','task_events']},idempotencyKey:'mutation-test-lease'})
