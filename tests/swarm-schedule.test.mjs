@@ -1,14 +1,16 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   caseToWorkItem,
   taskToWorkItem,
-  projectSchedule
+  projectSchedule,
+  readStateCases,
+  gatherLiveWork
 } from '../scripts/swarm-schedule.mjs'
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -220,4 +222,84 @@ describe('swarm-schedule: CLI', () => {
     assert.match(help.stdout, /Usage: swarm schedule --simulate \[--json\]/)
     assert.doesNotMatch(help.stdout, /swarm schedule \(simulate\)/)
   })
+})
+
+test('readStateCases resolves the Generation-2 cases database and opens it strictly read-only', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const { mkdirSync, readFileSync, statSync, existsSync } = await import('node:fs')
+  const { createHash } = await import('node:crypto')
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-schedule-gen2-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const stateRoot = join(dir, 'state')
+  const casesDir = join(stateRoot, 'active', 'queue', 'cases')
+  mkdirSync(casesDir, { recursive: true })
+  const dbPath = join(casesDir, 'cases.sqlite')
+  const writer = new DatabaseSync(dbPath)
+  writer.exec('CREATE TABLE case_registry_records (payload_json TEXT NOT NULL)')
+  writer.prepare('INSERT INTO case_registry_records(payload_json) VALUES (?)').run(JSON.stringify({ case_id: 'GEN2-C1', title: 'Canonical case', status: 'open' }))
+  writer.close()
+  const beforeBytes = readFileSync(dbPath)
+  const beforeHash = createHash('sha256').update(beforeBytes).digest('hex')
+  const beforeMtime = statSync(dbPath).mtimeMs
+  const env = { SWARM_STATE_DIR: stateRoot, SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: join(dir, 'manifest'), SWARM_MIGRATION_WITNESS_ROOT: join(dir, 'witness') }
+  const rows = await readStateCases({ env })
+  assert.deepEqual(rows, [{ case_id: 'GEN2-C1', title: 'Canonical case', status: 'open' }])
+  assert.equal(createHash('sha256').update(readFileSync(dbPath)).digest('hex'), beforeHash)
+  assert.equal(statSync(dbPath).mtimeMs, beforeMtime)
+  for (const suffix of ['-wal', '-shm', '-journal']) assert.equal(existsSync(dbPath + suffix), false, `${suffix} sidecar was created`)
+})
+
+
+test('readStateCases fails closed when the Generation-2 cases database is missing', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const { mkdirSync } = await import('node:fs')
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-schedule-gen2-missing-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const stateRoot = join(dir, 'state')
+  const legacyCasesDir = join(stateRoot, 'queue', 'cases')
+  mkdirSync(legacyCasesDir, { recursive: true })
+  const legacyDb = new DatabaseSync(join(legacyCasesDir, 'cases.sqlite'))
+  legacyDb.exec('CREATE TABLE case_registry_records (payload_json TEXT NOT NULL)')
+  legacyDb.prepare('INSERT INTO case_registry_records(payload_json) VALUES (?)').run(JSON.stringify({ case_id: 'LEGACY-MUST-NOT-READ', status: 'open' }))
+  legacyDb.close()
+  const env = { SWARM_STATE_DIR: stateRoot, SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: join(dir, 'manifest'), SWARM_MIGRATION_WITNESS_ROOT: join(dir, 'witness') }
+  await assert.rejects(() => readStateCases({ env }), /canonical_cases_database_missing/)
+})
+
+test('case-registry list honors DATABASE_PATH and treats an absent registry as empty', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-schedule-dbpath-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const res = spawnSync(process.execPath, [resolve(repoRoot, 'scripts', 'case-registry.mjs'), 'list'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    env: { ...process.env, DATABASE_PATH: join(dir, 'workspace.sqlite') }
+  })
+  assert.equal(res.status, 0, res.stderr)
+  assert.deepEqual(JSON.parse(res.stdout), [])
+})
+
+test('gatherLiveWork reads the canonical state registry as the only case source', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-schedule-canonical-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const stateRoot = join(dir, 'state')
+  const casesDir = join(stateRoot, 'active', 'queue', 'cases')
+  mkdirSync(casesDir, { recursive: true })
+  const writer = new DatabaseSync(join(casesDir, 'cases.sqlite'))
+  writer.exec('CREATE TABLE case_registry_records (payload_json TEXT NOT NULL)')
+  writer.prepare('INSERT INTO case_registry_records(payload_json) VALUES (?)')
+    .run(JSON.stringify({ case_id: 'GEN2-ONLY', title: 'canonical case', status: 'open' }))
+  writer.close()
+  const env = {
+    ...process.env,
+    SWARM_STATE_DIR: stateRoot,
+    SWARM_STATE_LAYOUT: 'canonical',
+    SWARM_MIGRATION_GENERATION: '2',
+    SWARM_MIGRATION_MANIFEST_ROOT: join(dir, 'manifest'),
+    SWARM_MIGRATION_WITNESS_ROOT: join(dir, 'witness'),
+    DATABASE_PATH: join(dir, 'workspace.sqlite')
+  }
+  const { tasks, cases } = await gatherLiveWork({ env })
+  assert.deepEqual(tasks, [])
+  assert.deepEqual(cases.map((c) => c.case_id), ['GEN2-ONLY'])
 })

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createTrioItem } from '../../src/toolchain/dispatch/case-task-lifecycle.js'
@@ -57,6 +57,13 @@ test('trio-workflow: dry-run never mutates stores; apply executes full discovery
     assert.equal(getDiscovery(dirs.discoveriesDir, 'TRIO-1'), null)
     assert.equal(existsSync(join(dirs.queueActiveDir, 'TRIO-1.json')), true)
     assert.equal(findTrioItem('TRIO-1', dirs)?.kind, 'task')
+
+    // Promotion must land a queue-native, executable record: no legacy id, real
+    // jobs, and a revision a later tick can CAS against.
+    const promoted = JSON.parse(readFileSync(join(dirs.queueActiveDir, 'TRIO-1.json'), 'utf8'))
+    assert.equal(Object.prototype.hasOwnProperty.call(promoted, 'id'), false)
+    assert.ok(Array.isArray(promoted.jobs) && promoted.jobs.length > 0, 'promotion must emit executable jobs')
+    assert.ok(Number.isInteger(promoted.queue?.revision) && promoted.queue.revision >= 1, 'queue write must stamp a revision')
 
     // Apply task -> case
     const toCase = transitionTrioItem({

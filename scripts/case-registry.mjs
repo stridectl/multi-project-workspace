@@ -3,6 +3,7 @@ import { existsSync, lstatSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import Database from 'better-sqlite3'
+import { resolveDatabasePath } from './env.mjs'
 import { createDatabase } from '../apps/api/src/database.js'
 import { assertValidCaseId, createCasesStore } from '../apps/api/src/db/cases.js'
 
@@ -120,7 +121,10 @@ function parse(argv) {
 }
 
 function resolveDatabase(raw) {
-  const candidate = raw ? resolve(process.cwd(), raw) : DEFAULT_DATABASE
+  // Honor DATABASE_PATH exactly like every other workspace command; ignoring it
+  // made tests and headless runs read the repo-local board database instead of
+  // the database they configured.
+  const candidate = raw ? resolve(process.cwd(), raw) : resolveDatabasePath({ fallback: DEFAULT_DATABASE })
   if (!existsSync(candidate)) throw new Error('database_missing_or_symlink')
   const stat = lstatSync(candidate)
   if (stat.isSymbolicLink() || realpathSync(candidate) !== candidate || !stat.isFile()) {
@@ -229,7 +233,18 @@ async function main(argv) {
     return
   }
 
-  const databasePath = resolveDatabase(options.database)
+  let databasePath
+  try {
+    databasePath = resolveDatabase(options.database)
+  } catch (error) {
+    // An absent registry database is legitimately empty for a read-only list;
+    // never fall back to a different (repo-local) database.
+    if (command === 'list' && !options.database && String(error?.message || '').startsWith('database_missing_or_symlink')) {
+      process.stdout.write('[]\n')
+      return
+    }
+    throw error
+  }
 
   if (READ_COMMANDS.has(command)) {
     const output = await runReadCommand(command, caseId, options, databasePath)

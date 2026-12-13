@@ -6,7 +6,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import Database from 'better-sqlite3'
-import { buildRelayPlan, buildSiblingCommand, opencodeFallbackModelsForPool, agyFallbackModelsForPool, supportsNextFreeModelFallback, nextFreeModelsForSibling, NEXT_FREE_MODEL_FALLBACK_SUPPORTED,
+import { DEFAULT_SIBLINGS, buildRelayPlan, buildSiblingCommand, opencodeFallbackModelsForPool, agyFallbackModelsForPool, supportsNextFreeModelFallback, nextFreeModelsForSibling, NEXT_FREE_MODEL_FALLBACK_SUPPORTED,
   buildAssignment, buildSiblingPrompt, parseModelMap, parseCommandOverride, resolveWindowStatus, isSuccessfulWindowStatus, w5CleanupReportPath, headDriftReason, installForbidCommitHook, removeForbidCommitHook, evaluateReviewGate, reviewGateReason, computeHorizonDeadlineMs, effectiveWindowBudgetMs, parseSiblingVerdict, buildReviewBrief, pickFocusedTest, buildBuildBrief, applyPublishGate, roundBaseSha, resolveNextTaskId, advanceTaskAfterCheckpoint, classifyFailure, classifyFailureTail, isEligibleAgyModelRetry, runChild, MAX_POOL_TURN_MS, POOL_HANDOFF_DELAY_MS } from '../../../scripts/swarm-relay.mjs'
 import { computeEvidenceFingerprint, reconcileStaleDiscoveredTasks, parseSeedPayload, discoverSplitBrainChecks, scanWorkspaceIndex, discoverExternalRoots } from '../../../scripts/swarm-discover.mjs'
 import { scanExternalProjects, scanSplitBrainHazards } from '../../../apps/api/src/toolchain/dispatch/split-brain-scanner.js'
@@ -83,7 +83,8 @@ test('swarm review exempts only explicitly annotated synthetic token fixture lit
   )
 })
 
-test('buildSiblingCommand supports agy, hermes, opencode, direct, and gemini-api as multi-CLI relay participants', () => {
+test('buildSiblingCommand supports the canonical tier1 sibling roster', () => {
+  assert.deepEqual(DEFAULT_SIBLINGS, ['hermes', 'ai-ask-cloudflare', 'gemini-api', 'opencode'])
   const agyCmd = buildSiblingCommand('agy', { prompt: 'hello' })
   assert.equal(agyCmd.command, 'agy')
   assert.deepEqual(agyCmd.args, ['-p', 'hello'])
@@ -97,6 +98,11 @@ test('buildSiblingCommand supports agy, hermes, opencode, direct, and gemini-api
   assert.deepEqual(geminiCmd.args, ['generate', 'hello'])
   const geminiModeled = buildSiblingCommand('gemini-api', { prompt: 'hello', model: 'gemini-flash-latest' })
   assert.deepEqual(geminiModeled.args, ['generate', '--model', 'gemini-flash-latest', 'hello'])
+  for (const provider of ['ai-ask-cloudflare', 'ai-ask-gemini', 'ai-ask-openrouter', 'ai-ask-groq', 'ai-ask-nvidia']) {
+    const aiAskCmd = buildSiblingCommand(provider, { prompt: 'hello' })
+    assert.equal(aiAskCmd.command, process.execPath)
+    assert.deepEqual(aiAskCmd.args.slice(-4), ['--provider', provider, '--prompt', 'hello'])
+  }
 })
 
 test('buildSiblingCommand uses one explicit opencode model flag for fallback models', () => {
@@ -199,8 +205,9 @@ test('parseSeedPayload converts relay-discover-report/v1 into tasks and multi-op
 test('computeEvidenceFingerprint is deterministic and reconcileStaleDiscoveredTasks archives stale disc-* tasks', () => {
   const fp1 = computeEvidenceFingerprint({ source: 'git_diff', summary: 'dirty 2 files', headSha: 'abc1234' })
   const fp2 = computeEvidenceFingerprint({ source: 'git_diff', summary: 'dirty 2 files', headSha: 'abc1234' })
-  assert.equal(fp1, fp2)
-  assert.equal(fp1.length, 16)
+  assert.deepEqual(fp1, fp2)
+  assert.equal(fp1.version, 2)
+  assert.equal(fp1.hash.length, 16)
 
   const root = mkdtempSync(join(tmpdir(), 'disc-reconcile-'))
   try {
@@ -222,7 +229,7 @@ test('computeEvidenceFingerprint is deterministic and reconcileStaleDiscoveredTa
 test('buildRelayPlan enforces round-robin parent promotion and sibling demotion ring across 4 windows', () => {
   const plan = buildRelayPlan({
     mode: 'discover',
-    siblings: ['hermes', 'direct', 'opencode'],
+    siblings: ['hermes', 'ai-ask-cloudflare', 'opencode'],
     windows: 4,
     softWindowSec: 300,
     reportDir: '/tmp/relay-ring'
@@ -233,16 +240,16 @@ test('buildRelayPlan enforces round-robin parent promotion and sibling demotion 
   assert.equal(plan.assignments[0].promotedToParentSlot, 'parent1')
   assert.equal(plan.assignments[0].demotedFromParentSlot, null)
 
-  // Window 2: sibling2 (direct), parent is parent1 (hermes), promoted to parent2
+  // Window 2: sibling2 (ai-ask-cloudflare), parent is parent1 (hermes), promoted to parent2
   assert.equal(plan.assignments[1].siblingSlot, 'sibling2')
   assert.equal(plan.assignments[1].parentSlot, 'parent1')
   assert.equal(plan.assignments[1].parentSibling, 'hermes')
   assert.equal(plan.assignments[1].promotedToParentSlot, 'parent2')
 
-  // Window 3: sibling3 (opencode), parent is parent2 (direct), promoted to parent3
+  // Window 3: sibling3 (opencode), parent is parent2 (ai-ask-cloudflare), promoted to parent3
   assert.equal(plan.assignments[2].siblingSlot, 'sibling3')
   assert.equal(plan.assignments[2].parentSlot, 'parent2')
-  assert.equal(plan.assignments[2].parentSibling, 'direct')
+  assert.equal(plan.assignments[2].parentSibling, 'ai-ask-cloudflare')
   assert.equal(plan.assignments[2].promotedToParentSlot, 'parent3')
 
   // Window 4 (wrap-around): parent1 demoted back to sibling1 (hermes), while parent3 (opencode) is its parent
@@ -313,7 +320,7 @@ test('relay rounds and assignments: round wraps at K and carries model/pool', ()
 })
 
 test('model map parsing and per-sibling --model wiring', () => {
-  assert.deepEqual(parseModelMap('hermes=a/b,direct=c/d'), { hermes: 'a/b', direct: 'c/d' })
+  assert.deepEqual(parseModelMap('hermes=a/b,opencode=c/d'), { hermes: 'a/b', opencode: 'c/d' })
   assert.deepEqual(parseModelMap('{"hermes":"a/b"}'), { hermes: 'a/b' })
   assert.throws(() => parseModelMap('hermes'), /model_map_pair_invalid/)
 
@@ -323,8 +330,8 @@ test('model map parsing and per-sibling --model wiring', () => {
   assert.deepEqual(agyWithModel.args, ['--model', 'm/y', '-p', 'hi'])
   const geminiWithModel = buildSiblingCommand('gemini-api', { prompt: 'hi', model: 'm/z' })
   assert.deepEqual(geminiWithModel.args, ['generate', '--model', 'm/z', 'hi'])
-  const directNoFlag = buildSiblingCommand('direct', { prompt: 'hi', model: 'm/z' })
-  assert.equal(directNoFlag.args.includes('--model'), false)
+  const aiAskNoFlag = buildSiblingCommand('ai-ask-cloudflare', { prompt: 'hi', model: 'm/z' })
+  assert.equal(aiAskNoFlag.args.includes('--model'), false)
 })
 
 test('agyFallbackModelsForPool returns later models in the same weekly pool and supports capability map', () => {
@@ -341,16 +348,16 @@ test('agyFallbackModelsForPool returns later models in the same weekly pool and 
   ])
   assert.deepEqual(agyFallbackModelsForPool('unknown-pool', 'x'), [])
   assert.equal(supportsNextFreeModelFallback('agy'), true)
-  assert.equal(supportsNextFreeModelFallback('direct'), false)
+  assert.equal(supportsNextFreeModelFallback('ai-ask-cloudflare'), false)
   assert.equal(supportsNextFreeModelFallback('local'), false)
   assert.deepEqual(nextFreeModelsForSibling('agy', 'agy-gemini', 'gemini-4-neon-medium').slice(0, 1), ['gemini-4-hydrogen-medium'])
-  assert.deepEqual(nextFreeModelsForSibling('direct', 'cloudflare-workers-ai', 'x'), [])
+  assert.deepEqual(nextFreeModelsForSibling('ai-ask-cloudflare', 'cloudflare-workers-ai', 'x'), [])
   assert.equal(NEXT_FREE_MODEL_FALLBACK_SUPPORTED.copilot, false)
 })
 
 test('sibling prompt carries the cooperative deadline and parent-scoped query', () => {
   const prompt = buildSiblingPrompt({
-    mode: 'discover', window: 2, windows: 4, sibling: 'direct', siblingSlot: 'sibling2',
+    mode: 'discover', window: 2, windows: 4, sibling: 'ai-ask-cloudflare', siblingSlot: 'sibling2',
     promotedToParentSlot: 'parent2', parentSibling: 'hermes', parentSlot: 'parent1',
     parentFindingsPath: '/tmp/p1.json', softWindowSec: 300, reportPath: '/tmp/w2.json',
     deadlineIso: '2026-11-23T10:05:00.000Z'
@@ -365,7 +372,7 @@ test('ring ledger round-trips through protectedWriteFile and resolves parent slo
   const dir = mkdtempSync(join(tmpdir(), 'ring-state-'))
   try {
     assert.equal(readRingState(dir), null)
-    let state = createRingState({ siblings: ['hermes', 'direct', 'gemini-api', 'opencode'], mode: 'discover', nowIso: '2026-11-23T10:00:00.000Z' })
+    let state = createRingState({ siblings: ['hermes', 'ai-ask-cloudflare', 'gemini-api', 'opencode'], mode: 'discover', nowIso: '2026-11-23T10:00:00.000Z' })
     state = advanceRingState(state, {
       window: 1, sibling: 'hermes', siblingSlot: 'sibling1',
       promotedToParentSlot: 'parent1', demotedFromParentSlot: null, parentSlot: null
@@ -706,13 +713,22 @@ test('#222: forbid-commit hooks install idempotently and never clobber an existi
     assert.equal(existsSync(hook), true)
     assert.match(readFileSync(hook, 'utf8'), /SWARM_FORBID_COMMIT/)
     assert.equal(installForbidCommitHook(repo), false, 'second install must not overwrite')
-    writeFileSync(hook, '#!/bin/sh\nexit 0\n')
-    installForbidCommitHook(repo)
-    assert.equal(readFileSync(hook, 'utf8'), '#!/bin/sh\nexit 0\n', 'existing hook preserved')
+    // Relay-authored hooks are removed on cleanup...
     removeForbidCommitHook(repo)
     assert.equal(existsSync(hook), false)
     assert.equal(existsSync(join(repo, '.git', 'hooks', 'pre-push')), false)
     removeForbidCommitHook(repo)
+
+    // ...but an operator hook is never clobbered on install nor deleted on cleanup.
+    // Hooks may live in a shared common git dir, so removing foreign bytes would
+    // destroy unrelated repository configuration.
+    writeFileSync(hook, '#!/bin/sh\nexit 0\n')
+    installForbidCommitHook(repo)
+    assert.equal(readFileSync(hook, 'utf8'), '#!/bin/sh\nexit 0\n', 'existing hook preserved')
+    assert.equal(existsSync(join(repo, '.git', 'hooks', 'pre-push')), true)
+    removeForbidCommitHook(repo)
+    assert.equal(readFileSync(hook, 'utf8'), '#!/bin/sh\nexit 0\n', 'foreign hook preserved on cleanup')
+    assert.equal(existsSync(join(repo, '.git', 'hooks', 'pre-push')), false)
   } finally {
     rmSync(repo, { recursive: true, force: true })
   }
@@ -756,7 +772,7 @@ test('per-round artifact filenames and run-scoped ring ledger prevent cross-roun
   assert.match(r2w6.findingsPath, /-r2-w6-/)
   assert.notEqual(r1w1.findingsPath, r2w6.findingsPath)
 
-  const st = createRingState({ siblings: ['hermes', 'direct'], mode: 'pipeline', runId: 'run-abc' })
+  const st = createRingState({ siblings: ['hermes', 'ai-ask-cloudflare'], mode: 'pipeline', runId: 'run-abc' })
   assert.equal(st.runId, 'run-abc')
   assert.equal(st.generation, 0)
   assert.deepEqual(Object.keys(st.slots), ['sibling1', 'sibling2'])
