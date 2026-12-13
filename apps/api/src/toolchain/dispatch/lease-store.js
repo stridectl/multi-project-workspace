@@ -12,6 +12,15 @@ const RENEW_RENAME_BACKOFF_MS = [25, 50, 100]
 
 const iso = (ms) => (ms === null || ms === undefined ? null : new Date(ms).toISOString())
 const defaultSleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+const defaultPidAlive = (pid) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    // EPERM means the process exists but belongs to another user; anything else (ESRCH) is dead.
+    return error?.code === 'EPERM'
+  }
+}
 
 /**
  * Per-user state directory so the concurrency cap holds across all worktrees on a host.
@@ -45,6 +54,7 @@ export function createLeaseStore({
   observationRetentionMs = DEFAULT_OBSERVATION_RETENTION_MS,
   hostname = os.hostname(),
   pid = process.pid,
+  pidAlive = defaultPidAlive,
   sleepSync = defaultSleepSync
 } = {}) {
   if (!stateDir || typeof stateDir !== 'string') throw new TypeError('createLeaseStore: stateDir is required')
@@ -82,6 +92,27 @@ export function createLeaseStore({
   // Expired record, or an unparseable file (crash between open and write) older than graceMs.
   const isStale = (read, nowMs) =>
     read.record ? parseIsoStrict(read.record.expiresAt) <= nowMs : nowMs > read.mtimeMs + graceMs
+
+  /**
+   * SWARM-DISPATCH-RULES-HARDENING-001 rule 4 — a `running` run record owned by a
+   * process that no longer exists is reapable immediately, regardless of how much
+   * of its lease TTL remains. This is the SIGKILL path: the executor cannot run a
+   * finalizer after SIGKILL, so the record must not squat the idempotency key until
+   * `leaseExpiry`. Only records from this host are checked; a foreign host's pid is
+   * meaningless locally.
+   */
+  const isDeadRunningRun = (record, nowMs) => {
+    if (!record || record.kind !== 'run' || record.status !== 'running') return false
+    if (record.hostname !== hostname) return false
+    const runPid = Number(record.pid)
+    if (!Number.isSafeInteger(runPid) || runPid <= 0) return false
+    // A record that has not yet expired could still be mid-acquire; only reap once
+    // the writer had a chance to start the process (grace window).
+    if (nowMs < parseIsoStrict(record.acquiredAt)) return false
+    return !pidAlive(runPid)
+  }
+
+  const isReapable = (read, nowMs) => isStale(read, nowMs) || isDeadRunningRun(read.record, nowMs)
 
   function createExclusive(file, record) {
     ensureDir(path.dirname(file))
@@ -137,7 +168,7 @@ export function createLeaseStore({
       throw error
     }
     const read = readFile(claimed)
-    if (!read.missing && !isStale(read, now())) {
+    if (!read.missing && !isReapable(read, now())) {
       if (!readFile(file).missing) { safeUnlink(claimed); return 'renewal_won' }
       try {
         fs.renameSync(claimed, file)
@@ -263,7 +294,7 @@ export function createLeaseStore({
       const cur = readFile(file)
       if (cur.missing) continue
       const nowMs = now()
-      const stale = isStale(cur, nowMs)
+      const stale = isReapable(cur, nowMs)
       if (!cur.record) {
         if (stale) { reapFile(file); continue }
         return { ok: false, outcome: 'await_in_flight', reason: `await_in_flight:${idempotencyKey}`, nextEligibleAt: iso(cur.mtimeMs + graceMs) }
@@ -336,12 +367,36 @@ export function createLeaseStore({
     return out
   }
 
-  function recordObservation({ scope, target, kind, retryAfterMs }) {
+  /**
+   * SWARM-DISPATCH-RULES-HARDENING-001 rule 2 — evidence integrity.
+   *
+   * An observation is only accepted when it cites the probe that produced it:
+   * `probe: { scope, target, pool }`. The probe scope must equal the stamped scope
+   * and the probe target must equal the stamped target, so a provider-level probe
+   * can never be stamped as model health. Model observations additionally require
+   * the quota pool the probe ran against. Fail closed with a thrown error; callers
+   * must not swallow it.
+   */
+  function recordObservation({ scope, target, kind, retryAfterMs, probe }) {
+    if (!probe || typeof probe !== 'object' || Array.isArray(probe)) {
+      throw new Error('observation_probe_required')
+    }
+    if (String(probe.scope || '') !== String(scope || '')) {
+      throw new Error(`observation_probe_scope_mismatch:${probe.scope ?? 'missing'}!=${scope ?? 'missing'}`)
+    }
+    if (probe.target === undefined || probe.target === null || String(probe.target) !== String(target)) {
+      throw new Error(`observation_probe_target_mismatch:${probe.target ?? 'missing'}!=${target ?? 'missing'}`)
+    }
+    const pool = typeof probe.pool === 'string' && probe.pool.trim() ? probe.pool.trim() : null
+    if (scope === 'model' && !pool) {
+      throw new Error('observation_probe_pool_required:model')
+    }
     const nowMs = now()
     const prior = readObservations().filter((o) => o.scope === scope && String(o.target) === String(target))
     let run = 0
     for (let i = prior.length - 1; i >= 0 && prior[i].kind !== 'ok'; i--) run++
     const record = { scope, target: String(target), kind, observedAt: iso(nowMs), consecutive: run + 1 }
+    if (pool) record.pool = pool
     if (typeof retryAfterMs === 'number') record.retryAfterMs = retryAfterMs
     const file = path.join(dirs.obs, `${String(nowMs).padStart(15, '0')}-${randomUUID()}.json`)
     createExclusive(file, record)
@@ -360,6 +415,8 @@ export function createLeaseStore({
     for (const name of listJson(dirs.run)) {
       const r = readFile(path.join(dirs.run, name))
       if (!r.record) continue
+      // A dead-pid running record is not in flight even before its lease expires.
+      if (isDeadRunningRun(r.record, nowMs)) continue
       if (r.record.status !== 'running' && isStale(r, nowMs)) continue
       inFlight.push({
         idempotencyKey: r.record.key,
@@ -383,7 +440,7 @@ export function createLeaseStore({
         const file = path.join(dir, name)
         if (name.endsWith('.json')) {
           const read = readFile(file)
-          if (read.missing || !isStale(read, nowMs)) continue
+          if (read.missing || !isReapable(read, nowMs)) continue
           const res = reapFile(file)
           if (res === 'reaped') stats.reaped++
           else if (res === 'restored') stats.restored++
