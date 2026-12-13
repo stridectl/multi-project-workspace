@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { evaluateSwarmReadiness, collectSwarmReadiness, READINESS_SCHEMA } from '../../../../scripts/swarm-readiness.mjs'
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runDispatch } from '../../src/toolchain/dispatch/dispatch-executor.js'
@@ -85,6 +85,9 @@ test('OpenCode headless readiness treats explicit --model dispatch as strict wit
   const tempDir = mkdtempSync(join(tmpdir(), 'readiness-opencode-isolated-'))
   const registryPath = join(tempDir, 'swarm-sessions.json')
   writeFileSync(registryPath, JSON.stringify({ sessions: [], quotaObservations: [] }))
+  const opencodeBinDir = join(tempDir, '.opencode', 'bin')
+  mkdirSync(opencodeBinDir, { recursive: true })
+  writeFileSync(join(opencodeBinDir, 'opencode'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
   const report = collectSwarmReadiness({
     task: { taskId: 'OPENCODE-HEADLESS-EVAL', pinned: {
       cli: 'opencode', provider: 'opencode', model: 'opencode/beam-free', quotaPool: 'opencode-console-opencode'
@@ -219,7 +222,7 @@ test('dispatch executor emits model/provider scopes accepted by assessAvailabili
   const telemetry = { freeMemoryMb: 2048, loadAvg1: 0.1, cpuCount: 2, platform: 'linux' }
   const plan = {
     schemaVersion: 'v1.1', idempotencyKey: 'readiness-observation-test', compositeKey: 'test:session-1',
-    sessionId: 'session-1', action: 'reuse_session', cli: 'agy', model: 'test-model', provider: 'test-provider',
+    sessionId: 'session-1', action: 'reuse_session', cli: 'agy', model: 'test-model', provider: 'test-provider', quotaPool: 'test-pool',
     prompt: 'isolated test prompt', cwd: tmpdir(), cliArtifactBoundary: { mergeNativeArtifacts: false }
   }
   const spawnFor = (stderrText, exitCode) => () => ({
@@ -239,8 +242,8 @@ test('dispatch executor emits model/provider scopes accepted by assessAvailabili
       const store = createLeaseStore({ stateDir, now: () => clockMs })
       if (scenario.name === 'success') {
         clockMs = nowMs - 1000
-        store.recordObservation({ scope: 'model', target: 'test-model', kind: 'rate_limited' })
-        store.recordObservation({ scope: 'provider', target: 'test-provider', kind: 'rate_limited' })
+        store.recordObservation({ scope: 'model', target: 'test-model', kind: 'rate_limited', probe: { scope: 'model', target: 'test-model', pool: 'test-pool' } })
+        store.recordObservation({ scope: 'provider', target: 'test-provider', kind: 'rate_limited', probe: { scope: 'provider', target: 'test-provider' } })
         clockMs = nowMs
       }
       const result = await runDispatch({
@@ -270,8 +273,8 @@ test('readiness consumes fresh exact-target lease-store model and provider obser
     const nowMs = Date.parse('2026-12-02T12:00:00.000Z')
     const stateDir = join(dir, 'dispatch-state')
     const store = createLeaseStore({ stateDir, now: () => nowMs })
-    store.recordObservation({ scope: 'model', target: 'test-model', kind: 'ok' })
-    store.recordObservation({ scope: 'provider', target: 'test-provider', kind: 'ok' })
+    store.recordObservation({ scope: 'model', target: 'test-model', kind: 'ok', probe: { scope: 'model', target: 'test-model', pool: 'test-pool' } })
+    store.recordObservation({ scope: 'provider', target: 'test-provider', kind: 'ok', probe: { scope: 'provider', target: 'test-provider' } })
 
     const report = collectSwarmReadiness({
       task: { taskId: 'LEASE-STORE-HEALTHY', pinned: { cli: 'test-cli', provider: 'test-provider', model: 'test-model', quotaPool: 'test-pool' } },
