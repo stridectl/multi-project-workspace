@@ -16,7 +16,7 @@
  */
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { safeGitArgs } from '../apps/api/src/gitSafe.js'
 import { statePaths } from '../scripts/swarm-state-paths.mjs'
@@ -32,6 +32,7 @@ import { readCases, writeCase } from '../apps/api/src/toolchain/dispatch/case-re
 import { defaultDiscoveryDir, readDiscoveries, writeDiscovery } from '../apps/api/src/toolchain/dispatch/discovery-registry.js'
 import { isReconcilable } from '../apps/api/src/toolchain/dispatch/cas-state.js'
 import { appendLifecycleTransition } from '../apps/api/src/toolchain/dispatch/lifecycle-audit.js'
+import { planEvidenceSupersession, applyEvidenceSupersession } from '../apps/api/src/toolchain/dispatch/evidence-supersession.js'
 
 function auditDuplicate(auditDir, event) {
   if (!auditDir) return
@@ -40,8 +41,29 @@ function auditDuplicate(auditDir, event) {
   } catch { /* telemetry is best-effort; discovery results are unchanged */ }
 }
 
-export function computeEvidenceFingerprint({ source = 'unknown', summary = '', headSha = '' } = {}) {
-  return createHash('sha256').update(`${source}|${headSha}|${String(summary).trim()}`).digest('hex').slice(0, 16)
+export function computeEvidenceFingerprint({
+  source = 'unknown',
+  summary = '',
+  headSha = '',
+  discoveryKey = '',
+  repository = '',
+  worktree = '',
+  laneId = ''
+} = {}) {
+  const hash = createHash('sha256')
+    .update([source, headSha, String(summary).trim(), discoveryKey, repository, worktree, laneId].join('|'))
+    .digest('hex')
+    .slice(0, 16)
+  return {
+    version: 2,
+    hash,
+    source,
+    headSha,
+    discoveryKey: discoveryKey || null,
+    repository: repository || null,
+    worktree: worktree || null,
+    laneId: laneId || null
+  }
 }
 
 // `git grep TODO|FIXME` also matches identifiers and enum values. Only surface
@@ -222,6 +244,25 @@ export function safeGit(repoDir, args, { exec = execFileSync } = {}) {
     }).trim()
   } catch {
     return ''
+  }
+}
+
+/**
+ * Return stable shared-repository identity plus the actual checkout identity.
+ * Linked worktrees share --git-common-dir but have distinct --show-toplevel paths.
+ */
+export function resolveGitEvidenceIdentity(root, { exec = execFileSync } = {}) {
+  const commonGitDir = safeGit(root, ['rev-parse', '--path-format=absolute', '--git-common-dir'], { exec })
+  const worktreeRoot = safeGit(root, ['rev-parse', '--show-toplevel'], { exec })
+  // Standard non-bare repositories keep shared metadata in <repository>/.git.
+  // Use that parent as the stable repository root so existing primary-checkout
+  // evidence (repository === worktree === root) remains compatible after upgrade.
+  const repositoryRoot = commonGitDir
+    ? (basename(commonGitDir) === '.git' ? dirname(commonGitDir) : commonGitDir)
+    : worktreeRoot
+  return {
+    repository: repositoryRoot || resolve(root),
+    worktree: worktreeRoot || resolve(root)
   }
 }
 
@@ -580,12 +621,49 @@ export function discoverCandidates({
   }
 
   const headSha = safeGit(root, ['rev-parse', '--short', 'HEAD']) || 'no-git'
-  return rankTasks(candidates).map((c) => ({
-    ...c,
-    headSha,
-    evidenceFingerprint: computeEvidenceFingerprint({ source: c.source, summary: c.summary, headSha }),
-    score: scoreTask(c)
-  }))
+  const { repository, worktree } = resolveGitEvidenceIdentity(root)
+  const laneId = process.env.SWARM_LANE_ID || basename(worktree) || 'default'
+  return rankTasks(candidates).map((c) => {
+    const discoveryKey = c.discoveryKey || c.taskId
+    const evidenceFingerprint = computeEvidenceFingerprint({
+      source: c.source,
+      summary: c.summary,
+      headSha,
+      discoveryKey,
+      repository,
+      worktree,
+      laneId
+    })
+    return {
+      ...c,
+      headSha,
+      discoveryKey,
+      laneId,
+      repository,
+      worktree,
+      evidenceFingerprint,
+      fingerprint: evidenceFingerprint.hash,
+      evidence: {
+        ...(c.evidence && typeof c.evidence === 'object' ? c.evidence : {}),
+        discoveryKey,
+        fingerprint: evidenceFingerprint,
+        headSha,
+        summary: c.summary,
+        repository,
+        worktree,
+        laneId,
+        capturedAt: new Date().toISOString()
+      },
+      provenance: {
+        ...(c.provenance && typeof c.provenance === 'object' ? c.provenance : {}),
+        discoveryKey,
+        laneId,
+        repository,
+        worktree
+      },
+      score: scoreTask(c)
+    }
+  })
 }
 
 /**
@@ -595,6 +673,7 @@ export function discoverCandidates({
 export function reconcileStaleDiscoveredTasks(queueDir, candidates, { apply = false } = {}) {
   if (!queueDir || !existsSync(queueDir)) return { expiredCount: 0, expired: [] }
   const liveIds = new Set((candidates || []).map((c) => c.taskId))
+  const liveKeys = new Set((candidates || []).map((c) => c.discoveryKey || c.taskId))
   const existing = readQueue(queueDir)
   const expired = []
   const archiveDir = join(queueDir, '..', 'archive')
@@ -602,15 +681,17 @@ export function reconcileStaleDiscoveredTasks(queueDir, candidates, { apply = fa
   // reviewing/publishing is left untouched (in_flight_skip), so an active item can never
   // disappear mid-window.
   for (const t of existing) {
-    if (!String(t.taskId || '').startsWith('disc-')) continue
+    const taskId = String(t.taskId || t.id || '')
+    if (!taskId.startsWith('disc-')) continue
     if (!isReconcilable(t.state)) continue
-    if (!liveIds.has(t.taskId)) {
-      expired.push(t.taskId)
+    const key = t?.evidence?.discoveryKey || t?.provenance?.discoveryKey || taskId
+    if (!liveIds.has(taskId) && !liveKeys.has(key)) {
+      expired.push(taskId)
       if (apply) {
-        const src = join(queueDir, `${t.taskId}.json`)
+        const src = join(queueDir, `${taskId}.json`)
         if (existsSync(src)) {
           mkdirSync(archiveDir, { recursive: true })
-          renameSync(src, join(archiveDir, `${t.taskId}.json`))
+          renameSync(src, join(archiveDir, `${taskId}.json`))
         }
       }
     }
@@ -621,15 +702,22 @@ export function reconcileStaleDiscoveredTasks(queueDir, candidates, { apply = fa
 export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, caseDir = null, discoveryDir = null, auditDir = null, reconcile = true } = {}) {
   const reconciled = reconcile ? reconcileStaleDiscoveredTasks(queueDir, candidates, { apply }) : { expiredCount: 0, expired: [] }
   const existing = readQueue(queueDir)
+  const supersessionPlan = planEvidenceSupersession({ liveCandidates: candidates, existingTasks: existing })
+  const supersession = applyEvidenceSupersession(queueDir, supersessionPlan, { apply, auditDir })
   const existingIds = new Set(existing.map((t) => t.taskId))
+  // #431: supersession seeds replacement tasks before the main loop runs. Treat
+  // seeded replacement IDs as already-existing so the main loop never creates a
+  // duplicate for a candidate whose taskId matches a just-seeded replacement.
+  for (const id of (supersession.seeded || [])) existingIds.add(id)
   const existingCaseIds = new Set(caseDir ? readCases(caseDir).map((c) => c.id) : [])
   const existingDiscoveryIds = new Set(discoveryDir ? readDiscoveries(discoveryDir).map((d) => d.id) : [])
+  const fpHash = (v) => (v && typeof v === 'object' ? (v.hash || v.digest || null) : v || null)
   // #210/#212: fingerprint dedupe. A candidate matching an already-tracked resting record
   // is attached to it rather than duplicated into a second contradictory task/case/discovery.
   const knownFingerprints = new Set([
-    ...existing.map((t) => t.fingerprint || t.evidenceFingerprint),
-    ...(caseDir ? readCases(caseDir).map((c) => c.fingerprint || c.evidenceFingerprint) : []),
-    ...(discoveryDir ? readDiscoveries(discoveryDir).map((d) => d.fingerprint || d.evidenceFingerprint) : [])
+    ...existing.map((t) => fpHash(t.fingerprint || t.evidenceFingerprint)),
+    ...(caseDir ? readCases(caseDir).map((c) => fpHash(c.fingerprint || c.evidenceFingerprint)) : []),
+    ...(discoveryDir ? readDiscoveries(discoveryDir).map((d) => fpHash(d.fingerprint || d.evidenceFingerprint)) : [])
   ].filter(Boolean))
   const created = []
   const cases = []
@@ -637,7 +725,7 @@ export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, cas
   const skipped = []
 
   for (const c of candidates) {
-    const fp = c.fingerprint || c.evidenceFingerprint
+    const fp = fpHash(c.fingerprint || c.evidenceFingerprint)
     if (fp && knownFingerprints.has(fp)) {
       skipped.push(`${c.taskId}:duplicate_fingerprint`)
       auditDuplicate(auditDir, {
@@ -647,6 +735,11 @@ export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, cas
         taskId: c.taskId ?? null
       })
       continue
+    }
+    // Guard: zero-option seeds must never be emitted as queue tasks.
+    if (c.source === 'seed' && (!Array.isArray(c.options) || c.options.length === 0) && c.kind !== 'discovery') {
+      c.kind = 'discovery'
+      c.state = 'open_discovery'
     }
     if (c.kind === 'discovery') {
       if (existingDiscoveryIds.has(c.taskId)) {
@@ -669,13 +762,23 @@ export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, cas
           objective: c.objective,
           goal: c.goal,
           reason: c.reason,
-          evidence: c.evidence,
+          evidence: {
+            ...(c.evidence && typeof c.evidence === 'object' ? c.evidence : (c.evidence !== undefined ? { value: c.evidence } : {})),
+            ...(c.evidenceFingerprint ? { fingerprint: c.evidenceFingerprint } : {}),
+            ...(c.discoveryKey ? { discoveryKey: c.discoveryKey } : {})
+          },
           evidenceRefs: c.evidenceRefs,
           acceptanceCriteria: c.acceptanceCriteria,
           constraints: c.constraints,
           assumptions: c.assumptions,
           scope: c.scope,
-          provenance: c.provenance
+          provenance: {
+            ...(c.provenance && typeof c.provenance === 'object' ? c.provenance : {}),
+            ...(c.discoveryKey ? { discoveryKey: c.discoveryKey } : {}),
+            ...(c.laneId ? { laneId: c.laneId } : {}),
+            ...(c.repository ? { repository: c.repository } : {}),
+            ...(c.worktree ? { worktree: c.worktree } : {})
+          }
         })
       }
       discoveries.push(c.taskId)
@@ -731,13 +834,23 @@ export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, cas
         goal: c.goal,
         reason: c.reason,
         intent: c.intent,
-        evidence: c.evidence,
+        evidence: {
+          ...(c.evidence && typeof c.evidence === 'object' ? c.evidence : (c.evidence !== undefined ? { value: c.evidence } : {})),
+          ...(c.evidenceFingerprint ? { fingerprint: c.evidenceFingerprint } : {}),
+          ...(c.discoveryKey ? { discoveryKey: c.discoveryKey } : {})
+        },
         evidenceRefs: c.evidenceRefs,
         acceptanceCriteria: c.acceptanceCriteria,
         constraints: c.constraints,
         assumptions: c.assumptions,
         scope: c.scope,
-        provenance: c.provenance
+        provenance: {
+          ...(c.provenance && typeof c.provenance === 'object' ? c.provenance : {}),
+          ...(c.discoveryKey ? { discoveryKey: c.discoveryKey } : {}),
+          ...(c.laneId ? { laneId: c.laneId } : {}),
+          ...(c.repository ? { repository: c.repository } : {}),
+          ...(c.worktree ? { worktree: c.worktree } : {})
+        }
       })
     }
     created.push(c.taskId)
@@ -755,6 +868,10 @@ export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, cas
     skipped,
     expiredCount: reconciled.expiredCount,
     expired: reconciled.expired,
+    supersededCount: (supersession.parked || []).length,
+    superseded: supersession.parked || [],
+    replacementSeeded: supersession.seeded || [],
+    supersessionSkipped: supersession.skipped || [],
     stats: existsSync(queueDir) ? queueStats(queueDir) : null
   }
   if (apply && auditDir) {

@@ -15,7 +15,20 @@ function formatLastTick(lastTick, err) {
 
 function formatTimer(timer, err) {
   if (err) return `error (${err})`
-  return timer?.nextRun || timer?.next_run || 'unavailable'
+  const iso = timer?.nextRun || timer?.next_run
+  if (!iso) return 'unavailable'
+  // #342: show a live countdown alongside the absolute time.
+  const ms = new Date(iso).getTime() - Date.now()
+  if (Number.isNaN(ms)) return iso
+  if (ms <= 0) return `${iso} (now)`
+  const totalSec = Math.floor(ms / 1000)
+  const h = Math.floor(totalSec / 3600)
+  const m = Math.floor((totalSec % 3600) / 60)
+  const s = totalSec % 60
+  const hms = h > 0
+    ? `${h}h ${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`
+    : `${m}m ${String(s).padStart(2, '0')}s`
+  return `${iso} (in ${hms})`
 }
 
 function formatDropbox(dropbox, err) {
@@ -246,6 +259,14 @@ export async function mountSwarmPanel(container, { client = createSwarmGuiClient
 
   await refresh()
   let unsubscribe = () => {}
+
+  // #342: 1-second countdown tick — re-renders the timer display without a network
+  // fetch. Clears itself once the target time passes (next refresh will update state).
+  let countdownInterval = setInterval(() => {
+    const iso = state.timer?.nextRun || state.timer?.next_run
+    if (iso) render()
+  }, 1000)
+
   try {
     unsubscribe = client.subscribeEvents((ev) => {
       state.lastEvent = `${ev.type} ${JSON.stringify(ev.data)}`
@@ -257,5 +278,5 @@ export async function mountSwarmPanel(container, { client = createSwarmGuiClient
     render()
   }
 
-  return { refresh, destroy: unsubscribe }
+  return { refresh, destroy: () => { clearInterval(countdownInterval); unsubscribe() } }
 }

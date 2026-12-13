@@ -343,3 +343,70 @@ test('seedOnly admission preserves optional source, summary, and options without
     rmSync(queueDir, { recursive: true, force: true })
   }
 })
+
+test('#431: syncDiscoveredToQueue does not duplicate a replacement task seeded by supersession', async () => {
+  // Reproduce the edge case: a candidate retains the same discoveryKey but a new
+  // fingerprint. Supersession seeds a deterministic replacement taskId. The candidate's
+  // taskId equals that replacement id (the scanner already emits the new stable id).
+  // Without the fix, existingIds was captured before supersession ran, so the main
+  // loop would call createTask a second time — either a duplicate or a collision error.
+  const queueDir = mkdtempSync(join(tmpdir(), 'swarm-disc-supersession-idem-'))
+  try {
+    const discoveryKey = 'disc-stale-evidence'
+    const oldFp = 'aaaa1111'
+    const newFp = 'bbbb2222'
+
+    // replacementTaskId() in evidence-supersession.js: `${safeKey}-${short}` where
+    // short = fingerprintHashValue.slice(0, 8)
+    const replacementId = `${discoveryKey}-${newFp.slice(0, 8)}`
+
+    // Seed the existing task with the old fingerprint so supersession has something to park.
+    const { writeFileSync: wfs } = await import('node:fs')
+    wfs(join(queueDir, `${discoveryKey}.json`), JSON.stringify({
+      taskId: discoveryKey,
+      state: 'queued',
+      priority: 'P2',
+      blocker: false,
+      costTier: 'daily',
+      source: 'discover',
+      discoveryKey,
+      evidenceFingerprint: { hash: oldFp, discoveryKey },
+      provenance: { discoveryKey },
+      jobs: [{ id: 'plan', type: 'plan', status: 'pending' }],
+      queue: { path: join(queueDir, `${discoveryKey}.json`), updatedAt: new Date().toISOString(), revision: 1 }
+    }), 'utf8')
+
+    // The candidate carries the new fingerprint; its taskId is already the replacement id.
+    const candidate = {
+      taskId: replacementId,
+      priority: 'P2',
+      costTier: 'daily',
+      source: 'discover',
+      discoveryKey,
+      evidenceFingerprint: { hash: newFp, discoveryKey },
+      provenance: { discoveryKey },
+      jobs: [{ id: 'plan', type: 'plan', status: 'pending' }]
+    }
+
+    const result = syncDiscoveredToQueue(queueDir, [candidate], { apply: true, reconcile: false })
+
+    const allTasks = readQueue(queueDir)
+    const replacements = allTasks.filter((t) => t.taskId === replacementId)
+
+    // Exactly one replacement task must exist — not two.
+    assert.equal(replacements.length, 1,
+      `expected exactly 1 replacement task; got ${replacements.length}. ` +
+      `createdCount=${result.createdCount} seeded=${JSON.stringify(result.replacementSeeded)} skipped=${JSON.stringify(result.skipped)}`)
+
+    // The original stale task must be parked.
+    const original = allTasks.find((t) => t.taskId === discoveryKey)
+    assert.ok(original, 'original task should still exist in parked state')
+    assert.equal(original.state, 'parked', `original task state should be parked, got ${original.state}`)
+
+    // The replacement must not appear in createdCount (it came from supersession, not the main loop).
+    assert.equal(result.createdCount, 0,
+      `main loop must not create the replacement again; createdCount=${result.createdCount}`)
+  } finally {
+    rmSync(queueDir, { recursive: true, force: true })
+  }
+})

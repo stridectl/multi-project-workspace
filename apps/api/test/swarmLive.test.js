@@ -216,6 +216,14 @@ test('GET /api/swarm/schedule/timer returns timer info', async () => {
   assert.ok(['active', 'inactive', 'unknown'].includes(body.timerState))
   assert.ok(typeof body.timerEnabled === 'boolean')
   assert.ok(!Number.isNaN(Date.parse(body.generatedAt)))
+  // #342: nextRun is the canonical field the UI reads.
+  assert.ok('nextRun' in body, 'timer response must include nextRun')
+  assert.ok(body.nextRun === null || typeof body.nextRun === 'string', 'nextRun must be null or ISO-8601 string')
+  if (body.nextRun !== null) {
+    assert.ok(!Number.isNaN(Date.parse(body.nextRun)), 'nextRun must be a valid date string when present')
+  }
+  // nextTrigger preserved for backward compatibility
+  assert.ok('nextTrigger' in body, 'timer response must include nextTrigger for backward compatibility')
 })
 
 test('GET /api/swarm/health/dropbox returns dropbox health', async () => {

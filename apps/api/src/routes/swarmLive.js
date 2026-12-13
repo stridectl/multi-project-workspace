@@ -51,7 +51,15 @@ async function getTimerInfo() {
     const timerState = result.ActiveState === 'active' ? 'active' : result.ActiveState === 'inactive' ? 'inactive' : 'unknown'
     const timerEnabled = ['enabled', 'enabled-runtime', 'linked', 'linked-runtime', 'static'].includes(result.UnitFileState)
     const nextTrigger = result.NextElapseUSecRealtime || null
-    return { timerState, timerEnabled, nextTrigger }
+    // #342: expose nextRun as the canonical field the UI reads; nextTrigger kept for
+    // backward compatibility. Convert from systemd microseconds (epoch) to ISO-8601
+    // when the value is a non-zero integer string.
+    let nextRun = null
+    const usec = parseInt(nextTrigger, 10)
+    if (!Number.isNaN(usec) && usec > 0) {
+      nextRun = new Date(Math.round(usec / 1000)).toISOString()
+    }
+    return { timerState, timerEnabled, nextTrigger, nextRun }
   } catch {
     return { timerState: 'unknown', timerEnabled: false, nextTrigger: null }
   }
