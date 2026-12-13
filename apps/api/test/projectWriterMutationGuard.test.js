@@ -18,8 +18,9 @@ test('managed task and event writes fail closed without lease and pass with curr
  try {
   // git branch --show-current returns empty in detached HEAD (e.g. GitHub Actions PR checkout).
   // Fall back to rev-parse --abbrev-ref HEAD which returns 'HEAD' in that case — still a
-  // valid non-empty anchor for this fixture. This is a test-only fallback; production code
-  // must not use 'HEAD' as a repository identity.
+  // valid non-empty anchor for this fixture. 'HEAD' is acceptable as a detached-state anchor
+  // because headCommit provides the SHA pin; production code must not treat 'HEAD' as a
+  // named-branch identity for routing or pool selection purposes.
   const branchRaw=execFileSync('git',safeGitArgs(repoRoot,['branch','--show-current']),{encoding:'utf8'}).trim()
   const branch=branchRaw||execFileSync('git',safeGitArgs(repoRoot,['rev-parse','--abbrev-ref','HEAD']),{encoding:'utf8'}).trim()
   const head=execFileSync('git',safeGitArgs(repoRoot,['rev-parse','HEAD']),{encoding:'utf8'}).trim(),bridgeBranch=execFileSync('git',['-C',bridgeRoot,'branch','--show-current'],{encoding:'utf8'}).trim(),bridgeHead=execFileSync('git',['-C',bridgeRoot,'rev-parse','HEAD'],{encoding:'utf8'}).trim()
