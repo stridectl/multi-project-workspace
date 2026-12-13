@@ -90,7 +90,10 @@ test('OpenCode headless readiness treats explicit --model dispatch as strict wit
       cli: 'opencode', provider: 'opencode', model: 'opencode/beam-free', quotaPool: 'opencode-console-opencode'
     } },
     rootDir: process.cwd(),
-    env: { ...process.env, HOME: tempDir, SWARM_STATE_DIR: tempDir, DISPATCH_STATE_DIR: join(tempDir, 'dispatch') },
+    // OPENCODE_BIN overrides binary resolution in isCliBinaryAvailable so the
+    // cli_runtime check passes without requiring opencode in PATH on CI runners.
+    // process.execPath (the Node binary) is always executable and present.
+    env: { ...process.env, HOME: tempDir, SWARM_STATE_DIR: tempDir, DISPATCH_STATE_DIR: join(tempDir, 'dispatch'), OPENCODE_BIN: process.execPath },
     registryPath,
     stateDir: join(tempDir, 'dispatch'),
     leaseStoreObservations: []
@@ -239,8 +242,8 @@ test('dispatch executor emits model/provider scopes accepted by assessAvailabili
       const store = createLeaseStore({ stateDir, now: () => clockMs })
       if (scenario.name === 'success') {
         clockMs = nowMs - 1000
-        store.recordObservation({ scope: 'model', target: 'test-model', kind: 'rate_limited' })
-        store.recordObservation({ scope: 'provider', target: 'test-provider', kind: 'rate_limited' })
+        store.recordObservation({ scope: 'model', target: 'test-model', kind: 'rate_limited', probe: { scope: 'model', target: 'test-model', pool: 'test-pool' } })
+        store.recordObservation({ scope: 'provider', target: 'test-provider', kind: 'rate_limited', probe: { scope: 'provider', target: 'test-provider', pool: 'test-pool' } })
         clockMs = nowMs
       }
       const result = await runDispatch({
@@ -270,8 +273,8 @@ test('readiness consumes fresh exact-target lease-store model and provider obser
     const nowMs = Date.parse('2026-12-02T12:00:00.000Z')
     const stateDir = join(dir, 'dispatch-state')
     const store = createLeaseStore({ stateDir, now: () => nowMs })
-    store.recordObservation({ scope: 'model', target: 'test-model', kind: 'ok' })
-    store.recordObservation({ scope: 'provider', target: 'test-provider', kind: 'ok' })
+    store.recordObservation({ scope: 'model', target: 'test-model', kind: 'ok', probe: { scope: 'model', target: 'test-model', pool: 'test-pool' } })
+    store.recordObservation({ scope: 'provider', target: 'test-provider', kind: 'ok', probe: { scope: 'provider', target: 'test-provider', pool: 'test-pool' } })
 
     const report = collectSwarmReadiness({
       task: { taskId: 'LEASE-STORE-HEALTHY', pinned: { cli: 'test-cli', provider: 'test-provider', model: 'test-model', quotaPool: 'test-pool' } },
