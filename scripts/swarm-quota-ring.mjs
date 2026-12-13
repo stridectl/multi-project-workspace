@@ -16,10 +16,10 @@ import { buildQuotaReport } from './ai-quota.mjs'
 import { ROOT_DIR, resolveDatabasePath } from './env.mjs'
 
 export const RING_PRESETS = Object.freeze({
-  'tier1-ring': ['hermes', 'direct', 'gemini-api', 'opencode'],
+  'tier1-ring': ['hermes', 'ai-ask-cloudflare', 'gemini-api', 'opencode'],
   // W3 build needs real workspace write tools; cline runs with --yolo in build windows.
   // hermes stays at W1 so the virtual W5 guest slot falls back to a tool-capable publisher.
-  'k5-pipeline-ring': ['hermes', 'direct', 'cline', 'direct-vercel', 'guest']
+  'k5-pipeline-ring': ['hermes', 'ai-ask-cloudflare', 'cline', 'direct-vercel', 'guest']
 })
 
 export const PIPELINE_JOBS = Object.freeze([
@@ -33,10 +33,14 @@ export const PIPELINE_JOBS = Object.freeze([
 /** Default quota pool per relay sibling CLI. */
 export const DEFAULT_SIBLING_POOL = Object.freeze({
   hermes: 'nous-hermes-free',
-  direct: 'cloudflare-workers-ai',
+  'ai-ask-cloudflare': 'cloudflare-workers-ai',
   'direct-vercel': 'vercel-ai-gateway',
   'direct-graphn': 'graphn-ai',
   'gemini-api': 'gemini-api-key',
+  'ai-ask-gemini': 'gemini-api-key',
+  'ai-ask-openrouter': 'opencode-console-openrouter',
+  'ai-ask-groq': 'opencode-console-groq',
+  'ai-ask-nvidia': 'opencode-console-nvidia',
   opencode: 'opencode-console-opencode',
   'opencode-google': 'opencode-console-google',
   'opencode-nvidia': 'opencode-console-nvidia',
@@ -270,10 +274,14 @@ export function loadPoolBudgets({
 /** SWARM-BACKOFF-RING-001: unified all-entity roster with per-role capabilities. */
 export const ENTITY_ROSTER = Object.freeze({
   hermes: { pool: 'nous-hermes-free', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
-  direct: { pool: 'cloudflare-workers-ai', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
+  'ai-ask-cloudflare': { pool: 'cloudflare-workers-ai', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
   'direct-vercel': { pool: 'vercel-ai-gateway', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
   'direct-graphn': { pool: 'graphn-ai', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
   'gemini-api': { pool: 'gemini-api-key', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
+  'ai-ask-gemini': { pool: 'gemini-api-key', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true, fallbackOnly: true },
+  'ai-ask-openrouter': { pool: 'opencode-console-openrouter', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true, fallbackOnly: true },
+  'ai-ask-groq': { pool: 'opencode-console-groq', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true, fallbackOnly: true },
+  'ai-ask-nvidia': { pool: 'opencode-console-nvidia', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true, fallbackOnly: true },
   cline: { pool: 'cline-free', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
   vibe: { pool: 'mistral-vibe', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
   codex: { pool: 'codex-exec', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
@@ -467,6 +475,7 @@ export function selectSlot({
   const seenPools = new Set()
   for (const sibling of orderedRing) {
     if (!capableSet.has(sibling)) continue
+    if (ENTITY_ROSTER[sibling]?.fallbackOnly === true) continue
     const pool = poolForSibling(sibling)
     if (hasOtherAvailablePool && pool === lastPool) continue
     if (pool && seenPools.has(pool)) continue

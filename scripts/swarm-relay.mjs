@@ -70,7 +70,7 @@ import { quarantineDirtyWorktree } from '../apps/api/src/toolchain/dispatch/work
 import { readWorkItem, writeWorkItem } from '../apps/api/src/toolchain/dispatch/work-item-registry.js'
 
 export const RELAY_MODES = ['discover', 'fix', 'pipeline', 'case-solve', 'build', 'review', 'publish']
-export const DEFAULT_SIBLINGS = ['hermes', 'direct']
+export const DEFAULT_SIBLINGS = Object.freeze(resolveRing(null, 'tier1-ring'))
 export const DEFAULT_WINDOWS = 3
 export const DEFAULT_SOFT_WINDOW_SEC = 300
 export const DEFAULT_ROUNDS = 1
@@ -145,9 +145,33 @@ fi
 exit 0
 `
 
+/**
+ * Directory Git actually reads hooks from. Linked worktrees keep `.git` as a
+ * file and share hooks through the common git dir, so joining `<repo>/.git/hooks`
+ * both fails with ENOTDIR and would never be executed.
+ */
+function resolveHooksDir(repoDir) {
+  try {
+    const res = spawnSync('git', safeGitArgs(repoDir, ['rev-parse', '--path-format=absolute', '--git-common-dir']), { encoding: 'utf8' })
+    const commonDir = res.status === 0 ? String(res.stdout || '').trim() : ''
+    if (commonDir) return join(commonDir, 'hooks')
+  } catch { /* fall back to the literal checkout layout */ }
+  return join(resolve(repoDir), '.git', 'hooks')
+}
+
+/** Compatibility export for callers that need Git's effective hooks directory. */
+export function resolveGitHooksDir(repoDir) {
+  return resolveHooksDir(repoDir)
+}
+
+/** Only remove hooks this module wrote; never delete an operator's existing hook. */
+function isRelayHook(hookPath) {
+  try { return readFileSync(hookPath, 'utf8') === FORBID_COMMIT_HOOK } catch { return false }
+}
+
 /** Install the W1..W4 forbid-commit hooks only where no hook already exists. */
 export function installForbidCommitHook(repoDir) {
-  const hooksDir = join(resolve(repoDir), '.git', 'hooks')
+  const hooksDir = resolveHooksDir(repoDir)
   if (!existsSync(hooksDir)) mkdirSync(hooksDir, { recursive: true, mode: 0o700 })
   let installed = false
   for (const name of ['pre-commit', 'pre-push']) {
@@ -160,12 +184,14 @@ export function installForbidCommitHook(repoDir) {
   return installed
 }
 
-/** Idempotent cleanup: missing hooks and missing .git/hooks are both fine. */
+/** Idempotent cleanup: missing hooks and missing git dirs are both fine. */
 export function removeForbidCommitHook(repoDir) {
-  const hooksDir = join(resolve(repoDir), '.git', 'hooks')
+  const hooksDir = resolveHooksDir(repoDir)
   if (!existsSync(hooksDir)) return
   for (const name of ['pre-commit', 'pre-push']) {
-    rmSync(join(hooksDir, name), { force: true })
+    const hookPath = join(hooksDir, name)
+    // Shared common-dir hooks may belong to the operator; remove only our bytes.
+    if (isRelayHook(hookPath)) rmSync(hookPath, { force: true })
   }
 }
 
@@ -811,7 +837,7 @@ export const OPENCODE_POOL_FALLBACK_MODELS = Object.freeze({
 })
 
 // All 6 opencode pools have distinct daily quotas and share the same opencode CLI,
-// so the same resumeSessionId can be reused across pools before failing over to hermes/direct.
+// so the same resumeSessionId can be reused across pools before failing over to hermes/ai-ask-cloudflare.
 export const OPENCODE_POOL_PRIMARY_MODELS = Object.freeze({
   'opencode-console-opencode': 'opencode/deepseek-v4.1-flash-free',
   'opencode-console-groq': 'console-groq/openai/gpt-oss-120b',
@@ -863,9 +889,13 @@ export const NEXT_FREE_MODEL_FALLBACK_SUPPORTED = Object.freeze({
   'cline': false,
   'vibe': false,
   'mistral-vibe': false,
-  'direct': false,
+  'ai-ask-cloudflare': false,
   'direct-vercel': false,
   'direct-graphn': false,
+  'ai-ask-gemini': false,
+  'ai-ask-openrouter': false,
+  'ai-ask-groq': false,
+  'ai-ask-nvidia': false,
   'local': false,
   'colab': false,
   'kaggle': false,
@@ -897,7 +927,8 @@ export function buildSiblingCommand(sibling, { prompt, model = null, cwd = null,
   else if (sibling === 'hermes') base = ['hermes', '-z']
   else if (sibling === 'kilo') base = ['kilo', 'run']
   else if (sibling === 'opencode') base = ['opencode', 'run', '--standalone', ...(!model ? ['--model', 'opencode/deepseek-v4.1-flash-free'] : []), ...(usageJson ? ['--format', 'json'] : []), ...(resumeSessionId ? ['-s', String(resumeSessionId)] : [])]
-  else if (sibling === 'direct') base = [process.execPath, resolve(new URL('./swarm-direct.mjs', import.meta.url).pathname), '--provider', 'cloudflare', '--prompt']
+  else if (sibling === 'ai-ask-cloudflare') base = [process.execPath, resolve(new URL('./swarm-direct.mjs', import.meta.url).pathname), '--provider', 'ai-ask-cloudflare', '--prompt']
+  else if (['ai-ask-gemini', 'ai-ask-openrouter', 'ai-ask-groq', 'ai-ask-nvidia'].includes(sibling)) base = [process.execPath, resolve(new URL('./swarm-direct.mjs', import.meta.url).pathname), '--provider', sibling, '--prompt']
   else if (sibling === 'direct-graphn') base = [process.execPath, resolve(new URL('./swarm-direct.mjs', import.meta.url).pathname), '--provider', 'graphn', '--prompt']
   else if (sibling === 'direct-vercel') base = [process.execPath, resolve(new URL('./swarm-direct.mjs', import.meta.url).pathname), '--provider', 'vercel', '--prompt']
   else if (sibling === 'local') base = [process.execPath, resolve(new URL('./local-llama-cli.mjs', import.meta.url).pathname), '--model', '1.5b', '--prompt']
@@ -1194,13 +1225,13 @@ Graceful, quota-aware multi-sibling relay with round-robin parent promotion.
 No routine hard kill: a window is a cooperative budget; only --stall-kill-sec interrupts.
 
       --mode <discover|fix>      Relay intent (default: discover)
-      --siblings <csv>           Sibling CLIs to alternate (default: hermes,direct)
-      --preset <name>            Roster preset (tier1-ring = hermes,direct,gemini-api,opencode)
+      --siblings <csv>           Sibling CLIs to alternate (default: ${DEFAULT_SIBLINGS.join(',')})
+      --preset <name>            Roster preset (tier1-ring = ${DEFAULT_SIBLINGS.join(',')})
       --windows <n>              Windows per round (default: 3)
       --rounds <n|continuous>    Rounds to run (default: 1)
       --window-sec <n>           Cooperative window budget in seconds (default: 300)
       --soft-window-sec <n>      Alias for --window-sec
-      --model-map <csv|json>     Per-sibling model, e.g. hermes=model,direct=model
+      --model-map <csv|json>     Per-sibling model, e.g. hermes=model,opencode=model
       --allow-conserve           Deprecated compatibility flag (no scheduling effect)
       --max-conserve-windows <n> Deprecated compatibility flag (no scheduling effect)
       --stall-kill-sec <n>       Opt-in runaway kill in seconds (default 0 = disabled)
@@ -1675,7 +1706,7 @@ export async function runRelay(argv) {
 
     const exitCode = typeof res.status === 'number' ? res.status : null
     const findingsPath = assignment.findingsPath || assignment.reportPath || null
-    // #207: read-only siblings (cline/vibe/codex/direct) often cannot write the findings
+    // #207: read-only siblings (cline/vibe/codex/ai-ask-cloudflare) often cannot write the findings
     // file themselves. If they exited 0 without writing it, persist their captured stdout
     // as a normalized artifact. Blank stdout stays fail-closed (never a fake finding).
     let findingsWritten = Boolean(findingsPath && existsSync(findingsPath))

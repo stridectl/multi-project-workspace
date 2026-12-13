@@ -224,7 +224,7 @@ function runRelayProbe(t, { legacy = true, siblings = 'direct, opencode', overri
   const probe = join(fakeMpw, 'scripts', 'swarm-relay.mjs')
   writeFileSync(probe, "process.stdout.write(JSON.stringify({ opencode: process.env.OPENCODE_BIN || null, path: process.env.PATH, args: process.argv.slice(2) }) + '\\n')\n")
   if (legacy) f.bin('home/.opencode/bin/opencode')
-  const env = { ...process.env, HOME: f.home, MPW_DIR: fakeMpw, SWARM_STATE_DIR: join(f.root, 'state'), PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(':') }
+  const env = { ...process.env, HOME: f.home, MPW_DIR: fakeMpw, SWARM_STATE_DIR: join(f.root, 'state'), SWARM_STATE_LAYOUT: 'legacy', SWARM_MIGRATION_GENERATION: '1', PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(':') }
   delete env.OPENCODE_BIN
   if (override !== undefined) env.OPENCODE_BIN = override
   const result = spawnSync('/bin/bash', [swarmCli, 'relay', '--dry-run', '--siblings', siblings], {
@@ -248,7 +248,7 @@ test('tier1-ring preset triggers scoped OpenCode resolution', (t) => {
   mkdirSync(join(fakeMpw, 'scripts'), { recursive: true })
   writeFileSync(join(fakeMpw, 'scripts', 'swarm-relay.mjs'), "process.stdout.write(process.env.OPENCODE_BIN || '')\n")
   const legacy = f.bin('home/.opencode/bin/opencode')
-  const env = { ...process.env, HOME: f.home, MPW_DIR: fakeMpw, SWARM_STATE_DIR: join(f.root, 'state'), PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(':') }
+  const env = { ...process.env, HOME: f.home, MPW_DIR: fakeMpw, SWARM_STATE_DIR: join(f.root, 'state'), SWARM_STATE_LAYOUT: 'legacy', SWARM_MIGRATION_GENERATION: '1', PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(':') }
   delete env.OPENCODE_BIN
   const result = spawnSync('/bin/bash', [swarmCli, 'relay', '--dry-run', '--preset', 'tier1-ring'], { cwd: f.root, env, encoding: 'utf8', timeout: 5000 })
   assert.equal(result.status, 0, result.stderr)

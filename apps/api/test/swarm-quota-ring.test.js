@@ -34,11 +34,11 @@ test('loadPoolBudgets admits all available pools and excludes only provider-exha
 })
 
 test('selectSlot substitutes the next admitted sibling when the preferred one is excluded', () => {
-  const ring = ['hermes', 'direct', 'gemini-api', 'opencode']
+  const ring = ['hermes', 'ai-ask-cloudflare', 'gemini-api', 'opencode']
   const weekly = loadPoolBudgets({ countCalls: () => 0, quota: { 'nous-hermes-free': { weeklyRemainingPct: 0 } } })
   const picked = selectSlot({ ring, windowIndex: 0, budgets: weekly })
   assert.equal(picked.admitted, true)
-  assert.equal(picked.sibling, 'direct')
+  assert.equal(picked.sibling, 'ai-ask-cloudflare')
   assert.equal(picked.substitutedFor, 'hermes')
   assert.equal(picked.reason, 'substitute_for:hermes')
 
@@ -50,8 +50,11 @@ test('selectSlot substitutes the next admitted sibling when the preferred one is
   assert.equal(capped.sibling, 'hermes')
   assert.equal(capped.substitutedFor, null)
 
-  assert.equal(poolForSibling('direct'), 'cloudflare-workers-ai')
+  assert.equal(poolForSibling('ai-ask-cloudflare'), 'cloudflare-workers-ai')
   assert.equal(poolForSibling('gemini-api'), 'gemini-api-key')
+  assert.equal(poolForSibling('ai-ask-openrouter'), 'opencode-console-openrouter')
+  assert.equal(poolForSibling('ai-ask-groq'), 'opencode-console-groq')
+  assert.equal(poolForSibling('ai-ask-nvidia'), 'opencode-console-nvidia')
   assert.equal(poolForSibling('opencode'), 'opencode-console-opencode')
   assert.equal(poolForSibling('agy'), 'agy-gemini')
   assert.equal(poolForSibling('copilot'), 'github-copilot')
@@ -143,7 +146,7 @@ test('former monthly and operator 5h caps do not block an otherwise available po
 })
 
 test('resolveRing applies the tier1-ring preset and rejects unknown presets', () => {
-  assert.deepEqual(resolveRing(null, 'tier1-ring'), ['hermes', 'direct', 'gemini-api', 'opencode'])
+  assert.deepEqual(resolveRing(null, 'tier1-ring'), ['hermes', 'ai-ask-cloudflare', 'gemini-api', 'opencode'])
   assert.throws(() => resolveRing(null, 'nope'), /unknown_ring_preset/)
   const plan = buildRelayPlan({ preset: 'tier1-ring', windows: 4, reportDir: '/tmp/relay-preset' })
   assert.equal(plan.siblings.length, 4)
@@ -152,7 +155,7 @@ test('resolveRing applies the tier1-ring preset and rejects unknown presets', ()
 })
 
 test('k5-pipeline-ring rotates stages and admits guest pools through ordinary round-robin turns', () => {
-  assert.deepEqual(resolveRing(null, 'k5-pipeline-ring'), ['hermes', 'direct', 'cline', 'direct-vercel', 'guest'])
+  assert.deepEqual(resolveRing(null, 'k5-pipeline-ring'), ['hermes', 'ai-ask-cloudflare', 'cline', 'direct-vercel', 'guest'])
   const plan = buildRelayPlan({ preset: 'k5-pipeline-ring', rounds: 6, reportDir: '/tmp/relay-k5' })
   assert.equal(plan.mode, 'pipeline')
   assert.equal(plan.windows, 5)
@@ -164,7 +167,7 @@ test('k5-pipeline-ring rotates stages and admits guest pools through ordinary ro
     plan.assignments.slice(0, 5).map((a) => ({ job: a.job, sibling: a.sibling, pool: a.pool })),
     [
       { job: 'discover', sibling: 'hermes', pool: 'nous-hermes-free' },
-      { job: 'case-solve', sibling: 'direct', pool: 'cloudflare-workers-ai' },
+      { job: 'case-solve', sibling: 'ai-ask-cloudflare', pool: 'cloudflare-workers-ai' },
       { job: 'build', sibling: 'cline', pool: 'cline-free' },
       { job: 'review', sibling: 'direct-vercel', pool: 'vercel-ai-gateway' },
       { job: 'publish', sibling: 'copilot', pool: 'github-copilot' }
@@ -198,7 +201,7 @@ test('k5-pipeline-ring rotates stages and admits guest pools through ordinary ro
 })
 
 test('guestFallbackCandidates rotates the complete available pool ring', () => {
-  const list = ['hermes', 'direct', 'gemini-api', 'direct-vercel', 'guest']
+  const list = ['hermes', 'ai-ask-cloudflare', 'gemini-api', 'direct-vercel', 'guest']
   // Round 1, no conserve: first live roster sibling in ring order after `guest`.
   assert.equal(guestFallbackCandidates({ list, round: 1 })[0], 'copilot')
   // No cadence tiers: Copilot and AGY are available roster participants, not reserved rounds.
@@ -359,7 +362,7 @@ test('round-robin availability admission stays deterministic while gemini-api mo
 
 // SWARM-BACKOFF-RING-001 — unified roster, per-role capability, exponential backoff.
 test('SWARM-BACKOFF-RING-001 unified roster and build capability filtering', () => {
-  for (const e of ['hermes', 'direct', 'direct-vercel', 'gemini-api', 'cline', 'vibe', 'codex', 'opencode', 'opencode-vercel', 'opencode-google', 'opencode-nvidia', 'opencode-openrouter', 'opencode-groq', 'agy', 'agy-argon', 'agy-claude-gpt', 'copilot', 'local', 'colab', 'kaggle']) {
+  for (const e of ['hermes', 'ai-ask-cloudflare', 'direct-vercel', 'gemini-api', 'cline', 'vibe', 'codex', 'opencode', 'opencode-vercel', 'opencode-google', 'opencode-nvidia', 'opencode-openrouter', 'opencode-groq', 'agy', 'agy-argon', 'agy-claude-gpt', 'copilot', 'local', 'colab', 'kaggle']) {
     assert.ok(ALL_ENTITIES.includes(e), `${e} missing roster`)
   }
   // #317 audit: opencode-vercel has its own dedicated rotation pool (was
@@ -415,6 +418,22 @@ test('direct-graphn is a registered roster entity with its own uncapped graphn-a
 // roster/rotation pool has a POOL_POLICY entry, and the monthly-quota pools
 // Provider window metadata is no longer used as a scheduler tier.
 // instead of assuming daily/weekly semantics. Guards against silent drift.
+test('ai-ask provider routes are fallback-only and retain distinct OpenRouter, Groq and NVIDIA pools', () => {
+  assert.equal(ENTITY_ROSTER['ai-ask-openrouter'].pool, 'opencode-console-openrouter')
+  assert.equal(ENTITY_ROSTER['ai-ask-groq'].pool, 'opencode-console-groq')
+  assert.equal(ENTITY_ROSTER['ai-ask-nvidia'].pool, 'opencode-console-nvidia')
+  assert.ok(['ai-ask-openrouter', 'ai-ask-groq', 'ai-ask-nvidia'].every((name) => ENTITY_ROSTER[name].fallbackOnly))
+  const candidates = guestFallbackCandidates({ list: ['hermes', 'ai-ask-cloudflare', 'gemini-api'], round: 1 })
+  for (const name of ['ai-ask-openrouter', 'ai-ask-groq', 'ai-ask-nvidia', 'ai-ask-gemini']) assert.ok(candidates.includes(name))
+  const primaryOnly = selectSlot({ ring: ['ai-ask-openrouter', 'ai-ask-cloudflare'], budgets: loadPoolBudgets({ countCalls: () => 0 }) })
+  assert.equal(primaryOnly.sibling, 'ai-ask-cloudflare', 'fallback-only lane must not preempt a primary roster lane')
+  assert.equal(ENTITY_ROSTER['ai-ask-cloudflare'].pool, 'cloudflare-workers-ai')
+  assert.equal(ENTITY_ROSTER['ai-ask-gemini'].pool, 'gemini-api-key')
+  assert.equal(ENTITY_ROSTER['ai-ask-gemini'].fallbackOnly, true)
+  assert.equal(ENTITY_ROSTER['gemini-api'].pool, 'gemini-api-key')
+  assert.deepEqual(resolveRing(null, 'tier1-ring'), ['hermes', 'ai-ask-cloudflare', 'gemini-api', 'opencode'])
+})
+
 test('pool registry is internally consistent: roster <-> DEFAULT_SIBLING_POOL <-> POOL_POLICY', () => {
   for (const [sibling, entry] of Object.entries(ENTITY_ROSTER)) {
     assert.ok(entry.pool, `roster sibling ${sibling} has no pool`)

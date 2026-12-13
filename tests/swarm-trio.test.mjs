@@ -114,7 +114,7 @@ describe('swarm-trio.mjs / trio-workflow', () => {
   describe('listTrioItems', () => {
     test('returns empty counts when all stores are empty', () => {
       const res = listTrioItems(dirs);
-      assert.deepEqual(res.counts, { discoveries: 0, cases: 0, tasks: 0 });
+      assert.deepEqual(res.counts, { wishlists: 0, discoveries: 0, cases: 0, tasks: 0, todos: 0 });
       assert.deepEqual(res.discoveries, []);
       assert.deepEqual(res.cases, []);
       assert.deepEqual(res.tasks, []);

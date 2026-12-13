@@ -16,11 +16,100 @@ SWARM_WORKSPACE_ROOT="${SWARM_WORKSPACE_ROOT:-$(dirname -- "$MPW_DIR")}"
 # SWARM-PORTABLE-001: one env contract for every state path. SWARM_STATE_DIR wins so a
 # clone/container/CI runner never writes into the developer's real state tree.
 STATE_ROOT="${SWARM_STATE_DIR:-${SWARM_STATE_ROOT:-$HOME/.local/state/curl-ai-bridge}}"
+# Do not silently inherit the historical legacy/gen-1 defaults for an interactive
+# CLI invocation. The migrated live root inherits the effective systemd contract;
+# alternate roots must provide an explicit, validated mode.
+if ! printenv SWARM_STATE_LAYOUT >/dev/null 2>&1 && ! printenv SWARM_MIGRATION_GENERATION >/dev/null 2>&1; then
+  DEFAULT_LIVE_STATE_ROOT="$HOME/.local/state/curl-ai-bridge"
+  if [ "$STATE_ROOT" = "$DEFAULT_LIVE_STATE_ROOT" ]; then
+    if ! command -v systemctl >/dev/null 2>&1; then
+      echo "swarm: state_contract_unavailable: systemctl is required to resolve the live Gen-2 contract" >&2
+      exit 78
+    fi
+    SYSTEMD_STATE_ENV="$(systemctl --user show swarm-overnight.service --property=Environment --value 2>/dev/null || true)"
+    if [ -z "$SYSTEMD_STATE_ENV" ]; then
+      echo "swarm: state_contract_unavailable: could not read swarm-overnight.service environment" >&2
+      exit 78
+    fi
+    for STATE_ENV_PAIR in $SYSTEMD_STATE_ENV; do
+      case "$STATE_ENV_PAIR" in
+        SWARM_STATE_DIR=*|SWARM_STATE_LAYOUT=*|SWARM_MIGRATION_GENERATION=*|SWARM_MIGRATION_MANIFEST_ROOT=*|SWARM_MIGRATION_WITNESS_ROOT=*)
+          STATE_ENV_NAME="$(printf '%s' "$STATE_ENV_PAIR" | cut -d= -f1)"
+          if ! printenv "$STATE_ENV_NAME" >/dev/null 2>&1; then export "$STATE_ENV_PAIR"; fi
+          ;;
+      esac
+    done
+    if [ "$(printenv SWARM_STATE_DIR 2>/dev/null || true)" != "$STATE_ROOT" ]; then
+      echo "swarm: state_contract_mismatch: systemd state root does not match CLI target" >&2
+      exit 78
+    fi
+  else
+    echo "swarm: state_mode_required: set SWARM_STATE_LAYOUT and SWARM_MIGRATION_GENERATION explicitly for a non-default state root" >&2
+    exit 78
+  fi
+fi
+if ! printenv SWARM_STATE_LAYOUT >/dev/null 2>&1 || ! printenv SWARM_MIGRATION_GENERATION >/dev/null 2>&1; then
+  echo "swarm: state_mode_incomplete: SWARM_STATE_LAYOUT and SWARM_MIGRATION_GENERATION must be supplied together" >&2
+  exit 78
+fi
+if { [ "$SWARM_STATE_LAYOUT" = "canonical" ] && [ "$SWARM_MIGRATION_GENERATION" != "2" ]; } || { [ "$SWARM_STATE_LAYOUT" = "legacy" ] && [ "$SWARM_MIGRATION_GENERATION" != "1" ]; }; then
+  echo "swarm: state_layout_generation_mismatch: canonical requires generation 2; legacy requires generation 1" >&2
+  exit 78
+fi
+if [ "$SWARM_STATE_LAYOUT" = "legacy" ]; then
+  if ! printenv SWARM_STATE_DIR >/dev/null 2>&1 && ! printenv SWARM_STATE_ROOT >/dev/null 2>&1; then
+    echo "swarm: legacy_state_root_required: explicit SWARM_STATE_DIR or SWARM_STATE_ROOT is required for Gen-1 opt-in" >&2
+    exit 78
+  fi
+  case "$STATE_ROOT" in
+    /*) ;;
+    *) echo "swarm: legacy_state_root_invalid: state root must be absolute" >&2; exit 78 ;;
+  esac
+fi
+if [ "$SWARM_STATE_LAYOUT" = "canonical" ]; then
+  for REQUIRED_STATE_VAR in SWARM_STATE_DIR SWARM_MIGRATION_MANIFEST_ROOT SWARM_MIGRATION_WITNESS_ROOT; do
+    REQUIRED_STATE_VALUE="$(printenv "$REQUIRED_STATE_VAR" 2>/dev/null || true)"
+    case "$REQUIRED_STATE_VALUE" in
+      /*) ;;
+      *) echo "swarm: canonical_migration_context_invalid: $REQUIRED_STATE_VAR must be an absolute path" >&2; exit 78 ;;
+    esac
+  done
+fi
 SWARM_BOARD_DB="${SWARM_BOARD_DB:-$MPW_DIR/apps/api/data/workspace.sqlite}"
 SWARM_WINDOW_SEC="${SWARM_WINDOW_SEC:-300}"
 SWARM_HORIZON_MS="${SWARM_HORIZON_MS:-18000000}"
-export MPW_DIR SWARM_WORKSPACE_ROOT SWARM_BOARD_DB SWARM_WINDOW_SEC SWARM_HORIZON_MS
+export MPW_DIR SWARM_WORKSPACE_ROOT SWARM_BOARD_DB SWARM_WINDOW_SEC SWARM_HORIZON_MS SWARM_CLI_DIR
 export SWARM_STATE_DIR="$STATE_ROOT"
+# Validate the shared environment contract before stateful CLI code runs.
+# Gen-2 additionally verifies the complete immutable V1 -> V2 evidence chain.
+if [ "$#" -gt 0 ] && [ "$1" != "help" ] && [ "$1" != "-h" ] && [ "$1" != "--help" ]; then
+  if ! node --input-type=module -e '
+    import { pathToFileURL } from "node:url";
+    const sourceDir = process.env.SWARM_CLI_DIR;
+    const envModule = await import(pathToFileURL(sourceDir + "/env.mjs"));
+    const resolved = envModule.resolveSwarmStateEnv(process.env);
+    const blocking = resolved.diagnostics.filter((item) =>
+      ["alias_conflict", "invalid_state_dir", "invalid_layout", "invalid_migration_generation",
+       "state_layout_generation_mismatch", "canonical_migration_context_missing"].includes(item.type)
+    );
+    if (blocking.length) {
+      process.stderr.write("swarm: state_environment_invalid: " + blocking.map((item) => item.type).join(",") + "\n");
+      process.exit(78);
+    }
+    if (resolved.layout === "canonical") {
+      const migration = await import(pathToFileURL(sourceDir + "/swarm-state-dual-resolver.mjs"));
+      try {
+        const verified = migration.resolveVerifiedCanonicalContext({ stateRoot: resolved.stateDir, env: process.env });
+        if (verified.generation !== 2 || verified.authority?.authority !== "canonical") throw new Error("canonical_generation2_authority_required");
+      } catch (error) {
+        process.stderr.write("swarm: canonical_migration_evidence_invalid: " + (error.code || error.message) + "\n");
+        process.exit(78);
+      }
+    }
+  '; then
+    exit 78
+  fi
+fi
 # Keep CLI stdout/stderr clean and JSON-safe (suppress Node 22 SQLite ExperimentalWarning).
 case " ${NODE_OPTIONS:-} " in
   *" --no-warnings=ExperimentalWarning "*) ;;
@@ -341,6 +430,10 @@ case "$cmd" in
         MPW_DIR: process.env.MPW_DIR,
         SWARM_WORKSPACE_ROOT: process.env.SWARM_WORKSPACE_ROOT,
         SWARM_STATE_DIR: process.env.SWARM_STATE_DIR,
+        SWARM_STATE_LAYOUT: process.env.SWARM_STATE_LAYOUT,
+        SWARM_MIGRATION_GENERATION: process.env.SWARM_MIGRATION_GENERATION,
+        SWARM_MIGRATION_MANIFEST_ROOT: process.env.SWARM_MIGRATION_MANIFEST_ROOT || null,
+        SWARM_MIGRATION_WITNESS_ROOT: process.env.SWARM_MIGRATION_WITNESS_ROOT || null,
         SWARM_BOARD_DB: process.env.SWARM_BOARD_DB,
         SWARM_CLI_DIR: process.argv[1],
         SWARM_WINDOW_SEC: Number(process.env.SWARM_WINDOW_SEC),

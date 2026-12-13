@@ -43,7 +43,8 @@ export function shouldHarvestTimeoutArtifact({ planDocPath, jobStartedAtMs, minB
 const TERMINAL_STATES = new Set(['done', 'parked', 'ready_to_publish', 'waiting_remote'])
 const VALID_STATES = new Set([
   'queued', 'planning', 'replanning', 'building', 'review_plan', 'review_build',
-  'waiting_remote', 'ready_to_publish', 'publishing', 'done', 'parked'
+  'waiting_remote', 'ready_to_publish', 'publishing', 'done', 'parked',
+  'verified', 'awaiting_verification', 'failed'
 ])
 
 function nowIso() {
@@ -54,13 +55,53 @@ function taskPath(dir, taskId) {
   return join(dir, `${taskId}.json`)
 }
 
+/**
+ * Normalize the historical discovery-registry `id` field at the queue read boundary.
+ * The source record is never rewritten by a read. The next normal queue write emits
+ * only taskId and preserves the original registry identity in provenance.registryId.
+ */
+export function normalizeQueueRecord(record, expectedTaskId = null) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) {
+    throw new Error('queue_record_invalid')
+  }
+  const hasLegacyId = Object.prototype.hasOwnProperty.call(record, 'id')
+  const legacyId = hasLegacyId ? record.id : null
+  const taskId = record.taskId ?? legacyId
+  if (hasLegacyId) {
+    if (typeof legacyId !== 'string' || !/^[A-Za-z0-9._-]+$/.test(legacyId) || legacyId === '.' || legacyId === '..') {
+      throw new Error('queue_record_identity_invalid:legacy_id')
+    }
+    if (record.taskId !== undefined && record.taskId !== legacyId) {
+      throw new Error(`queue_record_identity_conflict:${String(record.taskId)}:${legacyId}`)
+    }
+  }
+  if (expectedTaskId && taskId !== expectedTaskId) {
+    throw new Error(`queue_record_identity_mismatch:${String(taskId)}:${expectedTaskId}`)
+  }
+  if (!hasLegacyId) return record
+  const priorProvenance = record.provenance && typeof record.provenance === 'object' && !Array.isArray(record.provenance)
+    ? record.provenance
+    : {}
+  if (priorProvenance.registryId !== undefined && priorProvenance.registryId !== legacyId) {
+    throw new Error(`queue_record_registry_id_conflict:${String(priorProvenance.registryId)}:${legacyId}`)
+  }
+  const normalized = {
+    ...record,
+    taskId: legacyId,
+    provenance: { ...priorProvenance, registryId: legacyId }
+  }
+  delete normalized.id
+  return normalized
+}
+
 /** Read every task in the queue, deterministically ordered by taskId. */
 export function readQueue(dir) {
   if (!existsSync(dir)) return []
   const tasks = []
   for (const name of readdirSync(dir).filter((n) => n.endsWith('.json')).sort()) {
     const raw = readFileSync(join(dir, name), 'utf8')
-    tasks.push(JSON.parse(raw))
+    const expectedTaskId = name.slice(0, -'.json'.length)
+    tasks.push(normalizeQueueRecord(JSON.parse(raw), expectedTaskId))
   }
   return tasks
 }
@@ -68,18 +109,43 @@ export function readQueue(dir) {
 export function readTask(dir, taskId) {
   const p = taskPath(dir, taskId)
   if (!existsSync(p)) return null
-  return JSON.parse(readFileSync(p, 'utf8'))
+  return normalizeQueueRecord(JSON.parse(readFileSync(p, 'utf8')), taskId)
 }
 
-/**
- * Atomically write a task. `expectedRevision` enforces compare-and-set: if the on-disk
- * revision differs, the write is rejected instead of clobbering a newer tick.
- */
-export function writeTask(dir, task, { expectedRevision = null } = {}) {
+function assertQueueNativeTask(task) {
+  if (Object.prototype.hasOwnProperty.call(task || {}, 'id')) {
+    throw new Error(`queue_record_identity_invalid:id_present:${String(task.id)}`)
+  }
   const taskId = String(task?.taskId ?? '')
   if (!/^[A-Za-z0-9._-]+$/.test(taskId) || taskId === '.' || taskId === '..') {
     throw new Error('queue_task_id_invalid')
   }
+  if (!VALID_STATES.has(task?.state)) {
+    throw new Error(`queue_state_invalid:${task?.state}`)
+  }
+  if (!Array.isArray(task?.jobs)) {
+    throw new Error(`queue_task_jobs_required:${taskId}`)
+  }
+  // A non-terminal record with no jobs can never be dispatched: nextPendingJob()
+  // returns null forever, so accepting it would queue work that is silently
+  // invisible to every tick. Fail closed at the write boundary instead.
+  if (!TERMINAL_STATES.has(task.state) && task.jobs.length === 0) {
+    throw new Error(`queue_task_jobs_required:${taskId}`)
+  }
+  if (task.queue !== undefined && task.queue !== null) {
+    const rev = task.queue?.revision
+    if (!Number.isInteger(rev) || rev < 0) {
+      throw new Error('queue_revision_invalid')
+    }
+  }
+  return taskId
+}
+
+/** Atomically write a task. `expectedRevision` enforces compare-and-set: if the on-disk
+ * revision differs, the write is rejected instead of clobbering a newer tick.
+ */
+export function writeTask(dir, task, { expectedRevision = null } = {}) {
+  const taskId = assertQueueNativeTask(task)
   const paths = statePaths(process.env)
   const canonicalMode = paths.layout === 'canonical'
   if (canonicalMode) {
@@ -300,6 +366,39 @@ export function classifyTaskLifecycle(task) {
 }
 
 /**
+ * Structural anomalies that make a queue record unable to advance. A record with
+ * any anomaly must never be treated as ordinary queued work. repairQueueRecord()
+ * restores missing jobs/revision; other anomalies are surfaced for operator action.
+ */
+export function queueRecordAnomalies(task) {
+  if (!task || typeof task !== 'object' || Array.isArray(task)) return ['record_invalid']
+  const anomalies = []
+  const terminal = TERMINAL_STATES.has(task.state)
+  if (!Array.isArray(task.jobs)) anomalies.push('jobs_missing')
+  else if (!terminal && task.jobs.length === 0) anomalies.push('jobs_empty')
+  if (!Number.isInteger(task.queue?.revision) || task.queue.revision < 1) anomalies.push('revision_missing')
+  // Stalled only when nothing can move it: a running job is in flight, and a
+  // failed prerequisite is a governance/zombie condition, not a structural one.
+  const inFlight = Array.isArray(task.jobs) && task.jobs.some((j) => j && (j.status === 'running' || j.status === 'failed'))
+  if (!terminal && Array.isArray(task.jobs) && task.jobs.length > 0
+    && !inFlight && !REVIEW_STATES.has(task.state) && !nextPendingJob(task)) {
+    anomalies.push('no_pending_job')
+  }
+  return anomalies
+}
+
+/** Read-only anomaly report across queue records, in the order supplied. */
+export function auditQueueRecords(tasks) {
+  return (Array.isArray(tasks) ? tasks : [])
+    .map((task) => ({
+      taskId: task?.taskId ?? task?.id ?? null,
+      state: task?.state ?? null,
+      anomalies: queueRecordAnomalies(task)
+    }))
+    .filter((row) => row.anomalies.length > 0)
+}
+
+/**
  * Record a review verdict. Fail-closed: an absent or malformed verdict leaves the task
  * in its review state with the job still pending.
  */
@@ -316,9 +415,32 @@ export function applyVerdict(task, { verdict, reason = null, reviewedAt = null }
   return { ...task, jobs }
 }
 
-/** Mark a job's outcome and advance the task state. */
-export function completeJob(task, jobId, { status, result = {}, reason = null, state = null }) {
-  const jobs = task.jobs.map((j) => (j.id === jobId ? { ...j, status, result, reason } : j))
+/**
+ * Mark a job's outcome and advance the task state.
+ *
+ * SWARM-DISPATCH-RULES-HARDENING-001 rule 3 — reason preservation: a failed
+ * attempt must never overwrite `job.reason` when it already carries operator or
+ * review feedback (that text feeds the next replan prompt). The failure reason is
+ * appended to `lastFailureReason` instead, and preserved `reason` stays verbatim.
+ */
+export function completeJob(task, jobId, { status, result = {}, reason = null, state = null, now = nowIso() }) {
+  const jobs = task.jobs.map((j) => {
+    if (j.id !== jobId) return j
+    if (status !== 'failed') return { ...j, status, result, reason }
+    const hadFeedback = typeof j.reason === 'string' ? j.reason.trim().length > 0 : j.reason !== null && j.reason !== undefined
+    const next = {
+      ...j,
+      status,
+      result,
+      reason: hadFeedback ? j.reason : reason
+    }
+    if (reason !== null && reason !== undefined) {
+      next.lastFailureReason = reason
+      next.lastFailureAt = now
+    }
+    next.failedAttempts = Number(j.failedAttempts || 0) + 1
+    return next
+  })
   return { ...task, jobs, ...(state ? { state } : {}) }
 }
 
@@ -738,6 +860,68 @@ export function parkTask(dir, taskId, {
     dryRun: false,
     task: saved
   }
+}
+
+/**
+ * Repair the structural anomalies a queue record cannot fix by itself. Records
+ * written before the queue-native contract (legacy `id`, no `jobs`, no revision)
+ * are unexecutable and stay invisible to nextPendingJob() forever.
+ *
+ * Dry-run by default. The original record is never rewritten in place: the
+ * repaired record keeps every original field, appends an audited
+ * provenance.repair entry, and is persisted through writeTask() with CAS on the
+ * live revision. A record that never carried a revision cannot be CAS-guarded,
+ * so `apply` requires acceptMissingRevision: true.
+ */
+export function repairQueueRecord(dir, taskId, {
+  apply = false,
+  jobs = [{ type: 'plan' }, { type: 'build' }, { type: 'review' }],
+  reason = 'missing_jobs',
+  acceptMissingRevision = false,
+  now = nowIso()
+} = {}) {
+  const current = readTask(dir, taskId)
+  if (!current) throw new Error(`queue_task_not_found:${String(taskId)}`)
+  const anomalies = queueRecordAnomalies(current)
+  const jobsRepairable = anomalies.includes('jobs_missing') || anomalies.includes('jobs_empty')
+  if (!jobsRepairable) {
+    return { ok: true, taskId: current.taskId, changed: false, applied: false, anomalies, task: current }
+  }
+  if (!Array.isArray(jobs) || jobs.length === 0) throw new Error('queue_repair_jobs_required')
+  const replacementJobs = jobs.map((j, i) => ({
+    id: j.id ?? `j${i + 1}`,
+    type: j.type,
+    status: j.status ?? 'pending',
+    attempts: j.attempts ?? 0,
+    timeoutMs: j.timeoutMs ?? DEFAULT_JOB_TIMEOUT_MS[j.type],
+    result: j.result ?? {},
+    verdict: j.verdict ?? null,
+    reason: j.reason ?? null,
+    reviewedAt: j.reviewedAt ?? null
+  }))
+  const revision = current.queue?.revision
+  const hasRevision = Number.isInteger(revision) && revision >= 1
+  if (apply && !hasRevision && acceptMissingRevision !== true) {
+    throw new Error(`queue_repair_revision_missing:${current.taskId}`)
+  }
+  const repaired = {
+    ...current,
+    jobs: replacementJobs,
+    provenance: {
+      ...(current.provenance && typeof current.provenance === 'object' && !Array.isArray(current.provenance) ? current.provenance : {}),
+      repair: {
+        at: now,
+        reason,
+        source: 'queue-repair/v1',
+        jobs: replacementJobs.map((j) => j.type)
+      }
+    }
+  }
+  if (!apply) {
+    return { ok: true, taskId: current.taskId, changed: true, applied: false, anomalies, task: repaired }
+  }
+  const written = writeTask(dir, repaired, { expectedRevision: hasRevision ? revision : null })
+  return { ok: true, taskId: current.taskId, changed: true, applied: true, anomalies, task: written }
 }
 
 export function removeTask(dir, taskId) {
