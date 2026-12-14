@@ -1,0 +1,41 @@
+name: "Workspace / Control Plane Bug"
+description: "Report a defect in the workspace board, API, SQLite state, worktrees, sensors, AI backends, or swarm control plane."
+title: "[bug]: "
+body:
+  - type: textarea
+    id: symptom
+    attributes:
+      label: "Observed behavior"
+      description: "Describe expected vs actual behavior and the affected service or command."
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: "Reproduction steps"
+      description: "Include safe commands and minimal fixture data. Do not include live credentials or database dumps."
+    validations:
+      required: true
+  - type: input
+    id: component
+    attributes:
+      label: "Affected component"
+      description: "web / api / python satellite / workspace CLI / swarm / registry / worktree"
+      placeholder: "Fill in if known"
+    validations:
+      required: false
+  - type: input
+    id: state
+    attributes:
+      label: "State impact"
+      description: "Which task, queue, registry, DB, or worktree was affected? Use IDs, not private contents."
+      placeholder: "Fill in if known"
+    validations:
+      required: false
+  - type: textarea
+    id: verification
+    attributes:
+      label: "Verification and recovery"
+      description: "Tests run, integrity checks, and whether any mutation occurred."
+    validations:
+      required: true

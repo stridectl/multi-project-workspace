@@ -1,0 +1,39 @@
+name: "Workspace / Control Plane Improvement"
+description: "Propose a capability for task tracking, sensors, worktree management, swarm orchestration, or AI backend governance."
+title: "[feature]: "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Problem / motivation"
+      description: "Describe the recurring workflow gap."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "Proposed behavior"
+      description: "Describe API, CLI, UI, or data-model changes."
+    validations:
+      required: true
+  - type: textarea
+    id: authority
+    attributes:
+      label: "State and authority boundaries"
+      description: "Identify authoritative stores, required leases, write scopes, and read-only preview behavior."
+    validations:
+      required: true
+  - type: textarea
+    id: migration
+    attributes:
+      label: "Migration and compatibility"
+      description: "Explain schema, workspace, and cross-repo compatibility."
+    validations:
+      required: false
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: "Acceptance criteria"
+      description: "Include tests, failure paths, and observability."
+    validations:
+      required: true
