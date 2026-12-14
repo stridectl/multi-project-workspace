@@ -41,6 +41,7 @@ import {
   DEFAULT_ORCHESTRATOR_LOCK_TTL_MS
 } from './swarm-orchestrator-lock.mjs'
 import { discoverCandidates, reconcileStaleDiscoveredTasks } from './swarm-discover.mjs'
+import { refreshOpenCodeObservations } from '../apps/api/src/toolchain/dispatch/opencode-obs-refresher.js'
 
 const argv = process.argv.slice(2)
 if (argv.includes('--help') || argv.includes('-h')) {
@@ -92,6 +93,7 @@ const opts = {
   lessonSync: true,
   autoCompact: true,
   selfImprove: true,
+  obsRefresh: true,
   repository: null,
   execute: false,
   json: false
@@ -113,6 +115,8 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--no-auto-compact') opts.autoCompact = false
   else if (a === '--self-improve') opts.selfImprove = true
   else if (a === '--no-self-improve') opts.selfImprove = false
+  else if (a === '--obs-refresh') opts.obsRefresh = true
+  else if (a === '--no-obs-refresh') opts.obsRefresh = false
   else if (a === '--state-dir') opts.stateDir = resolve(argv[++i])
   else if (a === '--quota-ledger-dir') opts.quotaLedgerDir = resolve(argv[++i])
   else if (a === '--queue-dir') opts.queueDir = resolve(argv[++i])
@@ -196,6 +200,19 @@ function reconcileStaleTasks() {
     }
   } catch {}
 }
+
+// SWARM-OPENCODE-OBS-REFRESHER-001: bounded periodic observation refresh before dispatch ticks.
+const obsRefreshResult = opts.obsRefresh
+  ? refreshOpenCodeObservations({
+      stateDir: opts.stateDir,
+      stateRoot,
+      registryPath: opts.registry,
+      quotaLedgerDir: opts.quotaLedgerDir,
+      dispatchStateDir: resolveDispatchStateDir({ env: process.env }),
+      execute: opts.execute,
+      env: process.env
+    })
+  : { ok: true, skipped: true, reason: 'disabled', refreshed: [], skippedPools: [] }
 
 while (true) {
   const preHandoffGuard = evaluateOvernightGuard({
@@ -461,6 +478,7 @@ const report = {
   lessonSyncRan,
   autoCompact: { enabled: opts.autoCompact, results: autoCompactResults },
   selfImprove: { enabled: opts.selfImprove, staleArchived: reapedEntries, lessonsRecorded: selfImproveLessons, errors: selfImproveErrors },
+  obsRefresh: obsRefreshResult,
   elapsedMs: Date.now() - startedAtMs,
   paths: { stateRoot, overnightDir: opts.stateDir, quotaLedgerDir: opts.quotaLedgerDir, queueDir: opts.queueDir },
   queueStats: queueStats(opts.queueDir),
