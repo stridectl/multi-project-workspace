@@ -9,11 +9,13 @@
  *   swarm trio demote  <id> --to case|discovery [--option <label>]... [--reason <text>] [--objective <text>] [--goal <text>] [--evidence-ref <ref>]... [--evidence-json <object>] [--acceptance-criterion <text>]... [--constraint <text>]... [--assumption <text>]... [--apply] [--json]
  */
 import {
+  completeTodoAndRollup,
   decomposeTaskToTodos,
   disposeDiscovery,
   escalateTodoToTask,
   findTrioItem,
   listTrioItems,
+  rollupParentTaskFromTodos,
   transitionTrioItem,
   verifyTask
 } from '../apps/api/src/toolchain/dispatch/trio-workflow.js'
@@ -243,6 +245,41 @@ function main() {
       return
     }
     console.log(`trio escalate [${res.mode}]: ${res.id} (todo -> task, state=${res.after.state})`)
+    return
+  }
+
+  if (cmd === 'rollup') {
+    const id = positionals[1]
+    if (!id) throw new Error('missing_trio_id')
+    const res = rollupParentTaskFromTodos({
+      id,
+      apply: Boolean(flags.apply),
+      ...dirs
+    })
+    if (flags.json) {
+      console.log(JSON.stringify(res, null, 2))
+      return
+    }
+    console.log(`trio rollup [${res.mode}]: ${res.id} (${res.summary.done}/${res.summary.total} done, state=${res.parent.state})`)
+    return
+  }
+
+  if (cmd === 'complete-todo') {
+    const id = positionals[1]
+    if (!id) throw new Error('missing_trio_id')
+    const res = completeTodoAndRollup({
+      id,
+      reason: flags.reason || null,
+      artifacts: flags.artifacts,
+      apply: Boolean(flags.apply),
+      ...dirs
+    })
+    if (flags.json) {
+      console.log(JSON.stringify(res, null, 2))
+      return
+    }
+    const rollupNote = res.parentRollup ? ` parent=${res.parentRollup.id}(${res.parentRollup.parent.state})` : ''
+    console.log(`trio complete-todo [${res.mode}]: ${res.id} -> done${rollupNote}`)
     return
   }
 
