@@ -289,16 +289,15 @@ describe('env contract poolAliases (v2)', () => {
     assert.equal(loaded.version, 'v2');
     assert.deepEqual(loaded.contract.poolAliases, {
       'mistral-vibe': ['free'],
-      opencode: ['free-cli-opencode', 'console-opencode'],
+      'opencode-opencode': ['opencode', 'free-cli-opencode', 'console-opencode', 'opencode-console-opencode'],
       'openai-codex': ['chatgpt-codex'],
       'groq-opencode': ['groq', 'console-groq'],
       'nvidia-opencode': ['nvidia-nim', 'console-nvidia'],
       'openrouter-opencode': ['openrouter', 'console-openrouter'],
-      'console-huggingface': ['huggingface'],
-      'vercel-aider': ['vercel', 'vercel-ai-gateway'],
-      'nous-hermes': ['hermes'],
+      'vercel-aider': ['vercel', 'vercel-ai-gateway', 'aider'],
+      'nous-hermes': ['hermes', 'nous-hermes-free'],
       'cloudflare-direct': ['cloudflare-worker', 'cloudflare-workers-ai'],
-      'cline-pi-free': ['cline'],
+      'cline-pi-free': ['cline', 'cline-free'],
       'kilo-pi-free': ['kilo'],
       'radius-pi': ['radius']
     });

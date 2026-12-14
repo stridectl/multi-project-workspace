@@ -11,9 +11,11 @@
     "mistral-vibe": [
       "free"
     ],
-    "opencode": [
+    "opencode-opencode": [
+      "opencode",
       "free-cli-opencode",
-      "console-opencode"
+      "console-opencode",
+      "opencode-console-opencode"
     ],
     "openai-codex": [
       "chatgpt-codex"
@@ -30,22 +32,22 @@
       "openrouter",
       "console-openrouter"
     ],
-    "console-huggingface": [
-      "huggingface"
-    ],
     "vercel-aider": [
       "vercel",
-      "vercel-ai-gateway"
+      "vercel-ai-gateway",
+      "aider"
     ],
     "nous-hermes": [
-      "hermes"
+      "hermes",
+      "nous-hermes-free"
     ],
     "cloudflare-direct": [
       "cloudflare-worker",
       "cloudflare-workers-ai"
     ],
     "cline-pi-free": [
-      "cline"
+      "cline",
+      "cline-free"
     ],
     "kilo-pi-free": [
       "kilo"
