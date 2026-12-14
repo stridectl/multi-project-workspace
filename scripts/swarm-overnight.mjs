@@ -11,7 +11,7 @@
  *
  * Defaults to --dry-run (safe simulation, zero LLM spawns). Pass --execute for live ticks.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { statePaths } from './swarm-state-paths.mjs'
@@ -467,6 +467,15 @@ const report = {
   ticks
 }
 const reportPath = writeOvernightReport(opts.stateDir, report)
-const output = { ...report, reportPath }
+const ticksLogPath = join(opts.stateDir, 'ticks.jsonl')
+try {
+  mkdirSync(opts.stateDir, { recursive: true })
+  const ts = new Date().toISOString()
+  const lines = (ticks.length > 0 ? ticks : [{ tick: 0, status: stopReason }])
+    .map((t) => JSON.stringify({ ts, mode: report.mode, stopReason, ...t }))
+    .join('\n') + '\n'
+  appendFileSync(ticksLogPath, lines, 'utf8')
+} catch { /* non-fatal tick log append */ }
+const output = { ...report, reportPath, ticksLogPath }
 process.stdout.write(opts.json ? `${JSON.stringify(output, null, 2)}\n` : `overnight (${report.mode}): ${stopReason} after ${ticks.length} tick(s) -> ${reportPath}\n`)
 if (runFailed) process.exitCode = 1

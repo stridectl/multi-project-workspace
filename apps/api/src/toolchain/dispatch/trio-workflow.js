@@ -576,3 +576,185 @@ export function escalateTodoToTask({
     env
   })
 }
+
+const DONE_STATES = new Set(['done', 'completed', 'verified'])
+
+function isDoneRecord(rec) {
+  if (!rec) return false
+  const s = String(rec.state ?? rec.status ?? '').trim().toLowerCase()
+  return DONE_STATES.has(s)
+}
+
+/**
+ * Evaluate child todos of a parent task and roll up parent state to `ready_for_verify`
+ * once every child todo (or escalated child task) is done.
+ */
+export function rollupParentTaskFromTodos({
+  id,
+  apply = false,
+  wishlistDir,
+  discoveriesDir,
+  casesDir,
+  queueActiveDir,
+  todosDir,
+  auditDir,
+  env
+} = {}) {
+  const safeId = assertSafeId(id)
+  const dirs = resolveDirs({ wishlistDir, discoveriesDir, casesDir, queueActiveDir, todosDir, auditDir, env })
+  const parent = readTask(dirs.queueActiveDir, safeId)
+  if (!parent) throw new Error(`trio_task_not_found:${safeId}`)
+  const childIds = Array.isArray(parent.childTodoIds) ? parent.childTodoIds : []
+  const doneIds = []
+  const openIds = []
+  const escalatedIds = []
+  const missingIds = []
+  for (const cid of childIds) {
+    const todo = readJsonItem(dirs.todosDir, cid, 'todo', 'pending')
+    if (todo) {
+      if (isDoneRecord(todo)) doneIds.push(cid)
+      else openIds.push(cid)
+      continue
+    }
+    const escalatedTask = readTask(dirs.queueActiveDir, cid)
+    if (escalatedTask) {
+      escalatedIds.push(cid)
+      if (isDoneRecord(escalatedTask)) doneIds.push(cid)
+      else openIds.push(cid)
+      continue
+    }
+    missingIds.push(cid)
+  }
+  const total = childIds.length
+  const allDone = total > 0 && doneIds.length === total && openIds.length === 0 && missingIds.length === 0
+  const nextParent = allDone
+    ? {
+        ...parent,
+        state: isDoneRecord(parent) ? parent.state : 'awaiting_verification',
+        rollupStatus: 'all_todos_done',
+        completedChildTodoIds: doneIds,
+        updatedAt: new Date().toISOString()
+      }
+    : {
+        ...parent,
+        rollupStatus: total === 0 ? 'no_todos' : 'in_progress',
+        completedChildTodoIds: doneIds
+      }
+
+  const summary = { total, done: doneIds.length, open: openIds.length, escalated: escalatedIds.length, missing: missingIds.length, allDone }
+  if (!apply || !allDone) {
+    return { ok: true, mode: apply ? 'noop' : 'dry-run', id: safeId, summary, parent: nextParent }
+  }
+  const persisted = writeTask(dirs.queueActiveDir, nextParent)
+  appendLifecycleTransition(dirs.auditDir, {
+    event: 'parent_task_rolled_up',
+    fromKind: 'todo',
+    toKind: 'task',
+    sourceIds: doneIds,
+    targetId: safeId,
+    state: persisted.state
+  })
+  return { ok: true, mode: 'applied', id: safeId, summary, parent: persisted }
+}
+
+/**
+ * Mark a todo done and immediately check parent-task rollup if `parentTaskId` is set.
+ */
+export function completeTodoAndRollup({
+  id,
+  reason = null,
+  artifacts = [],
+  apply = false,
+  wishlistDir,
+  discoveriesDir,
+  casesDir,
+  queueActiveDir,
+  todosDir,
+  auditDir,
+  env
+} = {}) {
+  const safeId = assertSafeId(id)
+  const dirs = resolveDirs({ wishlistDir, discoveriesDir, casesDir, queueActiveDir, todosDir, auditDir, env })
+  const todo = readJsonItem(dirs.todosDir, safeId, 'todo', 'pending')
+  if (!todo) throw new Error(`trio_todo_not_found:${safeId}`)
+  const mergedArtifacts = [...new Set([...(Array.isArray(todo.artifacts) ? todo.artifacts : []), ...(Array.isArray(artifacts) ? artifacts : [])])]
+  const updatedTodo = {
+    ...todo,
+    state: 'done',
+    status: 'done',
+    completedAt: new Date().toISOString(),
+    completionReason: reason || null,
+    ...(mergedArtifacts.length > 0 ? { artifacts: mergedArtifacts } : {})
+  }
+  if (!apply) {
+    return { ok: true, mode: 'dry-run', id: safeId, todo: updatedTodo, parentRollup: null }
+  }
+  const persistedTodo = writeJsonItem(dirs.todosDir, updatedTodo, 'todo', 'done')
+  const parentId = persistedTodo.parentTaskId || persistedTodo.taskId
+  const parentRollup = parentId && parentId !== safeId
+    ? rollupParentTaskFromTodos({ id: parentId, apply: true, ...dirs })
+    : null
+  return { ok: true, mode: 'applied', id: safeId, todo: persistedTodo, parentRollup }
+}
+
+export const DEFAULT_TODO_ESCALATION_THRESHOLDS = Object.freeze({
+  maxDurationMs: 120_000,
+  maxRetries: 2,
+  maxChangedFiles: 5
+})
+
+/**
+ * Pure predicate deciding whether a todo is too heavy for a lightweight worker.
+ */
+export function evaluateTodoEscalation(metrics = {}, thresholds = {}) {
+  const t = { ...DEFAULT_TODO_ESCALATION_THRESHOLDS, ...thresholds }
+  const reasons = []
+  if (metrics.tooHeavy === true) reasons.push('explicit_too_heavy')
+  if (Number.isFinite(metrics.durationMs) && metrics.durationMs > t.maxDurationMs) {
+    reasons.push(`duration_exceeded:${metrics.durationMs}>${t.maxDurationMs}`)
+  }
+  if (Number.isFinite(metrics.retries) && metrics.retries > t.maxRetries) {
+    reasons.push(`retries_exceeded:${metrics.retries}>${t.maxRetries}`)
+  }
+  if (Number.isFinite(metrics.changedFiles) && metrics.changedFiles > t.maxChangedFiles) {
+    reasons.push(`changed_files_exceeded:${metrics.changedFiles}>${t.maxChangedFiles}`)
+  }
+  return { shouldEscalate: reasons.length > 0, reasons, thresholds: t, metrics }
+}
+
+/**
+ * Automatically escalate a todo to a standalone task when execution metrics exceed thresholds.
+ */
+export function autoEscalateTodoIfHeavy({
+  id,
+  metrics = {},
+  thresholds = {},
+  artifacts = [],
+  apply = false,
+  wishlistDir,
+  discoveriesDir,
+  casesDir,
+  queueActiveDir,
+  todosDir,
+  auditDir,
+  env
+} = {}) {
+  const evaluation = evaluateTodoEscalation(metrics, thresholds)
+  if (!evaluation.shouldEscalate) {
+    return { ok: true, escalated: false, id: assertSafeId(id), evaluation, transition: null }
+  }
+  const transition = escalateTodoToTask({
+    id,
+    reason: evaluation.reasons.join(';'),
+    artifacts,
+    apply,
+    wishlistDir,
+    discoveriesDir,
+    casesDir,
+    queueActiveDir,
+    todosDir,
+    auditDir,
+    env
+  })
+  return { ok: true, escalated: true, id: assertSafeId(id), evaluation, transition }
+}

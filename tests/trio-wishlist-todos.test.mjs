@@ -7,10 +7,14 @@ import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { statePaths } from '../scripts/swarm-state-paths.mjs'
 import {
+  autoEscalateTodoIfHeavy,
+  completeTodoAndRollup,
   decomposeTaskToTodos,
   escalateTodoToTask,
+  evaluateTodoEscalation,
   findTrioItem,
   listTrioItems,
+  rollupParentTaskFromTodos,
   transitionTrioItem
 } from '../apps/api/src/toolchain/dispatch/trio-workflow.js'
 
@@ -117,5 +121,52 @@ describe('trio upgrade: wishlist + todos + artifacts + progressive layout', () =
     assert.equal(out1.todos.length, 1)
     const out2 = JSON.parse(execFileSync(process.execPath, [...baseArgs, 'escalate', 'T-9-TODO-1', '--reason', 'heavy', '--apply', '--json'], { encoding: 'utf8' }))
     assert.equal(out2.after.kind, 'task')
+  })
+
+  it('completeTodoAndRollup marks parent ready_for_verify once all child todos finish', () => {
+    const dirs = makeDirs()
+    mkdirSync(dirs.queueActiveDir, { recursive: true })
+    writeFileSync(join(dirs.queueActiveDir, 'P-1.json'), JSON.stringify({
+      taskId: 'P-1', id: 'P-1', kind: 'task', state: 'queued', title: 'Parent task', options: [{ id: 'opt-1', label: 'Run' }]
+    }))
+    decomposeTaskToTodos({ id: 'P-1', todos: ['Step A', 'Step B'], apply: true, ...dirs })
+
+    const r1 = completeTodoAndRollup({ id: 'P-1-TODO-1', reason: 'done A', apply: true, ...dirs })
+    assert.equal(r1.todo.state, 'done')
+    assert.equal(r1.parentRollup.summary.allDone, false)
+    assert.equal(r1.parentRollup.summary.done, 1)
+    assert.equal(r1.parentRollup.parent.state, 'queued')
+
+    const r2 = completeTodoAndRollup({ id: 'P-1-TODO-2', reason: 'done B', artifacts: ['out.md'], apply: true, ...dirs })
+    assert.equal(r2.todo.state, 'done')
+    assert.equal(r2.parentRollup.mode, 'applied')
+    assert.equal(r2.parentRollup.summary.allDone, true)
+    assert.equal(r2.parentRollup.parent.state, 'awaiting_verification')
+    assert.equal(r2.parentRollup.parent.rollupStatus, 'all_todos_done')
+  })
+
+  it('evaluateTodoEscalation and autoEscalateTodoIfHeavy escalate heavy todos automatically', () => {
+    const okEval = evaluateTodoEscalation({ durationMs: 30_000, retries: 1, changedFiles: 2 })
+    assert.equal(okEval.shouldEscalate, false)
+
+    const heavyEval = evaluateTodoEscalation({ durationMs: 180_000, retries: 3, changedFiles: 7 })
+    assert.equal(heavyEval.shouldEscalate, true)
+    assert.equal(heavyEval.reasons.length, 3)
+
+    const dirs = makeDirs()
+    mkdirSync(dirs.queueActiveDir, { recursive: true })
+    writeFileSync(join(dirs.queueActiveDir, 'H-1.json'), JSON.stringify({
+      taskId: 'H-1', id: 'H-1', kind: 'task', state: 'queued', title: 'Parent', options: [{ id: 'opt-1', label: 'Run' }]
+    }))
+    decomposeTaskToTodos({ id: 'H-1', todos: ['Heavy step'], apply: true, ...dirs })
+
+    const noop = autoEscalateTodoIfHeavy({ id: 'H-1-TODO-1', metrics: { durationMs: 1000 }, apply: true, ...dirs })
+    assert.equal(noop.escalated, false)
+
+    const esc = autoEscalateTodoIfHeavy({ id: 'H-1-TODO-1', metrics: { retries: 4 }, apply: true, ...dirs })
+    assert.equal(esc.escalated, true)
+    assert.equal(esc.transition.after.kind, 'task')
+    assert.equal(esc.transition.after.sourceTodoId, 'H-1-TODO-1')
+    assert.equal(findTrioItem(esc.transition.after.taskId || esc.transition.after.id, dirs)?.kind, 'task')
   })
 })
