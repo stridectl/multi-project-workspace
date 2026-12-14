@@ -42,6 +42,7 @@ import {
 } from './swarm-orchestrator-lock.mjs'
 import { discoverCandidates, reconcileStaleDiscoveredTasks } from './swarm-discover.mjs'
 import { refreshOpenCodeObservations } from '../apps/api/src/toolchain/dispatch/opencode-obs-refresher.js'
+import { collectMergeReadiness, recordMergeReadinessCheck } from '../packages/swarm-sdk/src/merge-readiness.mjs'
 
 const argv = process.argv.slice(2)
 if (argv.includes('--help') || argv.includes('-h')) {
@@ -461,6 +462,35 @@ if (opts.fullCycle && opts.execute) {
   if (mRes.status !== 0) fullCyclePhases.measure = { ...(fullCyclePhases.measure || {}), exitCode: mRes.status }
 }
 
+const mergeCheckEnabled = !argv.includes('--no-merge-check')
+let mergeReadinessSummary = null
+if (mergeCheckEnabled) {
+  try {
+    const mr = collectMergeReadiness({ stateRoot: opts.stateRoot, bypassCache: true })
+    const checked = []
+    for (const b of mr.branches) {
+      if (b.readiness === 'needs_review' && opts.execute && !b.dirty) {
+        const checkCmd = b.repo === 'multi-project-workspace'
+          ? spawnSync('bash', ['-lc', 'CI=true ./workspace self-check'], { cwd: b.repoPath, encoding: 'utf8', timeout: 120_000 })
+          : spawnSync('git', ['-C', b.repoPath, 'diff', '--check'], { encoding: 'utf8', timeout: 15_000 })
+        const selfCheck = checkCmd.status === 0 ? 'passed' : 'failed'
+        const reviewVerdict = selfCheck === 'passed' ? 'approved' : 'blocked'
+        recordMergeReadinessCheck(opts.stateRoot, {
+          repo: b.repo,
+          branch: b.branch,
+          head: b.head,
+          selfCheck,
+          reviewVerdict
+        })
+        checked.push({ repo: b.repo, branch: b.branch, head: b.head, selfCheck, reviewVerdict })
+      }
+    }
+    mergeReadinessSummary = { enabled: true, counts: mr.counts, checked }
+  } catch (err) {
+    mergeReadinessSummary = { enabled: true, error: String(err?.message || err) }
+  }
+}
+
 const discoveryFailed = stopReason === 'discovery_failed'
 const runFailed = discoveryFailed
   || ticks.some((tick) => ['failed', 'parked', 'discovery_failed'].includes(tick.status))
@@ -468,6 +498,7 @@ const runFailed = discoveryFailed
 const report = {
   ok: !runFailed,
   mode: opts.execute ? 'execute' : 'dry-run',
+  mergeReadiness: mergeReadinessSummary,
   stopReason,
   ticksExecuted: ticks.length,
   consecutiveFailures,
