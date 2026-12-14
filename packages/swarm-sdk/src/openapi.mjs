@@ -19,6 +19,7 @@ export function buildOpenApiSpec({ serverUrl = 'http://127.0.0.1:4100/api/swarm'
       '/openapi.json': { get: { operationId: 'getOpenApi', summary: 'OpenAPI 3.1 specification', responses: jsonOk('OpenAPI spec') } },
       '/env': { get: { operationId: 'getEnv', summary: 'Resolved SWARM_* environment contract', responses: jsonOk('Environment contract') } },
       '/status': { get: { operationId: 'getStatus', summary: 'Swarm registry, queue, cases, and kill-switch status', responses: jsonOk('Swarm status') } },
+      '/worktrees': { get: { operationId: 'getWorktrees', summary: 'Live git worktrees across workspace repos and active swarm sessions/locks', responses: jsonOk('Worktrees and sessions snapshot') } },
       '/wakeup': { get: { operationId: 'getWakeup', summary: 'Zero-LLM wakeup brief', responses: jsonOk('Wakeup brief') } },
       '/schedule': {
         get: {
