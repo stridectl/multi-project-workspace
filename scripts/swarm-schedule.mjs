@@ -135,6 +135,29 @@ function parseArgs(argv) {
   return opts
 }
 
+export async function readStateCases({ env = process.env } = {}) {
+  const { existsSync } = await import('node:fs')
+  const paths = statePaths(env)
+  const stateCasesDb = resolve(paths.casesDir, 'cases.sqlite')
+  if (!existsSync(stateCasesDb)) {
+    if (paths.layout === 'canonical') throw new Error('canonical_cases_database_missing')
+    return []
+  }
+  const { inspectSqliteReadOnly } = await import('./read-only-sqlite.mjs')
+  const { DatabaseSync } = await import('node:sqlite')
+  const db = inspectSqliteReadOnly(stateCasesDb, DatabaseSync)
+  try {
+    const rows = db.prepare('select payload_json from case_registry_records where json_extract(payload_json, ?) = ? or json_extract(payload_json, ?) in (?, ?, ?, ?)').all('$.state', 'open_case', '$.status', 'open', 'investigating', 'discussing', 'decision_ready')
+    return rows.map((row) => JSON.parse(row.payload_json)).map((payload) => ({
+      case_id: payload.case_id || payload.id,
+      title: payload.title || payload.case_id || payload.id,
+      status: payload.status || 'open'
+    })).filter((item) => item.case_id)
+  } finally {
+    db.close()
+  }
+}
+
 export async function gatherLiveWork({ env = process.env } = {}) {
   const { execFileSync } = await import('node:child_process')
   // Board tasks (in_progress = actionable queue for the next execution windows).
@@ -158,7 +181,9 @@ export async function gatherLiveWork({ env = process.env } = {}) {
   let cases = []
   const seenCaseIds = new Set()
   try {
-    const out = execFileSync(process.execPath, [resolve(SCRIPTS_DIR, 'case-registry.mjs'), 'list'], { env, encoding: 'utf8', timeout: 10000 })
+    const caseDb = env.DATABASE_PATH || env.SWARM_BOARD_DB
+    const caseArgs = [resolve(SCRIPTS_DIR, 'case-registry.mjs'), 'list', ...(caseDb ? ['--database', caseDb] : [])]
+    const out = execFileSync(process.execPath, caseArgs, { env, encoding: 'utf8', timeout: 10000 })
     const rows = JSON.parse(out)
     for (const c of Array.isArray(rows) ? rows : []) {
       if (!['closed', 'rejected', 'deferred'].includes(c.status) && c.case_id && !seenCaseIds.has(c.case_id)) {
@@ -168,29 +193,16 @@ export async function gatherLiveWork({ env = process.env } = {}) {
     }
   } catch { /* registry read failure -> empty */ }
   try {
-    const { existsSync } = await import('node:fs')
-    const { join } = await import('node:path')
-    const { homedir } = await import('node:os')
-    const stateDir = statePaths(env).root
-    const stateCasesDb = join(stateDir, 'queue/cases/cases.sqlite')
-    if (existsSync(stateCasesDb)) {
-      const { DatabaseSync } = await import('node:sqlite')
-      const sdb = new DatabaseSync(stateCasesDb, { readOnly: true })
-      try {
-        const sRows = sdb.prepare('select payload_json from case_registry_records where json_extract(payload_json, ?) = ? or json_extract(payload_json, ?) in (?, ?, ?, ?)').all('$.state', 'open_case', '$.status', 'open', 'investigating', 'discussing', 'decision_ready')
-        for (const r of sRows) {
-          const p = JSON.parse(r.payload_json)
-          const cid = p.case_id || p.id
-          if (cid && !seenCaseIds.has(cid)) {
-            seenCaseIds.add(cid)
-            cases.push({ case_id: cid, title: p.title || cid, status: p.status || 'open' })
-          }
-        }
-      } finally {
-        sdb.close()
+    for (const c of await readStateCases({ env })) {
+      if (!seenCaseIds.has(c.case_id)) {
+        seenCaseIds.add(c.case_id)
+        cases.push(c)
       }
     }
-  } catch { /* state cases.sqlite optional */ }
+  } catch (error) {
+    if (statePaths(env).layout === 'canonical') throw error
+    // Legacy state cases.sqlite remains optional.
+  }
   return { tasks, cases }
 }
 

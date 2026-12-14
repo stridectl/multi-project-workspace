@@ -1,0 +1,28 @@
+{
+  "schema": "workflow/v1",
+  "id": "session-reuse-handoff",
+  "title": "Zero-new-session CLI/pool query & handoff: simulate schedule -> measure telemetry -> compact session history",
+  "steps": [
+    {
+      "id": "schedule",
+      "action": "schedule",
+      "args": [
+        "--simulate"
+      ],
+      "when": "any"
+    },
+    {
+      "id": "measure",
+      "action": "measure",
+      "args": [],
+      "when": "any",
+      "evidence": "ledger"
+    },
+    {
+      "id": "compact",
+      "action": "compact",
+      "args": [],
+      "when": "any"
+    }
+  ]
+}

@@ -83,9 +83,11 @@ test('F4 layout defaults to legacy, canonical is explicit, and unknown layouts f
   assert.equal(legacy.backupsDir, join(root, 'repo-checkpoints', '.backups'))
   assert.equal(legacy.sqliteBackupsDir, join(root, 'backups', 'sqlite'))
 
-  const canonical = statePaths({ SWARM_STATE_DIR: root, SWARM_STATE_LAYOUT: 'canonical' })
+  const canonicalEnv = { SWARM_STATE_DIR: root, SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: join(root, '..', 'manifest'), SWARM_MIGRATION_WITNESS_ROOT: join(root, '..', 'witness') }
+  const canonical = statePaths(canonicalEnv)
   assert.equal(canonical.layout, 'canonical')
   assert.equal(canonical.queueActiveDir, join(root, 'active', 'queue', 'active'))
+  assert.equal(canonical.handoffsDir, join(root, 'active', 'handoffs'))
   assert.equal(canonical.casesDir, join(root, 'active', 'queue', 'cases'))
   assert.equal(canonical.sessionsDir, join(root, 'active', 'sessions'))
   assert.equal(canonical.overnightDir, join(root, 'active', 'overnight'))
@@ -96,6 +98,11 @@ test('F4 layout defaults to legacy, canonical is explicit, and unknown layouts f
   assert.equal(canonical.sqliteBackupsDir, join(root, 'backups', 'sqlite'))
   assert.throws(() => resolveStateLayout({ SWARM_STATE_LAYOUT: 'unknown' }), /state_layout_invalid/)
   assert.throws(() => statePaths({ SWARM_STATE_LAYOUT: 'unknown' }), /state_layout_invalid/)
+  assert.throws(() => statePaths({ SWARM_STATE_DIR: root, SWARM_STATE_LAYOUT: 'canonical' }), /generation2_state_pin_incomplete/)
+  assert.throws(() => statePaths({ SWARM_STATE_DIR: 'relative-state', SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: '/tmp/manifest', SWARM_MIGRATION_WITNESS_ROOT: '/tmp/witness' }), /generation2_state_pin_incomplete/)
+  assert.throws(() => statePaths({ SWARM_STATE_DIR: root, SWARM_STATE_LAYOUT: 'legacy', SWARM_MIGRATION_GENERATION: '2' }), /generation2_state_pin_incomplete/)
+  assert.throws(() => statePaths({ SWARM_STATE_DIR: root, SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: join(root, '..', 'manifest') }), /generation2_state_anchors_missing_or_invalid/)
+  assert.throws(() => statePaths({ SWARM_STATE_DIR: root, SWARM_STATE_ROOT: join(root, 'other'), SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: join(root, '..', 'manifest'), SWARM_MIGRATION_WITNESS_ROOT: join(root, '..', 'witness') }), /generation2_state_pin_ambiguous/)
 })
 
 test('F4 canonical namespace mapping is exact and rejects unapproved paths', () => {
@@ -112,7 +119,17 @@ test('F4 canonical namespace mapping is exact and rejects unapproved paths', () 
 
 test('F4 bootstrap directory list follows the selected layout without changing the legacy list', () => {
   assert.equal(bootstrapDirsForLayout({ SWARM_STATE_LAYOUT: 'legacy' }), BOOTSTRAP_DIRS)
-  const canonical = bootstrapDirsForLayout({ SWARM_STATE_LAYOUT: 'canonical' })
+  assert.throws(
+    () => bootstrapDirsForLayout({ SWARM_STATE_LAYOUT: 'canonical' }),
+    /generation2_state_pin_incomplete/
+  )
+  const canonical = bootstrapDirsForLayout({
+    SWARM_STATE_LAYOUT: 'canonical',
+    SWARM_MIGRATION_GENERATION: '2',
+    SWARM_STATE_DIR: '/tmp/swarm-gen2-bootstrap',
+    SWARM_MIGRATION_MANIFEST_ROOT: '/tmp/swarm-gen2-manifest',
+    SWARM_MIGRATION_WITNESS_ROOT: '/tmp/swarm-gen2-witness'
+  })
   assert.ok(canonical.includes('active/queue/active'))
   assert.ok(canonical.includes('ledger/overnight'))
   assert.ok(canonical.includes('intake/plans'))

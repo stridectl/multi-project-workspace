@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url'
 import {
   caseToWorkItem,
   taskToWorkItem,
-  projectSchedule
+  projectSchedule,
+  readStateCases
 } from '../scripts/swarm-schedule.mjs'
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -27,6 +28,7 @@ function tempBoardEnv(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   return {
     DATABASE_PATH: join(dir, 'workspace.sqlite'),
+    SWARM_BOARD_DB: join(dir, 'workspace.sqlite'),
     SWARM_STATE_DIR: join(dir, 'state')
   }
 }
@@ -220,4 +222,46 @@ describe('swarm-schedule: CLI', () => {
     assert.match(help.stdout, /Usage: swarm schedule --simulate \[--json\]/)
     assert.doesNotMatch(help.stdout, /swarm schedule \(simulate\)/)
   })
+})
+
+test('readStateCases resolves the Generation-2 cases database and opens it strictly read-only', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const { mkdirSync, readFileSync, statSync, existsSync } = await import('node:fs')
+  const { createHash } = await import('node:crypto')
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-schedule-gen2-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const stateRoot = join(dir, 'state')
+  const casesDir = join(stateRoot, 'active', 'queue', 'cases')
+  mkdirSync(casesDir, { recursive: true })
+  const dbPath = join(casesDir, 'cases.sqlite')
+  const writer = new DatabaseSync(dbPath)
+  writer.exec('CREATE TABLE case_registry_records (payload_json TEXT NOT NULL)')
+  writer.prepare('INSERT INTO case_registry_records(payload_json) VALUES (?)').run(JSON.stringify({ case_id: 'GEN2-C1', title: 'Canonical case', status: 'open' }))
+  writer.close()
+  const beforeBytes = readFileSync(dbPath)
+  const beforeHash = createHash('sha256').update(beforeBytes).digest('hex')
+  const beforeMtime = statSync(dbPath).mtimeMs
+  const env = { SWARM_STATE_DIR: stateRoot, SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: join(dir, 'manifest'), SWARM_MIGRATION_WITNESS_ROOT: join(dir, 'witness') }
+  const rows = await readStateCases({ env })
+  assert.deepEqual(rows, [{ case_id: 'GEN2-C1', title: 'Canonical case', status: 'open' }])
+  assert.equal(createHash('sha256').update(readFileSync(dbPath)).digest('hex'), beforeHash)
+  assert.equal(statSync(dbPath).mtimeMs, beforeMtime)
+  for (const suffix of ['-wal', '-shm', '-journal']) assert.equal(existsSync(dbPath + suffix), false, `${suffix} sidecar was created`)
+})
+
+
+test('readStateCases fails closed when the Generation-2 cases database is missing', async (t) => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const { mkdirSync } = await import('node:fs')
+  const dir = mkdtempSync(join(tmpdir(), 'swarm-schedule-gen2-missing-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const stateRoot = join(dir, 'state')
+  const legacyCasesDir = join(stateRoot, 'queue', 'cases')
+  mkdirSync(legacyCasesDir, { recursive: true })
+  const legacyDb = new DatabaseSync(join(legacyCasesDir, 'cases.sqlite'))
+  legacyDb.exec('CREATE TABLE case_registry_records (payload_json TEXT NOT NULL)')
+  legacyDb.prepare('INSERT INTO case_registry_records(payload_json) VALUES (?)').run(JSON.stringify({ case_id: 'LEGACY-MUST-NOT-READ', status: 'open' }))
+  legacyDb.close()
+  const env = { SWARM_STATE_DIR: stateRoot, SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: join(dir, 'manifest'), SWARM_MIGRATION_WITNESS_ROOT: join(dir, 'witness') }
+  await assert.rejects(() => readStateCases({ env }), /canonical_cases_database_missing/)
 })

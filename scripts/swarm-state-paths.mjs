@@ -8,18 +8,23 @@
  * SWARM_STATE_DIR and nothing writes into the developer's real state tree.
  */
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveSwarmStateEnv } from './env.mjs'
 
 export const DEFAULT_STATE_ROOT = join(homedir(), '.local', 'state', 'curl-ai-bridge')
 
+function resolveValidatedStateConfiguration(env = process.env, { requireRoot = false } = {}) {
+  // Resolve aliases/defaults once, then enforce the Generation-2 pin at the
+  // shared boundary used by every exported path-selection helper.
+  const resolvedEnv = resolveSwarmStateEnv(env)
+  validateGeneration2StatePin(env, resolvedEnv)
+  if (requireRoot && !resolvedEnv.stateDir) throw new Error('state_root_invalid')
+  return resolvedEnv
+}
+
 export function resolveStateRoot(env = process.env) {
-  // Single source of truth for SWARM_STATE_DIR / legacy SWARM_STATE_ROOT alias
-  // handling (and the default root) lives in resolveSwarmStateEnv (env contract).
-  const stateDir = resolveSwarmStateEnv(env).stateDir
-  if (!stateDir) throw new Error('state_root_invalid')
-  return stateDir
+  return resolveValidatedStateConfiguration(env, { requireRoot: true }).stateDir
 }
 
 /** Join segments onto the resolved state root. */
@@ -31,7 +36,7 @@ export function statePath(env = process.env, ...segments) {
 export const STATE_LAYOUTS = Object.freeze(['legacy', 'canonical'])
 
 export function resolveStateLayout(env = process.env) {
-  const layout = resolveSwarmStateEnv(env).layout
+  const layout = resolveValidatedStateConfiguration(env).layout
   if (layout === null) {
     throw new Error(`state_layout_invalid:${String(env.SWARM_STATE_LAYOUT || '').trim().toLowerCase()}`)
   }
@@ -45,9 +50,36 @@ export function resolveStateLayout(env = process.env) {
  * 'canonical' is an explicit opt-in for controlled integration tests and, later,
  * a separately authorized live activation.
  */
+function validateGeneration2StatePin(env, resolvedEnv) {
+  const rawLayout = String(env.SWARM_STATE_LAYOUT ?? '').trim().toLowerCase()
+  const rawGeneration = String(env.SWARM_MIGRATION_GENERATION ?? '').trim()
+  const generation2Requested = rawLayout === 'canonical' || rawGeneration === '2'
+  if (!generation2Requested) return
+
+  const rootValues = [env.SWARM_STATE_DIR, env.SWARM_STATE_ROOT]
+  const hasExplicitRoot = rootValues.some((value) => typeof value === 'string' && value.trim().length > 0)
+  const hasWhitespaceRoot = rootValues.some((value) => typeof value === 'string' && value.length > 0 && value.trim().length === 0)
+  if (rawLayout !== 'canonical' || rawGeneration !== '2' || !hasExplicitRoot || hasWhitespaceRoot
+    || typeof resolvedEnv.stateDir !== 'string' || !isAbsolute(resolvedEnv.stateDir)) {
+    throw new Error('generation2_state_pin_incomplete:require_absolute_explicit_canonical_layout_generation2_and_state_root')
+  }
+  if (resolvedEnv.diagnostics.some((item) => item.type === 'alias_conflict' || item.type === 'invalid_state_dir')) {
+    throw new Error('generation2_state_pin_ambiguous')
+  }
+  const manifest = String(env.SWARM_MIGRATION_MANIFEST_ROOT || '').trim()
+  const witness = String(env.SWARM_MIGRATION_WITNESS_ROOT || '').trim()
+  if (!manifest || !witness || !isAbsolute(manifest) || !isAbsolute(witness)) {
+    throw new Error('generation2_state_anchors_missing_or_invalid:require_absolute_manifest_and_witness_roots')
+  }
+}
+
 export function statePaths(env = process.env) {
-  const root = resolveStateRoot(env)
-  const layout = resolveStateLayout(env)
+  const resolvedEnv = resolveValidatedStateConfiguration(env, { requireRoot: true })
+  const root = resolvedEnv.stateDir
+  const layout = resolvedEnv.layout
+  if (layout === null) {
+    throw new Error(`state_layout_invalid:${String(env.SWARM_STATE_LAYOUT || '').trim().toLowerCase()}`)
+  }
   const canonical = layout === 'canonical'
   const activeRoot = join(root, 'active')
   const ledgerRoot = join(root, 'ledger')
