@@ -29,6 +29,13 @@ function which(command) {
   return null
 }
 
+const forwardedArgs = process.argv.slice(2)
+const offlineTests = forwardedArgs[0] === '--offline-tests'
+if (offlineTests) {
+  forwardedArgs.shift()
+  process.env.WORKSPACE_TEST_OFFLINE = '1'
+}
+
 const uvBin = process.env.UV || 'uv'
 if (!which(uvBin)) {
   console.error('uv is required. Install it from https://docs.astral.sh/uv/getting-started/installation/')
@@ -52,7 +59,7 @@ process.env.PYTHONPATH = join(ROOT_DIR, 'apps', 'python', 'src')
 
 const child = spawn(
   uvBin,
-  ['run', '--project', 'apps/python', 'python', ...process.argv.slice(2)],
+  ['run', '--project', 'apps/python', 'python', ...forwardedArgs],
   {
     cwd: ROOT_DIR,
     env: process.env,

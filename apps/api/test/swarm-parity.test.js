@@ -16,6 +16,8 @@ test('cross-surface parity: CLI --json === HTTP swarm-api === Node SDK === Pytho
   const testEnv = {
     ...process.env,
     SWARM_STATE_DIR: stateDir,
+    SWARM_STATE_LAYOUT: 'legacy',
+    SWARM_MIGRATION_GENERATION: '1',
     SWARM_WINDOW_SEC: '420',
     SWARM_HORIZON_MS: '9000000'
   }

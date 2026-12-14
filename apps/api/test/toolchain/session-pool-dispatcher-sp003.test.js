@@ -41,7 +41,7 @@ const base = { cli: 'agy', repository: 'mpw', gateway: 'g1', provider: 'google',
 const ses = (sessionId, extra = {}) => ({ ...base, sessionId, cacheState: 'warm_observed', ...extra })
 const req = { role: 'worker', repository: 'mpw', cli: 'agy', gateway: 'g1', provider: 'google', model: 'm1', workItem: 'W-1' }
 const plan11 = (args = {}) => check(resolveDispatchTarget({ schemaVersion: 'v1.1', now, request: req, ...args }))
-const obs = (scope, target, kind, minAgo, extra = {}) => ({ scope, target, kind, observedAt: ago(minAgo), ...extra })
+const obs = (scope, target, kind, minAgo, extra = {}) => ({ scope, target, kind, observedAt: ago(minAgo), probeScope: scope, ...(scope === 'model' || scope === 'quotaPool' ? { pool: 'test-pool' } : {}), ...extra })
 const fbc = (model, provider, quotaPool) => ({ model, provider, quotaPool })
 
 test('constants: 7d TTL, cooldowns 503=5m 429=60s unavailable=15m, 30m backoff cap', () => {

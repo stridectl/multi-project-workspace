@@ -259,7 +259,10 @@ export function aggregateRelayTelemetry(reportsDir, { recentWindowMs = DEFAULT_R
     // #310: mtime decides whether this report's failures count as recent; stat
     // failures degrade to historical (conservative — never inflates recency).
     let recent = false
-    try { recent = (nowMs - statSync(join(reportsDir, f)).mtimeMs) <= recentWindowMs } catch { /* keep false */ }
+    try {
+      const ageMs = nowMs - statSync(join(reportsDir, f)).mtimeMs
+      recent = recentWindowMs > 0 && ageMs >= 0 && ageMs <= recentWindowMs
+    } catch { /* keep false */ }
     const bucket = recent ? agg.failureClassesRecent : agg.failureClassesHistorical
     // MEAS-C-311: per-window reports carry attemptedModels at the TOP level
     // (flushWindowReport merges windowTelemetry into the entry), not only under

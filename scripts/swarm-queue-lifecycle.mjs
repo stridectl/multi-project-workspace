@@ -23,15 +23,18 @@ import {
   classifyTaskLifecycle,
   nextPendingJob,
   applyPlanReviewVerdict,
-  parkTask
+  parkTask,
+  auditQueueRecords,
+  repairQueueRecord
 } from '../apps/api/src/toolchain/dispatch/job-queue.js'
 import { acquireOrchestratorLock, releaseOrchestratorLock } from './swarm-orchestrator-lock.mjs'
 import { entrypointAuthorizationGate } from '../apps/api/src/toolchain/dispatch/auth-authority.js'
+import { drainVerdictInbox } from '../apps/api/src/toolchain/dispatch/verdict-inbox.js'
 
 const argv = process.argv.slice(2)
 const positional = []
 const opts = {}
-const boolFlags = new Set(['apply', 'json', 'help'])
+const boolFlags = new Set(['apply', 'json', 'help', 'accept-missing-revision'])
 
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i]
@@ -51,19 +54,26 @@ for (let i = 0; i < argv.length; i++) {
 const command = positional[0] || 'audit'
 
 if (opts.help) {
-  process.stdout.write(`Usage: swarm-queue-lifecycle.mjs <audit|verdict|park> [options]
+  process.stdout.write(`Usage: swarm-queue-lifecycle.mjs <audit|verdict|park|inbox|repair> [options]
 
 Options:
   --queue-dir <dir>         Active queue directory (default: statePaths().queueActiveDir)
   --state-dir <dir>         State root for orchestrator lease (default: statePaths().root)
+  --verdict-inbox <dir>     Verdict inbox directory (default: <state-dir>/verdict-inbox)
   --task-id <id>            Exact task ID (required for verdict/park)
   --verdict <v>             ACCEPT | REJECT | PARK (required for verdict)
   --reason <text>           Reason for verdict or park (required for park and PARK verdict)
   --reviewed-at <iso>       Optional ISO-8601 timestamp
   --expected-revision <n>   Exact queue revision for CAS (required for --apply)
+  --jobs <csv>              Job types for repair (default: plan,build,review)
+  --accept-missing-revision Repair a record written before the queue revision contract
   --apply                   Persist the transition (default: dry-run, no lease, no writes)
   --json                    Emit JSON output
   --help                    Show this help
+
+inbox: list queued verdicts (dry-run) or apply them between ticks with --apply.
+repair: surface structural anomalies and restore a record that cannot advance
+        (legacy id / no jobs / no revision) without rewriting its provenance.
 `)
   process.exit(0)
 }
@@ -73,7 +83,7 @@ function emit(payload, exitCode = 0) {
     process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
   } else if (payload.ok) {
     if (command === 'audit') {
-      process.stdout.write(`lifecycle(audit): total=${payload.stats.total} queued=${payload.stats.queued} review_plan=${payload.stats.review_plan} zombie=${payload.stats.zombie} parked=${payload.stats.parked} done=${payload.stats.done}\n`)
+      process.stdout.write(`lifecycle(audit): total=${payload.stats.total} queued=${payload.stats.queued} review_plan=${payload.stats.review_plan} zombie=${payload.stats.zombie} parked=${payload.stats.parked} done=${payload.stats.done} anomalies=${payload.anomalies?.length ?? 0}\n`)
     } else {
       const mode = payload.applied ? 'applied' : payload.idempotent ? 'idempotent' : 'dry-run'
       process.stdout.write(`lifecycle(${command}:${mode}): ${payload.task?.taskId} state=${payload.task?.state} revision=${payload.task?.queue?.revision}\n`)
@@ -88,7 +98,7 @@ const paths = statePaths()
 const queueDir = resolve(opts['queue-dir'] || paths.queueActiveDir)
 const stateDir = resolve(opts['state-dir'] || paths.root)
 
-if (!['audit', 'verdict', 'park'].includes(command)) {
+if (!['audit', 'verdict', 'park', 'inbox', 'repair'].includes(command)) {
   emit({ ok: false, error: `lifecycle_unknown_command:${command}` }, 2)
 }
 
@@ -103,7 +113,22 @@ if (command === 'audit') {
     revision: t.queue?.revision ?? null,
     nextJob: nextPendingJob(t)?.id ?? null
   }))
-  emit({ ok: true, command: 'audit', queueDir, stats, records }, 0)
+  emit({ ok: true, command: 'audit', queueDir, stats, anomalies: auditQueueRecords(tasks), records }, 0)
+}
+
+if (command === 'inbox' && !opts.apply) {
+  const preview = drainVerdictInbox({
+    stateDir,
+    queueDir,
+    dir: opts['verdict-inbox'] ? resolve(opts['verdict-inbox']) : null,
+    apply: false
+  })
+  if (opts.json) {
+    process.stdout.write(`${JSON.stringify({ ok: true, command: 'inbox', dryRun: true, ...preview }, null, 2)}\n`)
+  } else {
+    process.stdout.write(`lifecycle(inbox:dry-run): pending=${preview.pending} dir=${preview.dir}\n`)
+  }
+  process.exit(0)
 }
 
 const taskId = opts['task-id']
@@ -114,6 +139,17 @@ const expectedRevision = opts['expected-revision'] !== undefined ? Number(opts['
 const apply = Boolean(opts.apply)
 
 function runMutation(doApply) {
+  if (command === 'repair') {
+    const requestedJobs = typeof opts.jobs === 'string' && opts.jobs.trim()
+      ? opts.jobs.split(',').map((type) => ({ type: type.trim() })).filter((job) => job.type)
+      : null
+    return repairQueueRecord(queueDir, taskId, {
+      apply: doApply,
+      ...(requestedJobs ? { jobs: requestedJobs } : {}),
+      ...(reason ? { reason } : {}),
+      acceptMissingRevision: Boolean(opts['accept-missing-revision'])
+    })
+  }
   if (command === 'verdict') {
     return applyPlanReviewVerdict(queueDir, taskId, {
       verdict,
@@ -193,6 +229,21 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
 }
 
 try {
+  if (command === 'inbox') {
+    const res = drainVerdictInbox({
+      stateDir,
+      queueDir,
+      dir: opts['verdict-inbox'] ? resolve(opts['verdict-inbox']) : null,
+      apply: true
+    })
+    releaseLease()
+    if (opts.json) {
+      process.stdout.write(`${JSON.stringify({ ok: true, command: 'inbox', dryRun: false, ...res }, null, 2)}\n`)
+    } else {
+      process.stdout.write(`lifecycle(inbox:applied): applied=${res.applied} deferred=${res.deferred} rejected=${res.rejected}\n`)
+    }
+    process.exit(0)
+  }
   const res = runMutation(true)
   releaseLease()
   emit(res, 0)
