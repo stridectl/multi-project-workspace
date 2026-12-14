@@ -130,6 +130,33 @@ test('orphaned dirty edits are snapshotted first; restore happens only when expl
   }
 })
 
+test('untracked directories are snapshotted recursively without EISDIR and removed only on allowRestore', () => {
+  const dir = tempRepo()
+  const backupRoot = mkdtempSync(join(tmpdir(), 'wi-dir-backup-'))
+  try {
+    mkdirSync(join(dir, 'stray-dir', 'nested'), { recursive: true })
+    writeFileSync(join(dir, 'stray-dir', 'nested', 'artifact.txt'), 'nested stray\n')
+
+    const dry = quarantineDirtyWorktree({ repoDir: dir, workItemId: 'WI-DIR', backupRoot })
+    assert.equal(dry.ok, true)
+    assert.equal(dry.reason, 'orphaned_dirty_snapshot_only')
+    assert.equal(dry.restored, false)
+    const dirEntry = dry.quarantined.find((q) => q.isDirectory)
+    assert.ok(dirEntry, 'expected directory entry in quarantined list')
+    assert.equal(readFileSync(join(dirEntry.snapshotPath, 'nested', 'artifact.txt'), 'utf8'), 'nested stray\n')
+    assert.equal(existsSync(join(dir, 'stray-dir', 'nested', 'artifact.txt')), true)
+
+    const restored = quarantineDirtyWorktree({ repoDir: dir, workItemId: 'WI-DIR', allowRestore: true, backupRoot })
+    assert.equal(restored.ok, true)
+    assert.equal(restored.restored, true)
+    assert.equal(existsSync(join(dir, 'stray-dir')), false)
+    assert.equal(gitStatus(dir), '')
+  } finally {
+    rmSync(backupRoot, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 // --- resting-state-only discovery reconciliation --------------------------------
 
 test('discovery skips in-flight items and attaches evidence instead of duplicating resting ones', () => {

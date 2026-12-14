@@ -17,7 +17,7 @@ import { safeGitArgs } from '../../gitSafe.js'
  *
  * Git access is injected (`runGit`, `readFileSync`) so tests need no real repository.
  */
-import { existsSync, mkdirSync, copyFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, copyFileSync, cpSync, lstatSync, rmSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { join, relative, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -40,9 +40,14 @@ export function parsePorcelainStatus(statusText = '') {
 function snapshotFile({ absPath, repoDir, quarantineDir, untracked }) {
   const rel = relative(repoDir, absPath) || 'file'
   const dest = join(quarantineDir, rel)
+  const isDirectory = lstatSync(absPath).isDirectory()
   mkdirSync(resolve(dest, '..'), { recursive: true })
-  copyFileSync(absPath, dest)
-  return { path: rel, snapshotPath: dest, untracked, sha256: null }
+  if (isDirectory) {
+    cpSync(absPath, dest, { recursive: true })
+  } else {
+    copyFileSync(absPath, dest)
+  }
+  return { path: rel, snapshotPath: dest, untracked, isDirectory, sha256: null }
 }
 
 /**
@@ -110,7 +115,7 @@ export function quarantineDirtyWorktree({
   }
   for (const q of untracked) {
     try {
-      rmFn(join(root, q.path), { force: true })
+      rmFn(join(root, q.path), { recursive: Boolean(q.isDirectory), force: true })
     } catch {
       return { ok: false, reason: 'restore_failed', detail: `unlink:${q.path}`, quarantined, restored: false }
     }
