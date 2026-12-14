@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveStateRoot, statePaths } from '../../../scripts/swarm-state-paths.mjs'
@@ -13,7 +13,8 @@ import {
   grepSessionTranscript,
   grepAllSessionTranscripts,
   buildReadOnlyAskCommand,
-  redactSecrets
+  redactSecrets,
+  resolveHandoffDir
 } from '../src/toolchain/dispatch/session-handoff.js'
 import { evaluateSessionCompaction } from '../src/toolchain/dispatch/session-compactor.js'
 import { shouldHarvestTimeoutArtifact } from '../src/toolchain/dispatch/job-queue.js'
@@ -77,7 +78,8 @@ test('grepSessionTranscript searches handoff card and transcript without LLM', (
       sessionId: 'old-123',
       query: '60KB quota',
       transcriptPath,
-      handoffDir
+      handoffDir,
+      env: { SWARM_STATE_DIR: dir, SWARM_STATE_LAYOUT: 'legacy' }
     })
     assert.equal(res.ok, true)
     assert.equal(res.handoffFound, true)
@@ -128,8 +130,11 @@ test('evaluateSessionCompaction triggers rotate_session on cache_ttl_expired', (
 test('retireSession writes handoff card and records retired-sessions.json', () => {
   const dir = mkdtempSync(join(tmpdir(), 'retire-test-'))
   try {
+    const root = join(dir, 'state')
+    const handoffDir = join(root, 'handoffs')
     const res = retireSession({
-      handoffDir: dir,
+      handoffDir,
+      env: { SWARM_STATE_DIR: root, SWARM_STATE_LAYOUT: 'legacy' },
       sessionId: 'e4748928-5f30-471c-b6ee-4cf3ba073164',
       headSha: 'f3de9d4',
       completed: ['Shipped swarm handoff/ask'],
@@ -137,7 +142,7 @@ test('retireSession writes handoff card and records retired-sessions.json', () =
     })
     assert.equal(res.ok, true)
     assert.equal(res.retiredCount, 1)
-    const card = readLatestHandoff(dir, { sessionId: 'e4748928-5f30-471c-b6ee-4cf3ba073164' })
+    const card = readLatestHandoff(handoffDir, { sessionId: 'e4748928-5f30-471c-b6ee-4cf3ba073164' })
     assert.equal(card.exists, true)
     assert.match(card.content, /Shipped swarm handoff\/ask/)
   } finally {
@@ -151,7 +156,7 @@ test('grepAllSessionTranscripts searches across multiple handoff cards newest-fi
     const handoffDir = join(dir, 'handoffs')
     writeHandoffCard(handoffDir, 'sess-1', buildHandoffCard({ sessionId: 'sess-1', keyDecisions: ['Alpha cache policy'] }))
     writeHandoffCard(handoffDir, 'sess-2', buildHandoffCard({ sessionId: 'sess-2', keyDecisions: ['Beta cache policy'] }))
-    const res = grepAllSessionTranscripts({ query: 'cache policy', handoffDir, homeDir: dir, maxMatches: 5 })
+    const res = grepAllSessionTranscripts({ query: 'cache policy', handoffDir, homeDir: dir, maxMatches: 5, env: { SWARM_STATE_DIR: dir, SWARM_STATE_LAYOUT: 'legacy' } })
     assert.equal(res.ok, true)
     assert.equal(res.mode, 'grep-all')
     assert.equal(res.matchCount, 2)
@@ -263,4 +268,22 @@ test('swarm handoff/ask state root honours SWARM_STATE_DIR then SWARM_STATE_ROOT
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+
+test('Generation-2 handoff defaults and explicit overrides remain inside the canonical handoff namespace', () => {
+  const root = join(tmpdir(), 'f4-handoff-layout-fixture')
+  const env = {
+    SWARM_STATE_DIR: root,
+    SWARM_STATE_LAYOUT: 'canonical',
+    SWARM_MIGRATION_GENERATION: '2',
+    SWARM_MIGRATION_MANIFEST_ROOT: join(root, '..', 'manifest'),
+    SWARM_MIGRATION_WITNESS_ROOT: join(root, '..', 'witness')
+  }
+  const canonical = join(root, 'active', 'handoffs')
+  assert.equal(resolveHandoffDir({ env }), canonical)
+  assert.equal(resolveHandoffDir({ handoffDir: join(canonical, 'nested'), env }), join(canonical, 'nested'))
+  assert.throws(() => resolveHandoffDir({ handoffDir: join(root, 'handoffs'), env }), /handoff_dir_outside_selected_state_layout/)
+  assert.throws(() => resolveHandoffDir({ handoffDir: join(canonical, '..', '..', 'escape'), env }), /handoff_dir_outside_selected_state_layout/)
+  assert.throws(() => resolveHandoffDir({ handoffDir: join(root, 'active', 'handoffs', '..', '..', 'handoffs'), env }), /handoff_dir_outside_selected_state_layout/)
 })

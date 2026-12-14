@@ -43,7 +43,8 @@ export function shouldHarvestTimeoutArtifact({ planDocPath, jobStartedAtMs, minB
 const TERMINAL_STATES = new Set(['done', 'parked', 'ready_to_publish', 'waiting_remote'])
 const VALID_STATES = new Set([
   'queued', 'planning', 'replanning', 'building', 'review_plan', 'review_build',
-  'waiting_remote', 'ready_to_publish', 'publishing', 'done', 'parked'
+  'waiting_remote', 'ready_to_publish', 'publishing', 'done', 'parked',
+  'verified', 'awaiting_verification', 'failed'
 ])
 
 function nowIso() {
@@ -54,13 +55,53 @@ function taskPath(dir, taskId) {
   return join(dir, `${taskId}.json`)
 }
 
+/**
+ * Normalize the historical discovery-registry `id` field at the queue read boundary.
+ * The source record is never rewritten by a read. The next normal queue write emits
+ * only taskId and preserves the original registry identity in provenance.registryId.
+ */
+export function normalizeQueueRecord(record, expectedTaskId = null) {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) {
+    throw new Error('queue_record_invalid')
+  }
+  const hasLegacyId = Object.prototype.hasOwnProperty.call(record, 'id')
+  const legacyId = hasLegacyId ? record.id : null
+  const taskId = record.taskId ?? legacyId
+  if (hasLegacyId) {
+    if (typeof legacyId !== 'string' || !/^[A-Za-z0-9._-]+$/.test(legacyId) || legacyId === '.' || legacyId === '..') {
+      throw new Error('queue_record_identity_invalid:legacy_id')
+    }
+    if (record.taskId !== undefined && record.taskId !== legacyId) {
+      throw new Error(`queue_record_identity_conflict:${String(record.taskId)}:${legacyId}`)
+    }
+  }
+  if (expectedTaskId && taskId !== expectedTaskId) {
+    throw new Error(`queue_record_identity_mismatch:${String(taskId)}:${expectedTaskId}`)
+  }
+  if (!hasLegacyId) return record
+  const priorProvenance = record.provenance && typeof record.provenance === 'object' && !Array.isArray(record.provenance)
+    ? record.provenance
+    : {}
+  if (priorProvenance.registryId !== undefined && priorProvenance.registryId !== legacyId) {
+    throw new Error(`queue_record_registry_id_conflict:${String(priorProvenance.registryId)}:${legacyId}`)
+  }
+  const normalized = {
+    ...record,
+    taskId: legacyId,
+    provenance: { ...priorProvenance, registryId: legacyId }
+  }
+  delete normalized.id
+  return normalized
+}
+
 /** Read every task in the queue, deterministically ordered by taskId. */
 export function readQueue(dir) {
   if (!existsSync(dir)) return []
   const tasks = []
   for (const name of readdirSync(dir).filter((n) => n.endsWith('.json')).sort()) {
     const raw = readFileSync(join(dir, name), 'utf8')
-    tasks.push(JSON.parse(raw))
+    const expectedTaskId = name.slice(0, -'.json'.length)
+    tasks.push(normalizeQueueRecord(JSON.parse(raw), expectedTaskId))
   }
   return tasks
 }
@@ -68,18 +109,37 @@ export function readQueue(dir) {
 export function readTask(dir, taskId) {
   const p = taskPath(dir, taskId)
   if (!existsSync(p)) return null
-  return JSON.parse(readFileSync(p, 'utf8'))
+  return normalizeQueueRecord(JSON.parse(readFileSync(p, 'utf8')), taskId)
 }
 
-/**
- * Atomically write a task. `expectedRevision` enforces compare-and-set: if the on-disk
- * revision differs, the write is rejected instead of clobbering a newer tick.
- */
-export function writeTask(dir, task, { expectedRevision = null } = {}) {
+function assertQueueNativeTask(task) {
+  if (Object.prototype.hasOwnProperty.call(task || {}, 'id')) {
+    throw new Error(`queue_record_identity_invalid:id_present:${String(task.id)}`)
+  }
   const taskId = String(task?.taskId ?? '')
   if (!/^[A-Za-z0-9._-]+$/.test(taskId) || taskId === '.' || taskId === '..') {
     throw new Error('queue_task_id_invalid')
   }
+  if (!VALID_STATES.has(task?.state)) {
+    throw new Error(`queue_state_invalid:${task?.state}`)
+  }
+  if (!Array.isArray(task?.jobs)) {
+    throw new Error('queue_task_jobs_required')
+  }
+  if (task.queue !== undefined && task.queue !== null) {
+    const rev = task.queue?.revision
+    if (!Number.isInteger(rev) || rev < 0) {
+      throw new Error('queue_revision_invalid')
+    }
+  }
+  return taskId
+}
+
+/** Atomically write a task. `expectedRevision` enforces compare-and-set: if the on-disk
+ * revision differs, the write is rejected instead of clobbering a newer tick.
+ */
+export function writeTask(dir, task, { expectedRevision = null } = {}) {
+  const taskId = assertQueueNativeTask(task)
   const paths = statePaths(process.env)
   const canonicalMode = paths.layout === 'canonical'
   if (canonicalMode) {
@@ -316,9 +376,32 @@ export function applyVerdict(task, { verdict, reason = null, reviewedAt = null }
   return { ...task, jobs }
 }
 
-/** Mark a job's outcome and advance the task state. */
-export function completeJob(task, jobId, { status, result = {}, reason = null, state = null }) {
-  const jobs = task.jobs.map((j) => (j.id === jobId ? { ...j, status, result, reason } : j))
+/**
+ * Mark a job's outcome and advance the task state.
+ *
+ * SWARM-DISPATCH-RULES-HARDENING-001 rule 3 — reason preservation: a failed
+ * attempt must never overwrite `job.reason` when it already carries operator or
+ * review feedback (that text feeds the next replan prompt). The failure reason is
+ * appended to `lastFailureReason` instead, and preserved `reason` stays verbatim.
+ */
+export function completeJob(task, jobId, { status, result = {}, reason = null, state = null, now = nowIso() }) {
+  const jobs = task.jobs.map((j) => {
+    if (j.id !== jobId) return j
+    if (status !== 'failed') return { ...j, status, result, reason }
+    const hadFeedback = typeof j.reason === 'string' ? j.reason.trim().length > 0 : j.reason !== null && j.reason !== undefined
+    const next = {
+      ...j,
+      status,
+      result,
+      reason: hadFeedback ? j.reason : reason
+    }
+    if (reason !== null && reason !== undefined) {
+      next.lastFailureReason = reason
+      next.lastFailureAt = now
+    }
+    next.failedAttempts = Number(j.failedAttempts || 0) + 1
+    return next
+  })
   return { ...task, jobs, ...(state ? { state } : {}) }
 }
 

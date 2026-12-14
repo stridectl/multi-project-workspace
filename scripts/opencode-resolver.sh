@@ -101,9 +101,6 @@ if (override) {
   succeed(selected)
 }
 const home = process.env.HOME && process.env.HOME.trim() ? abs(process.env.HOME.trim()) : process.env.HOME || ''
-const stridectlHome = process.env.STRIDECTL_HOME && process.env.STRIDECTL_HOME.trim() ? abs(process.env.STRIDECTL_HOME.trim()) : path.join(home, '.stridectl')
-const sandbox = select(path.join(stridectlHome, 'bin', 'opencode'), 'stridectl_sandbox')
-if (sandbox) succeed(sandbox)
 for (const entry of (process.env.PATH || '').split(delimiter)) {
   if (!entry) continue
   const candidate = abs(path.join(entry, 'opencode'))

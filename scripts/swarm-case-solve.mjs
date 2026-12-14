@@ -23,7 +23,7 @@ const UNRECOVERABLE_RE = /\b(billing|fund|credits?|force[- ]?push|push\s+--force
 
 // SOLVE-005: sibling pool tokens (kept in sync with swarm-measure.mjs, which owns
 // failureClassesByToken attribution) used by the telemetry penalty in the default runner.
-const SIBLING_TOKENS = ['gemini-api', 'hermes', 'opencode', 'agy', 'copilot', 'cline', 'codex', 'vibe', 'direct']
+const SIBLING_TOKENS = ['gemini-api', 'hermes', 'opencode', 'agy', 'copilot', 'cline', 'codex', 'vibe', 'ai-ask-cloudflare', 'ai-ask-gemini', 'ai-ask-openrouter', 'ai-ask-groq', 'ai-ask-nvidia', 'direct-vercel', 'direct-graphn']
 
 // W3: sync wrapper over measure's decision-lesson tags (loaded once per solve);
 // 15 per matching failed decision, capped — mirrors decisionLessonPenalty.

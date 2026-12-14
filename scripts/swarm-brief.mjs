@@ -16,25 +16,33 @@ import { statePaths } from './swarm-state-paths.mjs'
 import {
   grepAllSessionTranscripts,
   readLatestHandoff,
-  resolveDefaultHandoffDir
+  resolveHandoffDir
 } from '../apps/api/src/toolchain/dispatch/session-handoff.js'
 
 export function buildExecutiveBrief({
   goal = '',
-  stateRoot = statePaths().root,
+  env = process.env,
+  stateRoot = null,
   mpwDir = process.env.MPW_DIR || resolve(new URL('..', import.meta.url).pathname),
-  handoffDir = resolveDefaultHandoffDir(),
+  handoffDir = null,
   homeDir = homedir(),
   maxChars = 4000,
   includeHistory = true
 } = {}) {
+  const effectiveEnv = stateRoot ? { ...env, SWARM_STATE_DIR: stateRoot } : env
+  const paths = statePaths(effectiveEnv)
+  stateRoot = paths.root
+  handoffDir = resolveHandoffDir({ handoffDir: handoffDir || paths.handoffsDir, env: effectiveEnv })
   let headSha = 'unknown'
   try {
     headSha = execFileSync('git', safeGitArgs(mpwDir, ['rev-parse', '--short', 'HEAD']), { encoding: 'utf8', timeout: 3000 }).trim()
   } catch {}
 
-  const qDir = join(stateRoot, 'queue/active')
-  const cDir = join(stateRoot, 'queue/cases')
+  const qDir = paths.queueActiveDir
+  const cDir = paths.casesDir
+  if (paths.layout === 'canonical' && (!existsSync(qDir) || !existsSync(cDir))) {
+    throw new Error('canonical_queue_or_cases_directory_missing')
+  }
   const activeTasks = existsSync(qDir)
     ? readdirSync(qDir).filter((f) => f.endsWith('.json')).map((f) => {
         try { const t = JSON.parse(readFileSync(join(qDir, f), 'utf8')); return `${t.taskId}(${t.priority || 'P2'},${t.state})` } catch { return null }
@@ -48,7 +56,7 @@ export function buildExecutiveBrief({
 
   const handoff = readLatestHandoff(handoffDir)
   const historyHits = includeHistory && goal
-    ? grepAllSessionTranscripts({ query: goal, handoffDir, homeDir, maxMatches: 4, maxCharsPerMatch: 160 })
+    ? grepAllSessionTranscripts({ query: goal, handoffDir, homeDir, maxMatches: 4, maxCharsPerMatch: 160, env: effectiveEnv })
     : { matchCount: 0, matches: [] }
 
   const lines = [

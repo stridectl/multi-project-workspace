@@ -248,6 +248,16 @@ function verdictFromJson(obj) {
   return v === 'ACCEPT' || v === 'REJECT' ? v : null
 }
 
+function adaptDirectResponse(raw) {
+  const obj = extractJsonBlock(raw)
+  return {
+    verdict: null,
+    findings: obj?.finalAnswer ?? (typeof raw === 'string' ? raw.trim() : null),
+    failureClass: obj?.ok === false ? 'real_failure' : null,
+    evidence: obj ? { turns: obj.turns ?? null, durationMs: obj.durationMs ?? null } : null
+  }
+}
+
 /** Per-sibling deterministic response adapters. Unknown siblings use the generic text adapter. */
 export const RESPONSE_ADAPTERS = Object.freeze({
   cline: (raw) => {
@@ -284,15 +294,13 @@ export const RESPONSE_ADAPTERS = Object.freeze({
     const verdict = /VERDICT:\s*(ACCEPT|REJECT)\b/i.exec(s)?.[1]?.toUpperCase() ?? null
     return { verdict, findings: s.trim() || null, failureClass: null, evidence: null }
   },
-  direct: (raw) => {
-    const obj = extractJsonBlock(raw)
-    return {
-      verdict: null,
-      findings: obj?.finalAnswer ?? (typeof raw === 'string' ? raw.trim() : null),
-      failureClass: obj?.ok === false ? 'real_failure' : null,
-      evidence: obj ? { turns: obj.turns ?? null, durationMs: obj.durationMs ?? null } : null
-    }
-  }
+  'ai-ask-cloudflare': adaptDirectResponse,
+  'ai-ask-gemini': adaptDirectResponse,
+  'ai-ask-openrouter': adaptDirectResponse,
+  'ai-ask-groq': adaptDirectResponse,
+  'ai-ask-nvidia': adaptDirectResponse,
+  'direct-vercel': adaptDirectResponse,
+  'direct-graphn': adaptDirectResponse
 })
 
 export function translateResponse(sibling, raw, {
@@ -303,7 +311,7 @@ export function translateResponse(sibling, raw, {
 } = {}) {
   const t0 = Date.now()
   const siblingKey = String(sibling || '').toLowerCase()
-  const adapter = RESPONSE_ADAPTERS[siblingKey] || RESPONSE_ADAPTERS[siblingKey.startsWith('direct') ? 'direct' : 'hermes']
+  const adapter = RESPONSE_ADAPTERS[siblingKey] || RESPONSE_ADAPTERS.hermes
   const unknownSibling = !RESPONSE_ADAPTERS[siblingKey]
   let core
   try {

@@ -348,7 +348,7 @@ describe('swarm-improve dry-run evaluation', () => {
     const root = tmpRoot(t);
     seedUsage(root, usageRows('canon-adapter', 1, 0), 'canonical');
     seedUsage(root, usageRows('legacy-adapter', 1, 0), 'legacy');
-    const { out } = runOk(root, [], { SWARM_STATE_LAYOUT: 'canonical' });
+    const { out } = runOk(root, [], { SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: join(root, '..', 'manifest'), SWARM_MIGRATION_WITNESS_ROOT: join(root, '..', 'witness') });
     const adapters = out.adapterFixes.map((f) => f.adapter);
     assert.ok(adapters.includes('canon-adapter'));
     assert.ok(!adapters.includes('legacy-adapter'));
@@ -685,7 +685,7 @@ describe('swarm-improve canonical layout apply', () => {
       SWARM_ORCHESTRATOR_LEASE_PARENT: '1'
     });
     assert.notEqual(res.status, 0);
-    assert.match(res.stderr, /canonical_migration_context_missing/);
+    assert.match(res.stderr, /generation2_state_pin_incomplete|canonical_migration_context_missing/);
     assert.doesNotMatch(res.stdout, /"ok":true/);
     assert.equal(existsSync(canonicalLessonsPath(root)), false);
   });
@@ -696,7 +696,7 @@ describe('swarm-improve canonical layout apply', () => {
     mkdirSync(join(root, 'active', 'lessons'), { recursive: true });
     const res = runImprove(root, ['--apply'], { SWARM_STATE_LAYOUT: 'canonical' });
     assert.notEqual(res.status, 0);
-    assert.match(res.stderr, /canonical_migration_context_missing/);
+    assert.match(res.stderr, /generation2_state_pin_incomplete|canonical_migration_context_missing/);
     assert.equal(existsSync(canonicalLessonsPath(root)), false);
   });
 
@@ -705,6 +705,9 @@ describe('swarm-improve canonical layout apply', () => {
     seedUsage(root, usageRows('hermes', 3, 3), 'canonical');
     const { out } = runOk(root, ['--apply'], {
       SWARM_STATE_LAYOUT: 'canonical',
+      SWARM_MIGRATION_GENERATION: '2',
+      SWARM_MIGRATION_MANIFEST_ROOT: join(root, '..', 'manifest'),
+      SWARM_MIGRATION_WITNESS_ROOT: join(root, '..', 'witness'),
       SWARM_ORCHESTRATOR_LEASE_PARENT: '1'
     });
     assert.equal(out.mode, 'apply');

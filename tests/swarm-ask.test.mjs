@@ -66,8 +66,8 @@ describe('swarm-ask CLI', () => {
 
   test('grep mode searches a session handoff card and reports structured matches', (t) => {
     const home = tmpDir(t, 'ask-handoff-')
-    const handoffDir = join(home, 'handoffs')
-    mkdirSync(handoffDir)
+    const handoffDir = join(home, 'state-root', 'handoffs')
+    mkdirSync(handoffDir, { recursive: true })
     writeFileSync(join(handoffDir, 's-42.md'), [
       '# Session Handoff: s-42',
       '- created_at: 2026-01-01T00:00:00.000Z',
@@ -108,7 +108,7 @@ describe('swarm-ask CLI', () => {
 
     const res = runAsk([
       '--session', 's-tx',
-      '--handoff-dir', join(home, 'handoffs'),
+      '--handoff-dir', join(home, 'state-root', 'handoffs'),
       '--transcript', transcript,
       '--json',
       '--max-matches', '2',
@@ -134,7 +134,7 @@ describe('swarm-ask CLI', () => {
 
     const res = runAsk([
       '--session', 's-none',
-      '--handoff-dir', join(home, 'handoffs'),
+      '--handoff-dir', join(home, 'state-root', 'handoffs'),
       '--transcript', transcript,
       'zebra'
     ], { home })
@@ -146,8 +146,8 @@ describe('swarm-ask CLI', () => {
 
   test('--all scans handoff cards across sessions and reports coverage', (t) => {
     const home = tmpDir(t, 'ask-all-')
-    const handoffDir = join(home, 'handoffs')
-    mkdirSync(handoffDir)
+    const handoffDir = join(home, 'state-root', 'handoffs')
+    mkdirSync(handoffDir, { recursive: true })
     writeFileSync(join(handoffDir, 'a-one.md'), '# a\n- gamma canvas\n')
     writeFileSync(join(handoffDir, 'b-two.md'), '# b\n- delta canvas\n')
 
@@ -192,7 +192,7 @@ describe('swarm-ask CLI', () => {
     const res = runAsk([
       '--parent-slot', 'parent1',
       '--ring-state-dir', ringDir,
-      '--handoff-dir', join(home, 'handoffs'),
+      '--handoff-dir', join(home, 'state-root', 'handoffs'),
       '--json',
       'ring slot'
     ], { home })
@@ -296,8 +296,8 @@ describe('swarm-ask CLI', () => {
   test('llm dry-run builds a read-only command without recording a pool call', (t) => {
     const home = tmpDir(t, 'ask-llm-dry-')
     const stateDir = join(home, 'state-root', 'overnight')
-    const handoffDir = join(home, 'handoffs')
-    mkdirSync(handoffDir)
+    const handoffDir = join(home, 'state-root', 'handoffs')
+    mkdirSync(handoffDir, { recursive: true })
     const big = join(home, 'big.jsonl')
     writeFileSync(big, '{"role":"assistant","content":"' + 'x'.repeat(61000) + '"}\n')
 
@@ -332,8 +332,8 @@ describe('swarm-ask CLI', () => {
   test('llm executes the bounded read-only command and propagates the child exit code', (t) => {
     const home = tmpDir(t, 'ask-llm-run-')
     const stateDir = join(home, 'state-root', 'overnight')
-    const handoffDir = join(home, 'handoffs')
-    mkdirSync(handoffDir)
+    const handoffDir = join(home, 'state-root', 'handoffs')
+    mkdirSync(handoffDir, { recursive: true })
     const binDir = join(home, 'bin')
     mkdirSync(binDir)
     const fakeAgy = join(binDir, 'agy')

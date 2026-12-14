@@ -7,11 +7,11 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { resolveStateRoot } from './swarm-state-paths.mjs'
+import { statePaths } from './swarm-state-paths.mjs'
 import {
   buildHandoffCard,
   readLatestHandoff,
-  resolveDefaultHandoffDir,
+  resolveHandoffDir,
   retireSession,
   writeHandoffCard
 } from '../apps/api/src/toolchain/dispatch/session-handoff.js'
@@ -39,8 +39,8 @@ Options:
   process.exit(0)
 }
 
-const handoffDir = flag('--handoff-dir', resolveDefaultHandoffDir())
-const stateRoot = resolveStateRoot()
+const paths = statePaths(process.env)
+const handoffDir = resolveHandoffDir({ handoffDir: flag('--handoff-dir', paths.handoffsDir), env: process.env })
 const mpwDir = process.env.MPW_DIR || join(homedir(), 'Code', 'multi-project-workspace')
 
 if (has('--read')) {
@@ -65,11 +65,13 @@ function detectHeadSha() {
 
 function detectOpenQueueItems() {
   const items = []
-  for (const [sub, filterFn, fmt] of [
-    ['queue/active', (t) => t.state !== 'done', (t) => `task:${t.taskId} (${t.priority || 'P2'}, ${t.state})`],
-    ['queue/cases', (c) => c.state === 'open_case', (c) => `case:${c.id} (${(c.options || []).length} opts)`]
+  if (paths.layout === 'canonical' && (!existsSync(paths.queueActiveDir) || !existsSync(paths.casesDir))) {
+    throw new Error('canonical_queue_or_cases_directory_missing')
+  }
+  for (const [dir, filterFn, fmt] of [
+    [paths.queueActiveDir, (t) => t.state !== 'done', (t) => `task:${t.taskId} (${t.priority || 'P2'}, ${t.state})`],
+    [paths.casesDir, (c) => c.state === 'open_case', (c) => `case:${c.id} (${(c.options || []).length} opts)`]
   ]) {
-    const dir = join(stateRoot, sub)
     if (!existsSync(dir)) continue
     for (const f of readdirSync(dir).filter((x) => x.endsWith('.json')).slice(0, 5)) {
       try {
@@ -90,6 +92,7 @@ const headSha = detectHeadSha()
 if (has('--retire')) {
   const retired = retireSession({
     handoffDir,
+    env: process.env,
     sessionId,
     headSha,
     completed: flag('--completed', ''),

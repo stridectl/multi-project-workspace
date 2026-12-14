@@ -91,7 +91,7 @@ test('defaultLessonPaths derives legacy-layout paths from SWARM_STATE_DIR', (t) 
 
 test('defaultLessonPaths derives canonical-layout paths from SWARM_STATE_DIR', (t) => {
   const root = tmpDir(t)
-  const p = defaultLessonPaths({ SWARM_STATE_DIR: root, SWARM_STATE_LAYOUT: 'canonical' })
+  const p = defaultLessonPaths({ SWARM_STATE_DIR: root, SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: path.join(root, '..', 'manifest'), SWARM_MIGRATION_WITNESS_ROOT: path.join(root, '..', 'witness') })
   assert.equal(p.lessonsPath, path.join(root, 'active', 'lessons', 'lesson-register.json'))
   assert.equal(p.casesDir, path.join(root, 'active', 'queue', 'cases'))
   assert.equal(p.queueDir, path.join(root, 'active', 'queue', 'active'))

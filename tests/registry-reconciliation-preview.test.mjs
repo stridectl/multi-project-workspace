@@ -376,7 +376,7 @@ test('canonical layout reads active/* cases and queue dirs, legacy decoys ignore
   const legacy = legacyDirs(fx.stateRoot)
   writeJsonDir(legacy.queueActiveDir, [{ name: 'q.json', value: { taskId: 'legacy-task', state: 'queued' } }])
   createFindingsDb(legacy.casesDir, [{ id: 'CASE-L', state: 'observed' }])
-  const { report } = runOk({ env: { ...fx.env, SWARM_STATE_LAYOUT: 'canonical' } })
+  const { report } = runOk({ env: { ...fx.env, SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: path.join(fx.stateRoot, '..', 'manifest'), SWARM_MIGRATION_WITNESS_ROOT: path.join(fx.stateRoot, '..', 'witness') } })
   assert.equal(report.paths.findingsDatabase, path.join(c.casesDir, 'cases.sqlite'))
   assert.equal(report.counts.findingsCases, 1)
   assert.deepEqual(report.identityCrosswalk.findingsOnly, ['CASE-C'])

@@ -38,9 +38,13 @@ test('ai-ask provider aliases invoke the expected backend without paid authoriza
     ['ai-ask', 'opencode'],
     ['ai-ask-opencode', 'opencode'],
     ['ai-ask-gemini', 'gemini'],
-    ['ai-ask-cf', 'cf']
+    ['ai-ask-cf', 'cf'],
+    ['ai-ask-cloudflare', 'cf'],
+    ['ai-ask-openrouter', 'opencode', 'console-openrouter/openrouter/free'],
+    ['ai-ask-groq', 'opencode', 'console-groq/openai/gpt-oss-120b'],
+    ['ai-ask-nvidia', 'opencode', 'console-nvidia/deepseek-ai/deepseek-v4.1-flash']
   ]
-  for (const [provider, expected] of cases) {
+  for (const [provider, expected, expectedModel] of cases) {
     const result = f.run(provider)
     assert.equal(result.status, 0, result.stderr)
     const output = JSON.parse(result.stdout)
@@ -51,6 +55,10 @@ test('ai-ask provider aliases invoke the expected backend without paid authoriza
     assert.deepEqual(call.args.slice(0, 2), ['--provider', expected])
     assert.ok(call.args.includes('--prompt'))
     assert.ok(call.args.includes('--out'))
+    if (expectedModel) {
+      assert.ok(call.args.includes('--model'))
+      assert.equal(call.args[call.args.indexOf('--model') + 1], expectedModel)
+    }
     assert.equal(call.args.includes('--allow-paid'), false)
     assert.match(call.prompt, /### SYSTEM/)
     assert.match(call.prompt, /### USER[\s\S]*user request/)

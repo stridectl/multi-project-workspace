@@ -1,6 +1,8 @@
 # OPENCODE-CLI-PATH-DECOUPLING-001
 
-**Status:** R0 baseline specification; R1 implementation authorized
+> **SUPERSEDED — HISTORICAL ONLY (2026-12-13).** This document's former `stridectl_sandbox`-before-PATH rule was the direct source of the private OpenCode resolution/provisioning behavior that conflicted with the later Co-CLI architecture. It is not normative and must not be used to implement or deploy OpenCode resolution. The active contract is [NATIVE-CLI-OWNERSHIP-001](NATIVE-CLI-OWNERSHIP-001.md): explicit `OPENCODE_BIN` → user `PATH` → `~/.opencode/bin/opencode` fallback; no StrideCtl-private OpenCode candidate or PATH prefix.
+
+**Status:** SUPERSEDED; retained for historical provenance only
 **Contract:** `opencode-resolver/v1`
 **Baseline commit:** `ae63c36a4f2a22a2afbc96076f819e3e8130c769`
 

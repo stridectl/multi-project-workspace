@@ -37,7 +37,7 @@ function resolvedCase(overrides = {}) {
 
 describe('constants and measureLedgerPath', () => {
   test('SIBLING_TOKENS exact', () => {
-    assert.deepEqual(SIBLING_TOKENS, ['gemini-api', 'hermes', 'opencode', 'agy', 'copilot', 'cline', 'codex', 'vibe', 'direct']);
+    assert.deepEqual(SIBLING_TOKENS, ['gemini-api', 'hermes', 'opencode', 'agy', 'copilot', 'cline', 'codex', 'vibe', 'ai-ask-cloudflare', 'ai-ask-gemini', 'ai-ask-openrouter', 'ai-ask-groq', 'ai-ask-nvidia', 'direct-vercel', 'direct-graphn']);
   });
   test('DEFAULT_RECENT_WINDOW_MS is 7 days', () => {
     assert.equal(DEFAULT_RECENT_WINDOW_MS, 7 * 24 * 60 * 60 * 1000);
@@ -625,14 +625,17 @@ describe('aggregateRelayTelemetry', () => {
       { status: 'failed', stderrTail: '401 Unauthorized: invalid api key', model: 'copilot-1' },
       { status: 'failed', error: '503 service unavailable, timeout', model: 'cline-1' },
       { status: 'failed', signal: 'SIGKILL', model: 'vibe-1' },
-      { status: 'cli_outcome_failed', model: 'direct-1' },
+      { status: 'cli_outcome_failed', model: 'direct-vercel-1' },
+      { status: 'cli_outcome_failed', model: 'direct-graphn-1' },
+      { status: 'cli_outcome_failed', model: 'ai-ask-cloudflare-1' },
+      { status: 'cli_outcome_failed', model: 'ai-ask-groq-1' },
       { status: 'failed', stderrTail: 'Forbidden 403', model: 'unknownthing' }
     ] }, NOW);
     const agg = aggregateRelayTelemetry(dir, { nowMs: NOW });
-    assert.equal(agg.attemptsTotal, 5);
-    assert.deepEqual(agg.failureClasses, { auth_failure: 2, transient: 1, stall_killed: 1, legacy_cli_outcome_failed: 1 });
-    assert.deepEqual(agg.failureClassesBackfilled, { stall_killed: 1, legacy_cli_outcome_failed: 1 });
-    assert.deepEqual(agg.failureClassesByToken, { copilot: 1, cline: 1, vibe: 1, direct: 1 });
+    assert.equal(agg.attemptsTotal, 8);
+    assert.deepEqual(agg.failureClasses, { auth_failure: 2, transient: 1, stall_killed: 1, legacy_cli_outcome_failed: 4 });
+    assert.deepEqual(agg.failureClassesBackfilled, { stall_killed: 1, legacy_cli_outcome_failed: 4 });
+    assert.deepEqual(agg.failureClassesByToken, { copilot: 1, cline: 1, vibe: 1, 'direct-vercel': 1, 'direct-graphn': 1, 'ai-ask-cloudflare': 1, 'ai-ask-groq': 1 });
     assert.deepEqual(agg.failureClassesRecent, agg.failureClasses);
   });
 

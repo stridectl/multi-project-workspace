@@ -58,26 +58,29 @@ test('T04 directory as explicit override fails closed', (t) => {
   assert.equal(result.reason, 'invalid_opencode_bin')
 })
 
-test('T05 whitespace-only override is unset and Tier 2 is considered', (t) => {
+test('T05 whitespace-only override is unset and user PATH is considered', (t) => {
   const f = fixture(t)
-  const target = f.bin('custom-stridectl/bin/opencode')
+  const privateBin = f.bin('custom-stridectl/bin/opencode')
+  const target = f.bin('path/opencode')
   const result = resolveOpenCodeBin({
-    env: f.env({ OPENCODE_BIN: '   ', STRIDECTL_HOME: join(f.root, 'custom-stridectl') })
+    env: f.env({ OPENCODE_BIN: '   ', STRIDECTL_HOME: join(f.root, 'custom-stridectl'), PATH: join(f.root, 'path') })
   })
   assert.equal(result.ok, true)
-  assert.equal(result.source, 'stridectl_sandbox')
+  assert.equal(result.source, 'path')
   assert.equal(result.realPath, target)
+  assert.ok(!result.checked.some((item) => item.candidate === privateBin))
 })
 
-test('T06 StrideCtl sandbox binary takes precedence over PATH', (t) => {
+test('T06 user PATH takes precedence and StrideCtl-private OpenCode copies are ignored', (t) => {
   const f = fixture(t)
-  const sandbox = f.bin('home/.stridectl/bin/opencode')
-  f.bin('path/opencode')
+  const privateBin = f.bin('home/.stridectl/bin/opencode')
+  const target = f.bin('path/opencode')
   const result = resolveOpenCodeBin({
     env: f.env({ HOME: join(f.root, 'home'), PATH: join(f.root, 'path') })
   })
-  assert.equal(result.source, 'stridectl_sandbox')
-  assert.equal(result.realPath, sandbox)
+  assert.equal(result.source, 'path')
+  assert.equal(result.realPath, target)
+  assert.ok(!result.checked.some((item) => item.candidate === privateBin))
 })
 
 test('T07 PATH fallback resolves first valid candidate after missing entries', (t) => {
@@ -91,14 +94,13 @@ test('T07 PATH fallback resolves first valid candidate after missing entries', (
   assert.equal(result.source, 'path')
   assert.equal(result.realPath, target)
   assert.deepEqual(result.checked, [
-    { candidate: join(f.home, '.stridectl', 'bin', 'opencode'), source: 'stridectl_sandbox' },
-    { candidate: join(missing, 'opencode'), source: 'path' },
+        { candidate: join(missing, 'opencode'), source: 'path' },
     { candidate: target, source: 'path' }
   ])
   assert.deepEqual(result.skipped, [{ candidate: join(missing, 'opencode'), status: 'not_executable' }])
 })
 
-test('T08 legacy fallback is retained after sandbox and PATH miss', (t) => {
+test('T08 legacy fallback is retained after PATH miss', (t) => {
   const f = fixture(t)
   const legacy = f.bin('home/.opencode/bin/opencode')
   const result = resolveOpenCodeBin({ env: f.env({ HOME: join(f.root, 'home'), PATH: '' }) })
@@ -143,14 +145,16 @@ test('T11 all tiers absent returns opencode_not_found', (t) => {
   assert.ok(Array.isArray(result.skipped))
 })
 
-test('STRIDECTL_HOME override is honored as the Tier 2 root', (t) => {
+test('STRIDECTL_HOME does not select a private OpenCode binary', (t) => {
   const f = fixture(t)
-  const target = f.bin('alternate-root/bin/opencode')
+  const privateBin = f.bin('alternate-root/bin/opencode')
+  const pathBin = f.bin('path/opencode')
   const result = resolveOpenCodeBin({
-    env: f.env({ STRIDECTL_HOME: join(f.root, 'alternate-root') })
+    env: f.env({ STRIDECTL_HOME: join(f.root, 'alternate-root'), PATH: join(f.root, 'path') })
   })
-  assert.equal(result.source, 'stridectl_sandbox')
-  assert.equal(result.realPath, target)
+  assert.equal(result.source, 'path')
+  assert.equal(result.realPath, pathBin)
+  assert.ok(!result.checked.some((item) => item.candidate === privateBin))
 })
 
 test('PATH search is left-to-right and ignores empty segments', (t) => {
@@ -203,8 +207,30 @@ test('later valid PATH candidate resolves after self-referential wrapper is skip
     { candidate: wrapper, realPath: wrapper, status: 'self_referential_wrapper' }
   ])
   assert.deepEqual(result.checked, [
-    { candidate: join(f.home, '.stridectl', 'bin', 'opencode'), source: 'stridectl_sandbox' },
-    { candidate: wrapper, source: 'path' },
+        { candidate: wrapper, source: 'path' },
     { candidate: valid, source: 'path' }
   ])
+})
+
+
+test('conventional home fallback rejects a self-referential OpenCode wrapper', (t) => {
+  const f = fixture(t)
+  const wrapper = f.bin('home/.opencode/bin/opencode', '#!/bin/sh\nexec "$(dirname "$0")/opencode" "$@"\n')
+  const result = resolveOpenCodeBin({ env: f.env({ HOME: join(f.root, 'home') }) })
+  assert.equal(result.ok, false)
+  assert.equal(result.reason, 'self_referential_wrapper')
+  assert.ok(result.checked.some((item) => item.candidate === wrapper && item.source === 'legacy_fallback'))
+  assert.ok(result.skipped.some((item) => item.candidate === wrapper && item.status === 'self_referential_wrapper'))
+})
+
+
+test('explicit OPENCODE_BIN self-reference fails closed without PATH fallback', (t) => {
+  const f = fixture(t)
+  const wrapper = f.bin('override/opencode', '#!/bin/sh\nexec "$(dirname "$0")/opencode" "$@"\n')
+  f.bin('path/opencode')
+  const result = resolveOpenCodeBin({ env: f.env({ OPENCODE_BIN: wrapper, PATH: join(f.root, 'path') }) })
+  assert.equal(result.ok, false)
+  assert.equal(result.reason, 'invalid_opencode_bin')
+  assert.deepEqual(result.checked.map((item) => item.source), ['override'])
+  assert.equal(result.skipped[0].status, 'self_referential_wrapper')
 })

@@ -51,7 +51,7 @@ test('CACHE-C-314: cacheEligible only for groq pool + gpt-oss model, with warm-r
 
 test('CACHE-C-314: static-prefix ordering — invariant instructions first, variable header last', () => {
   const mk = (window) => buildSiblingPrompt({
-    mode: 'discover', window, windows: 4, sibling: 'direct', siblingSlot: 'sibling2',
+    mode: 'discover', window, windows: 4, sibling: 'ai-ask-cloudflare', siblingSlot: 'sibling2',
     softWindowSec: 300, reportPath: `/tmp/w${window}.json`, deadlineIso: '2026-11-23T10:05:00.000Z'
   })
   const p1 = mk(1)
@@ -180,12 +180,12 @@ test('SESS-C-315: buildSiblingCommand appends -s <id> only when resuming', () =>
 })
 
 test('SESS-C-315: inheritPersistedSessions carries session ids only on matching CLI slots', () => {
-  let state = createRingState({ siblings: ['hermes', 'direct', 'gemini-api', 'opencode'], mode: 'pipeline', nowIso: '2026-11-29T03:00:00.000Z' })
+  let state = createRingState({ siblings: ['hermes', 'ai-ask-cloudflare', 'gemini-api', 'opencode'], mode: 'pipeline', nowIso: '2026-11-29T03:00:00.000Z' })
   const persisted = {
     slots: {
       sibling1: { cli: 'hermes', sessionId: 'ses_h', sessionOkAt: '2026-11-29T02:50:00.000Z' },
       sibling4: { cli: 'opencode', sessionId: 'ses_o', sessionOkAt: '2026-11-29T02:39:17.040Z' },
-      // Roster drift: persisted sibling2 was opencode, new sibling2 is direct — must NOT inherit.
+      // Roster drift: persisted sibling2 was opencode, new sibling2 is ai-ask-cloudflare — must NOT inherit.
       sibling2: { cli: 'opencode', sessionId: 'ses_stale', sessionOkAt: '2026-11-29T02:50:00.000Z' }
     }
   }

@@ -70,6 +70,13 @@ export function resolveOpenCodeBin(options = {}) {
   const cwd = resolve(options.cwd ?? process.cwd())
   const checked = []
   const skipped = []
+  const selfPaths = new Set()
+  const callerPath = options.callerPath ?? process.argv[1]
+  for (const value of [RESOLVER_PATH, callerPath, ...(options.excludeRealPaths ?? [])]) {
+    if (typeof value !== 'string' || !value.trim()) continue
+    const realPath = canonicalPath(resolve(cwd, value))
+    if (realPath) selfPaths.add(realPath)
+  }
   const override = typeof env.OPENCODE_BIN === 'string' ? env.OPENCODE_BIN.trim() : ''
 
   if (override) {
@@ -78,25 +85,16 @@ export function resolveOpenCodeBin(options = {}) {
     if (!result.ok) {
       return failure('invalid_opencode_bin', `OPENCODE_BIN is not an executable regular file: ${candidate}`, checked, skipped)
     }
+    if (selfPaths.has(result.realPath) || hasOpencode2WrapperSignature(candidate, result.realPath)) {
+      skipped.push({ candidate, realPath: result.realPath, status: 'self_referential_wrapper' })
+      return failure('invalid_opencode_bin', `OPENCODE_BIN resolves to a self-referential OpenCode wrapper: ${candidate}`, checked, skipped)
+    }
     return { ok: true, ...result, skipped }
   }
 
   const home = typeof env.HOME === 'string' && env.HOME.trim()
     ? resolve(cwd, env.HOME.trim())
     : resolve(cwd, process.env.HOME || '')
-  const stridectlHome = typeof env.STRIDECTL_HOME === 'string' && env.STRIDECTL_HOME.trim()
-    ? resolve(cwd, env.STRIDECTL_HOME.trim())
-    : join(home, '.stridectl')
-  const sandbox = resolveCandidate(join(stridectlHome, 'bin', 'opencode'), 'stridectl_sandbox', checked)
-  if (sandbox.ok) return { ok: true, ...sandbox, skipped }
-
-  const selfPaths = new Set()
-  const callerPath = options.callerPath ?? process.argv[1]
-  for (const value of [RESOLVER_PATH, callerPath, ...(options.excludeRealPaths ?? [])]) {
-    if (typeof value !== 'string' || !value.trim()) continue
-    const realPath = canonicalPath(resolve(cwd, value))
-    if (realPath) selfPaths.add(realPath)
-  }
 
   const pathValue = typeof env.PATH === 'string' ? env.PATH : ''
   for (const entry of pathValue.split(delimiter)) {
@@ -118,8 +116,15 @@ export function resolveOpenCodeBin(options = {}) {
     return { ok: true, binPath: candidate, realPath, source: 'path', skipped, checked }
   }
 
-  const legacy = resolveCandidate(join(home, '.opencode', 'bin', 'opencode'), 'legacy_fallback', checked)
-  if (legacy.ok) return { ok: true, ...legacy, skipped }
+  const legacyCandidate = resolve(cwd, join(home, '.opencode', 'bin', 'opencode'))
+  const legacy = resolveCandidate(legacyCandidate, 'legacy_fallback', checked)
+  if (legacy.ok) {
+    if (selfPaths.has(legacy.realPath) || hasOpencode2WrapperSignature(legacyCandidate, legacy.realPath)) {
+      skipped.push({ candidate: legacyCandidate, realPath: legacy.realPath, status: 'self_referential_wrapper' })
+    } else {
+      return { ok: true, ...legacy, skipped }
+    }
+  }
 
   const hadSelfReference = skipped.some((item) => item.status === 'self_referential_wrapper')
   return failure(

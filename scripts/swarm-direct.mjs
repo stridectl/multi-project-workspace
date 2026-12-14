@@ -13,7 +13,7 @@ import { runDirectToolLoop } from '../apps/api/src/toolchain/dispatch/direct-too
 
 const argv = process.argv.slice(2)
 if (argv.includes('--help') || argv.includes('-h')) {
-  process.stdout.write(`Usage: node scripts/swarm-direct.mjs --provider <cloudflare|vercel|graphn|ai-ask|ai-ask-opencode|ai-ask-gemini|ai-ask-cf> --prompt <text> [options]
+  process.stdout.write(`Usage: node scripts/swarm-direct.mjs --provider <cloudflare|vercel|graphn|ai-ask|ai-ask-opencode|ai-ask-gemini|ai-ask-cf|ai-ask-cloudflare|ai-ask-openrouter|ai-ask-groq|ai-ask-nvidia> --prompt <text> [options]
       --provider <cloudflare|vercel|graphn|ai-ask-*>  Direct endpoint (default: cloudflare; ai-ask defaults to opencode)
   -p, --prompt <text>                 Prompt text (required)
       --repo <dir>                    Repository root for local tools (default: cwd)
@@ -83,12 +83,21 @@ if (opts.provider === 'cloudflare') {
     }).then((x) => x.json()).then(captureUsage)
     return r?.choices?.[0]?.message?.content ?? ''
   }
-} else if (['ai-ask', 'ai-ask-opencode', 'ai-ask-gemini', 'ai-ask-cf'].includes(opts.provider)) {
+} else if (['ai-ask', 'ai-ask-opencode', 'ai-ask-gemini', 'ai-ask-cf', 'ai-ask-cloudflare', 'ai-ask-openrouter', 'ai-ask-groq', 'ai-ask-nvidia'].includes(opts.provider)) {
+  const aiAskModel = ({
+    'ai-ask-openrouter': 'console-openrouter/openrouter/free',
+    'ai-ask-groq': 'console-groq/openai/gpt-oss-120b',
+    'ai-ask-nvidia': 'console-nvidia/deepseek-ai/deepseek-v4.1-flash'
+  })[opts.provider] || null
   const aiAskProvider = ({
     'ai-ask': 'opencode',
     'ai-ask-opencode': 'opencode',
+    'ai-ask-openrouter': 'opencode',
+    'ai-ask-groq': 'opencode',
+    'ai-ask-nvidia': 'opencode',
     'ai-ask-gemini': 'gemini',
-    'ai-ask-cf': 'cf'
+    'ai-ask-cf': 'cf',
+    'ai-ask-cloudflare': 'cf'
   })[opts.provider]
   const aiAskBin = process.env.AI_ASK_BIN || join(home, 'Code/entry/AI/ai-ask.sh')
   try {
@@ -105,7 +114,9 @@ if (opts.provider === 'cloudflare') {
     try {
       const promptText = messages.map((message) => `### ${String(message.role || 'message').toUpperCase()}\n\n${String(message.content ?? '')}`).join('\n\n')
       writeFileSync(promptFile, promptText, { encoding: 'utf8', mode: 0o600 })
-      const result = spawnSync(aiAskBin, ['--provider', aiAskProvider, '--prompt', promptFile, '--out', outputFile], {
+      const aiAskArgs = ['--provider', aiAskProvider, '--prompt', promptFile, '--out', outputFile]
+      if (aiAskModel) aiAskArgs.push('--model', aiAskModel)
+      const result = spawnSync(aiAskBin, aiAskArgs, {
         cwd: opts.repoDir,
         encoding: 'utf8',
         maxBuffer: 10 * 1024 * 1024

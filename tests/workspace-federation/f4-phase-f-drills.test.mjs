@@ -59,7 +59,7 @@ function drillFixture() {
     operationId: OP,
     entry: { attempt_id: 'baseline-att-0', stage: 'committed', target_rel: 'active/overnight/overnight-report.json', commit_state: 'committed' }
   })
-  const env = { SWARM_STATE_DIR: stateRoot, SWARM_STATE_LAYOUT: 'canonical' }
+  const env = { SWARM_STATE_DIR: stateRoot, SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: join(base, 'manifest'), SWARM_MIGRATION_WITNESS_ROOT: join(base, 'witness') }
   const systemctl = (unit) => {
     if (unit === 'swarm-overnight.timer') {
       return { ActiveState: 'active', UnitFileState: 'enabled', NextElapseUSecRealtime: 'Sat 2026-12-05 03:45:00 UTC' }

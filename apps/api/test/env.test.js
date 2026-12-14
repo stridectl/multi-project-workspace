@@ -191,7 +191,7 @@ test('swarm state env resolver reports canonical migration context without value
 })
 
 test('swarm state paths resolve through the shared swarm state env resolver', () => {
-  const paths = statePaths({ SWARM_STATE_DIR: '/tmp/state-shared', SWARM_STATE_LAYOUT: 'canonical' })
+  const paths = statePaths({ SWARM_STATE_DIR: '/tmp/state-shared', SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: '/tmp/manifest', SWARM_MIGRATION_WITNESS_ROOT: '/tmp/witness' })
   assert.equal(paths.root, '/tmp/state-shared')
   assert.equal(paths.layout, 'canonical')
   assert.equal(paths.queueActiveDir, '/tmp/state-shared/active/queue/active')

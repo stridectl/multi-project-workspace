@@ -60,7 +60,7 @@ test('R4-04 self-referential opencode wrapper is rejected', (t) => {
   assert.equal(result.skipped.some((item) => item.realPath === wrapper && item.status === 'self_referential_wrapper'), true)
 })
 
-test('R4-05 legacy fallback remains available after sandbox and PATH misses', (t) => {
+test('R4-05 legacy fallback remains available after PATH misses', (t) => {
   const f = fixture(t)
   const legacy = f.bin('home/.opencode/bin/opencode')
   const result = resolveOpenCodeBin({ env: f.env({ HOME: join(f.root, 'home') }) })

@@ -70,7 +70,7 @@ function fixture({ ageSeconds = 60 } = {}) {
   makeDb(join(stateRoot, 'active/queue/cases/cases.sqlite'))
   makeDb(join(stateRoot, 'queue/cases/cases.sqlite'))
   mkdirSync(join(stateRoot, 'ledger/overnight'), { recursive: true })
-  const env = { SWARM_STATE_DIR: stateRoot, SWARM_STATE_LAYOUT: 'canonical' }
+  const env = { SWARM_STATE_DIR: stateRoot, SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: join(base, 'manifest'), SWARM_MIGRATION_WITNESS_ROOT: join(base, 'witness') }
   const systemctl = (unit) => {
     if (unit === 'swarm-overnight.timer') return {
       ActiveState: 'active', UnitFileState: 'enabled', NextElapseUSecRealtime: 'Sat 2026-12-05 00:15:00 UTC'

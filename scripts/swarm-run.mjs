@@ -25,6 +25,7 @@ import { runDispatch } from '../apps/api/src/toolchain/dispatch/dispatch-executo
 import { resolveGateConfig, evaluateResourceGate } from '../apps/api/src/toolchain/dispatch/resource-gate.js'
 import { gatherTelemetry } from '../apps/api/src/toolchain/dispatch/host-telemetry.js'
 import { parseIsoStrict } from '../apps/api/src/toolchain/dispatch/portability.js'
+import { checkExecutionCwdGate } from '../apps/api/src/toolchain/dispatch/repository-root.js'
 
 const argv = process.argv.slice(2)
 const opts = {}
@@ -242,6 +243,34 @@ async function main() {
     }
     process.on('exit', releaseRunLease)
     for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { releaseRunLease(); process.exit(130) })
+  }
+
+  // SWARM-DISPATCH-RULES-HARDENING-001 rule 1: refuse execute mode when the real
+  // execution cwd is not the repository this run pins, checked before any mutating
+  // build CLI can be spawned. Plan-only runs are non-mutating and stay exempt.
+  if (opts.execute) {
+    const explicitGate = typeof opts.gate === 'string' ? opts.gate.trim() : null
+    const runsBuildGate = !opts['plan-only'] && (!explicitGate || explicitGate === 'build')
+    if (runsBuildGate) {
+      const cwdGate = checkExecutionCwdGate({
+        repository: opts.repository,
+        cwd: opts.cwd ? resolve(opts.cwd) : process.cwd()
+      })
+      if (!cwdGate.ok) {
+        const payload = {
+          schemaVersion: 'swarm-run/v1',
+          mode: 'execute',
+          gate: 'pre_build_cwd',
+          action: 'blocked',
+          reasons: [`pre_build_cwd_gate:${cwdGate.reason}`],
+          expectedRoot: cwdGate.expectedRoot,
+          actualCwd: cwdGate.actualCwd
+        }
+        if (opts.json) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`)
+        else process.stderr.write(`swarm-run: pre-build cwd gate blocked: ${cwdGate.reason} (expected ${cwdGate.expectedRoot}, cwd ${cwdGate.actualCwd})\n`)
+        process.exit(2)
+      }
+    }
   }
 
   const store = createLeaseStore({ stateDir, now })

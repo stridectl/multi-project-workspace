@@ -6,17 +6,52 @@
  * - Tier 1: Zero-LLM local grep over handoff cards + old session transcripts
  * - Tier 2: Bounded read-only headless LLM query (with >60KB bloat warning)
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
+import { statePaths } from '../../../../../scripts/swarm-state-paths.mjs'
 import { protectedWriteFile } from './mutation-guard.js'
 import { DEFAULT_COMPACT_THRESHOLDS, inspectFileStats, resolveAgyTranscriptPath } from './session-compactor.js'
 
 export const MAX_HANDOFF_LINES = 30
 
-export function resolveDefaultHandoffDir({ stateRoot = process.env.SWARM_STATE_ROOT, homeDir = homedir() } = {}) {
-  const root = stateRoot || join(homeDir, '.local', 'state', 'curl-ai-bridge')
-  return join(root, 'handoffs')
+export function resolveDefaultHandoffDir({ env = process.env, stateRoot, homeDir } = {}) {
+  const defaultRoot = homeDir ? join(homeDir, '.local', 'state', 'curl-ai-bridge') : undefined
+  const effectiveEnv = stateRoot ? { ...env, SWARM_STATE_DIR: stateRoot } : defaultRoot ? { ...env, SWARM_STATE_DIR: defaultRoot } : env
+  return statePaths(effectiveEnv).handoffsDir
+}
+
+/** Resolve and validate an explicit handoff override against the selected layout. */
+export function resolveHandoffDir({ handoffDir, env = process.env, stateRoot } = {}) {
+  const effectiveEnv = stateRoot ? { ...env, SWARM_STATE_DIR: stateRoot } : env
+  const configured = statePaths(effectiveEnv).handoffsDir
+  if (typeof handoffDir === 'string' && handoffDir.split(/[\\/]/).includes('..')) {
+    throw new Error('handoff_dir_traversal_rejected')
+  }
+  const base = resolve(configured)
+  const candidate = resolve(handoffDir || configured)
+  const rel = relative(base, candidate)
+  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    throw new Error('handoff_dir_outside_selected_state_layout')
+  }
+  // Reject symlinked components anywhere in the absolute paths, not only at the leaf.
+  const assertNoSymlinkComponents = (absolutePath) => {
+    const parsed = parse(absolutePath)
+    let current = parsed.root
+    const parts = absolutePath.slice(parsed.root.length).split(sep).filter(Boolean)
+    for (const part of parts) {
+      current = join(current, part)
+      try {
+        if (lstatSync(current).isSymbolicLink()) throw new Error('handoff_dir_symlink_component_rejected')
+      } catch (error) {
+        if (error?.code === 'ENOENT') break
+        throw error
+      }
+    }
+  }
+  assertNoSymlinkComponents(base)
+  assertNoSymlinkComponents(candidate)
+  return candidate
 }
 
 export function sanitizeSessionId(sessionId) {
@@ -148,15 +183,17 @@ export function writeHandoffCard(handoffDir, sessionId, cardContent) {
  * so new sessions start from the handoff card and only query the old session via `swarm ask`.
  */
 export function retireSession({
-  handoffDir = resolveDefaultHandoffDir(),
+  handoffDir = null,
   sessionId,
   headSha = 'unknown',
   completed = [],
   openTasks = [],
   keyDecisions = [],
   nextSteps = [],
-  reason = 'manual_retire'
+  reason = 'manual_retire',
+  env = process.env
 } = {}) {
+  handoffDir = resolveHandoffDir({ handoffDir, env })
   const safeId = sanitizeSessionId(sessionId)
   const card = buildHandoffCard({ sessionId: safeId, headSha, completed, openTasks, keyDecisions, nextSteps })
   const handoff = writeHandoffCard(handoffDir, safeId, card)
@@ -222,11 +259,13 @@ export function grepSessionTranscript({
   sessionId,
   query,
   transcriptPath = null,
-  handoffDir = resolveDefaultHandoffDir(),
+  handoffDir = null,
   homeDir = homedir(),
   maxMatches = 8,
-  maxCharsPerMatch = 220
+  maxCharsPerMatch = 220,
+  env = process.env
 } = {}) {
+  handoffDir = resolveHandoffDir({ handoffDir, env })
   const terms = String(query || '')
     .toLowerCase()
     .split(/\s+/)
@@ -306,11 +345,13 @@ export function grepSessionTranscript({
  */
 export function grepAllSessionTranscripts({
   query,
-  handoffDir = resolveDefaultHandoffDir(),
+  handoffDir = null,
   homeDir = homedir(),
   maxMatches = 12,
-  maxCharsPerMatch = 220
+  maxCharsPerMatch = 220,
+  env = process.env
 } = {}) {
+  handoffDir = resolveHandoffDir({ handoffDir, env })
   const candidates = new Map()
   if (handoffDir && existsSync(handoffDir)) {
     for (const f of readdirSync(handoffDir).filter((x) => x.endsWith('.md'))) {
@@ -341,7 +382,8 @@ export function grepAllSessionTranscripts({
       handoffDir,
       homeDir,
       maxMatches: Math.min(3, maxMatches - matches.length),
-      maxCharsPerMatch
+      maxCharsPerMatch,
+      env
     })
     for (const m of res.matches) {
       matches.push({ sessionId, ...m })

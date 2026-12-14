@@ -26,13 +26,13 @@ A cutover operator must verify all of the following before touching the installe
 
 1. R0–R6 are integrated into the intended deployment revision, not merely accepted in separate uncommitted worktrees. Record the exact commit/revision and test evidence for each slice.
 2. R0–R5 resolver consumers and R6 verifier are present in that integrated revision. Run their documented focused suites and the relevant repository-wide checks.
-3. The resolver contract remains opencode-resolver/v1:
+3. The active resolver contract is NATIVE-CLI-OWNERSHIP-001:
    - a non-empty OPENCODE_BIN is authoritative and invalid values fail closed;
-   - STRIDECTL_HOME/bin/opencode is preferred when STRIDECTL_HOME is set, otherwise HOME/.stridectl/bin/opencode;
-   - PATH is searched left-to-right, skipping empty segments and invalid candidates;
-   - HOME/.opencode/bin/opencode is the legacy fallback only;
-   - valid symlinks are canonicalized and the known self-referential opencode2 wrapper is rejected.
-4. The intended sandbox binary exists as a regular executable file and its canonical target is the expected OpenCode CLI. Record both the selected path and real path.
+   - user PATH is searched left-to-right, skipping empty segments and invalid candidates;
+   - HOME/.opencode/bin/opencode is the conventional user-owned fallback after PATH misses;
+   - no StrideCtl-private OpenCode binary is probed or selected;
+   - valid symlinks are canonicalized and self-referential wrappers are rejected.
+4. The user-owned OpenCode executable selected by PATH or the conventional home fallback exists as a regular executable file. Record both the selected path and real path.
 5. The service's actual execution identity, HOME, working directory, environment, and PATH are understood. Do not assume an interactive login shell environment is inherited by a systemd user service.
 6. The current service and drop-in have been backed up with ownership, permissions, timestamps, and SHA-256 hashes recorded in a separately approved backup location. Do not overwrite an existing backup.
 7. Existing service safety gates and migration prerequisites remain satisfied, including STOP_SWARM conditions, state-directory and log-file type checks, dispatch-state ownership/mode checks, and the immutable migration manifest/witness requirements already documented in the canonical service draft.
@@ -55,11 +55,12 @@ Within that controlled shell, invoke the installed resolver binding and capture 
 
 Required assertions:
 
-- With the sandbox binary present, resolution succeeds from the stridectl_sandbox tier even though the minimal PATH omits its directory.
-- The selected binPath and realPath identify the expected executable.
+- With the user-owned OpenCode binary on PATH, resolution succeeds from the `path` tier even if a stale StrideCtl-private copy exists in an isolated fixture.
+- Resolver diagnostics do not inspect or select the StrideCtl-private copy.
+- The selected binPath and realPath identify the expected user-owned executable.
 - A deliberately invalid, non-empty OPENCODE_BIN fails closed with invalid_opencode_bin and does not fall through. Perform this negative test only in an isolated test invocation; do not contaminate the service environment.
-- With the sandbox binary intentionally absent in an isolated fixture, PATH resolution follows left-to-right order and skips invalid candidates.
-- Legacy fallback is reported only when earlier tiers are unavailable. It must not silently mask a missing or broken intended sandbox installation during the cutover.
+- PATH resolution follows left-to-right order and skips invalid candidates.
+- The conventional home fallback is reported only when PATH has no usable executable.
 - A self-referential opencode2 wrapper is rejected and is never selected.
 - No test invokes a different provider or model as a substitute.
 
@@ -69,21 +70,13 @@ Run the focused R1, R2, R3, R4, and R5 test suites and R6 verifier tests using t
 
 Choose one resolver discovery strategy and document the chosen strategy in the change record.
 
-### Option A — dedicated StrideCtl bin directory on service PATH
+### Option A — preserve the user-owned OpenCode PATH
 
-Add the StrideCtl bin directory ahead of standard system paths while preserving required existing service PATH entries. For this service, do not discard the Node.js runtime path or the Code/entry path.
-
-Prefer a systemd specifier for the home directory rather than shell tilde expansion. For example, the PATH value may use:
-
-    Environment="PATH=%h/.stridectl/bin:/home/sunilkr/.nvm/versions/node/v24.22.2/bin:/home/sunilkr/Code/entry:/usr/local/bin:/usr/bin:/bin"
-
-The example reflects the currently inspected service environment and must be revalidated at cutover time. Do not copy it blindly if the Node version, service identity, or required paths have changed.
+Keep the service PATH entries required to find the independently installed OpenCode executable. Do not add `~/.stridectl/bin` to select a private OpenCode copy. Preserve the Node.js runtime path and any other required service paths. Revalidate all entries against the actual service identity at cutover time.
 
 ### Option B — explicit OPENCODE_BIN
 
-Set OPENCODE_BIN to the verified absolute path of the intended sandbox executable. This is authoritative under opencode-resolver/v1: if the file is missing, non-regular, or non-executable, resolution must fail closed rather than fall through.
-
-Use this option only when the binary path is stable and managed as part of deployment. Do not set OPENCODE_BIN to the legacy ~/.opencode/bin path merely to make the service pass.
+Set OPENCODE_BIN to the verified absolute path of the user-owned native executable. This is authoritative under the active resolver contract: if the file is missing, non-regular, or non-executable, resolution must fail closed rather than fall through. Do not point it at a StrideCtl-managed copy.
 
 Do not combine options casually. If both are configured, the explicit override wins and PATH ordering does not determine the selected executable.
 
@@ -107,7 +100,7 @@ These steps are a future procedure and require explicit operational authorizatio
 Only after a separate authorization explicitly permits daemon reload and service operations:
 
 1. Reload the user manager once, then inspect the effective unit configuration with systemctl --user cat and systemctl --user show. Confirm the intended PATH or OPENCODE_BIN value and all preserved directives.
-2. Verify resolver selection in the same non-interactive service environment. Confirm source is stridectl_sandbox, path, or override as intentionally configured; reject an unexpected legacy_fallback result.
+2. Verify resolver selection in the same non-interactive service environment. Confirm source is `path` or `override`; `legacy_fallback` is acceptable only when the conventional user-owned home installation is intentionally used.
 3. Run StrideCtl's doctor command in its documented non-interactive mode and record the OpenCode resolver result. Do not assume a doctor subcommand or output format that is absent from the deployed version.
 4. Run the swarm-relay pre-spawn resolution check using the integrated revision's documented invocation. Verify that resolution occurs before process creation and that failure prevents spawning.
 5. Verify the resolved executable's real path, executable bit, ownership, and version using approved read-only checks.
@@ -126,7 +119,7 @@ Rollback also requires explicit operational authorization if it entails unit mut
 3. Verify restored hashes against the pre-cutover records.
 4. Run systemd-analyze --user verify on the restored candidate files.
 5. Only with explicit authorization, reload the user manager and verify the effective configuration.
-6. Keep the new sandbox binary and legacy binary untouched during rollback. Do not delete or move either installation as part of rollback.
+6. Keep the independently installed, user-owned OpenCode executable and all native OpenCode data untouched during rollback. Do not delete, move, or migrate the installation as part of service rollback.
 7. Record the failure, evidence, restored hashes, and final service state. Do not commit or push without separate authorization.
 
 ## 8. Legacy binary retirement — separate future gate

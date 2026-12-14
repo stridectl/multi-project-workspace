@@ -1848,17 +1848,109 @@ export function appendCanonicalOnlyDurable({
   } finally { closeSync(dirFd) }
 }
 
+const HISTORICAL_GEN2_COMPATIBILITY = Object.freeze({
+  operation_id: '18abb305-2f62-45ec-9d98-07d460327b91',
+  pairs: Object.freeze([
+    Object.freeze({
+      schema_version: '1.0.0', action: 'repair_telemetry_sync_authorized_20261210',
+      target_rel: 'overnight/overnight-report.json',
+      expected_sha256: '4e92a79325b49cf8a8c3f3559688193b676ddb717b20df4002e0bccbd3835d67',
+      attempted_timestamp: '2026-12-10T04:00:35.855Z', committed_timestamp: '2026-12-10T04:00:35.889Z'
+    }),
+    Object.freeze({
+      schema_version: '1.0.0', action: 'repair_rebaseline_authorized_20261210',
+      target_rel: 'pre-migration-manifest-v2.json',
+      expected_sha256: '2a95b998fa8f86656109eea6b1e65582827b2ffac265bd96784610e58a2c5408',
+      attempted_timestamp: '2026-12-10T04:00:35.925Z', committed_timestamp: '2026-12-10T04:00:35.952Z'
+    })
+  ]),
+  standalone: Object.freeze([
+    Object.freeze({
+      schema_version: '1.0.0', action: 'registry_observation_refresh_authorized_20261210',
+      target_rel: 'active/sessions/swarm-sessions.json',
+      expected_sha256: '5d8eb9abba820adcf0ab79ecd7fdff82fccd51cc003094dc1ea675fd911441b3',
+      timestamp: '2026-12-10T05:07:45.000Z'
+    }),
+    Object.freeze({
+      schema_version: '1.0.0', action: 'session_observation_refresh_authorized_20261210',
+      target_rel: 'active/sessions/swarm-sessions.json',
+      expected_sha256: '29882711606d672944cbf6113353cbcd84a892f71624b40ba4505bd1755bdab2',
+      timestamp: '2026-12-10T05:34:58.000Z'
+    })
+  ])
+})
+
+function exactHistoricalFields(entry, expected, stage, timestamp) {
+  const keys = ['schema_version', 'operation_id', 'timestamp', 'stage', 'target_rel', 'action', 'expected_sha256', 'commit_state']
+  if (Object.keys(entry).sort().join('|') !== keys.sort().join('|')) return false
+  return entry.schema_version === expected.schema_version
+    && entry.operation_id === HISTORICAL_GEN2_COMPATIBILITY.operation_id
+    && entry.timestamp === timestamp
+    && entry.stage === stage
+    && entry.target_rel === expected.target_rel
+    && entry.action === expected.action
+    && entry.expected_sha256 === expected.expected_sha256
+    && entry.commit_state === (stage === 'attempted' ? 'attempting' : 'committed')
+}
+
+function classifyHistoricalCompatibility(entries) {
+  const missingId = entries.filter(({ entry }) => typeof entry.attempt_id !== 'string' || !entry.attempt_id)
+  const classified = new Set()
+  const pairs = []
+  const standalone = []
+  const unresolved = []
+
+  for (const descriptor of HISTORICAL_GEN2_COMPATIBILITY.pairs) {
+    const candidates = missingId.filter(({ entry }) => entry.action === descriptor.action || entry.target_rel === descriptor.target_rel)
+    const attempted = candidates.find(({ entry, line }) => !classified.has(line)
+      && exactHistoricalFields(entry, descriptor, 'attempted', descriptor.attempted_timestamp))
+    const committed = candidates.find(({ entry, line }) => !classified.has(line)
+      && exactHistoricalFields(entry, descriptor, 'committed', descriptor.committed_timestamp))
+    if (attempted && committed && attempted.line < committed.line) {
+      classified.add(attempted.line)
+      classified.add(committed.line)
+      pairs.push({ action: descriptor.action, target_rel: descriptor.target_rel, stages: ['attempted', 'committed'], lines: [attempted.line, committed.line] })
+    } else if (attempted && !committed) {
+      classified.add(attempted.line)
+      unresolved.push({ line: attempted.line, action: descriptor.action, target_rel: descriptor.target_rel, last_stage: 'attempted', reason: 'historical_pair_missing_commit' })
+    }
+  }
+
+  for (const descriptor of HISTORICAL_GEN2_COMPATIBILITY.standalone) {
+    const match = missingId.find(({ entry, line }) => !classified.has(line)
+      && exactHistoricalFields(entry, descriptor, 'committed', descriptor.timestamp))
+    if (match) {
+      classified.add(match.line)
+      standalone.push({ line: match.line, action: descriptor.action, target_rel: descriptor.target_rel, stage: 'committed' })
+    }
+  }
+
+  const unclassified = missingId.filter(({ line }) => !classified.has(line))
+  if (unclassified.length) {
+    throw new ResolverError('unclassified_state_io_journal_entry', 'State I/O journal contains non-allowlisted or malformed attempt_id-less entries', {
+      lines: unclassified.map(({ line }) => line)
+    })
+  }
+  return { pairs, standalone, unresolved, count: pairs.reduce((n, pair) => n + pair.lines.length, 0) + standalone.length }
+}
+
 export function inspectCanonicalWriteJournal({ stateRoot, operationId }) {
-  const entries = readDurableJournal({ journalRoot: stateRoot, journalRel: 'ledger/state-io-journal.jsonl', requireExists: false })
-    .filter((entry) => entry.operation_id === operationId)
+  if (typeof operationId !== 'string' || !operationId) throw new ResolverError('missing_operation_id', 'operationId is mandatory for canonical write journal inspection')
+  const entries = readDurableJournal({
+    journalRoot: stateRoot,
+    journalRel: 'ledger/state-io-journal.jsonl',
+    requireExists: false,
+    includeLineNumbers: true
+  }).filter(({ entry }) => entry.operation_id === operationId)
+  const compatibility = classifyHistoricalCompatibility(entries)
   const attempts = new Map()
-  for (const entry of entries) {
+  for (const { entry } of entries) {
     const id = entry.attempt_id
-    if (typeof id !== 'string' || !id) throw new ResolverError('unclassified_state_io_journal_entry', 'State I/O journal entry lacks attempt_id')
+    if (typeof id !== 'string' || !id) continue
     if (!attempts.has(id)) attempts.set(id, [])
     attempts.get(id).push(entry)
   }
-  const unresolved = []
+  const unresolved = compatibility.unresolved.map((item) => ({ ...item, retry_safe: false, compatibility: true }))
   for (const [attemptId, events] of attempts) {
     const last = events[events.length - 1]
     const known = events.every((entry) => WRITE_ATTEMPT_STAGES.has(entry.stage))
@@ -1866,7 +1958,18 @@ export function inspectCanonicalWriteJournal({ stateRoot, operationId }) {
       unresolved.push({ attempt_id: attemptId, target_rel: last.target_rel || null, last_stage: last.stage || null, retry_safe: false })
     }
   }
-  return { status: unresolved.length ? 'blocked' : 'clean', operation_id: operationId, attempts: attempts.size, unresolved }
+  return {
+    status: unresolved.length ? 'blocked' : 'clean',
+    operation_id: operationId,
+    attempts: attempts.size,
+    unresolved,
+    compatibility: {
+      count: compatibility.count,
+      pairs: compatibility.pairs,
+      standalone: compatibility.standalone,
+      unresolved: compatibility.unresolved
+    }
+  }
 }
 
 /**
@@ -1907,7 +2010,7 @@ export function appendDurableJournalEntry({ journalRoot, journalRel = DEFAULT_JO
   }
 }
 
-export function readDurableJournal({ journalRoot, journalRel = DEFAULT_JOURNAL_REL, requireExists = false }) {
+export function readDurableJournal({ journalRoot, journalRel = DEFAULT_JOURNAL_REL, requireExists = false, includeLineNumbers = false }) {
   const { dirFd, leaf } = openPinnedParentDir(journalRoot, journalRel, { allowMissingParent: !requireExists })
   if (dirFd === null) return []
   let buffer = null
@@ -1942,14 +2045,19 @@ export function readDurableJournal({ journalRoot, journalRel = DEFAULT_JOURNAL_R
     closeSync(dirFd)
   }
 
-  const lines = buffer.toString('utf8').split('\n').filter((l) => l.trim().length > 0)
-  return lines.map((line, idx) => {
+  const lines = buffer.toString('utf8').split('\n')
+  const parsed = []
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]
+    if (!line.trim()) continue
     try {
-      return JSON.parse(line)
+      const entry = JSON.parse(line)
+      parsed.push(includeLineNumbers ? { entry, line: index + 1 } : entry)
     } catch {
-      throw new ResolverError('malformed_journal', `Malformed JSONL in durable journal at line ${idx + 1}`)
+      throw new ResolverError('malformed_journal', `Malformed JSONL in durable journal at line ${index + 1}`)
     }
-  })
+  }
+  return parsed
 }
 
 /**

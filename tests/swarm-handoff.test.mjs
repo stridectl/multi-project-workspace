@@ -69,7 +69,7 @@ function sandbox(t, prefix = 'swarm-handoff-cli-') {
   const stateRoot = join(home, 'state-root')
   const mpwDir = join(home, 'mpw')
   mkdirSync(mpwDir, { recursive: true })
-  const handoffDir = join(home, 'handoffs')
+  const handoffDir = join(stateRoot, 'handoffs')
   return { home, stateRoot, mpwDir, handoffDir, run: (args, extra = {}) => runHandoff(args, { home, stateRoot, mpwDir, ...extra }) }
 }
 
@@ -313,13 +313,15 @@ describe('writeHandoffCard', () => {
 describe('retireSession', () => {
   test('writes the card and ledger entry with defaults; returns counts and paths', (t) => {
     const dir = tmpDir(t, 'retire-')
+    const handoffDir = join(dir, 'handoffs')
+    const env = { SWARM_STATE_DIR: dir, SWARM_STATE_LAYOUT: 'legacy' }
     const res = retireSession({
-      handoffDir: dir, sessionId: 's-9', headSha: 'abc1234', createdAtIgnored: true,
+      handoffDir, env, sessionId: 's-9', headSha: 'abc1234', createdAtIgnored: true,
       completed: 'did a; did b', openTasks: ['task:x'], keyDecisions: 'k1', nextSteps: 'n1'
     })
     assert.deepEqual(res, {
-      ok: true, sessionId: 's-9', handoffFile: join(dir, 's-9.md'),
-      ledgerPath: join(dir, 'retired-sessions.json'), retiredCount: 1
+      ok: true, sessionId: 's-9', handoffFile: join(handoffDir, 's-9.md'),
+      ledgerPath: join(handoffDir, 'retired-sessions.json'), retiredCount: 1
     })
     const card = readFileSync(res.handoffFile, 'utf8')
     assert.ok(card.startsWith('# Session Handoff: s-9\n'))
@@ -340,25 +342,29 @@ describe('retireSession', () => {
 
   test('re-retiring the same session replaces its entry instead of duplicating it', (t) => {
     const dir = tmpDir(t, 'retire-')
-    retireSession({ handoffDir: dir, sessionId: 's-1', reason: 'first', headSha: 'h1' })
-    const again = retireSession({ handoffDir: dir, sessionId: 's-1', reason: 'second', headSha: 'h2', completed: 'new work' })
+    const handoffDir = join(dir, 'handoffs')
+    const env = { SWARM_STATE_DIR: dir, SWARM_STATE_LAYOUT: 'legacy' }
+    retireSession({ handoffDir, env, sessionId: 's-1', reason: 'first', headSha: 'h1' })
+    const again = retireSession({ handoffDir, env, sessionId: 's-1', reason: 'second', headSha: 'h2', completed: 'new work' })
     assert.equal(again.retiredCount, 1)
     const ledger = JSON.parse(readFileSync(again.ledgerPath, 'utf8'))
     assert.equal(ledger.retired[0].reason, 'second')
     assert.equal(ledger.retired[0].headSha, 'h2')
     assert.ok(readFileSync(again.handoffFile, 'utf8').includes('- new work\n'))
-    const third = retireSession({ handoffDir: dir, sessionId: 's-2' })
+    const third = retireSession({ handoffDir, env, sessionId: 's-2' })
     assert.equal(third.retiredCount, 2)
   })
 
   test('preserves unrelated ledger entries and extra top-level keys', (t) => {
     const dir = tmpDir(t, 'retire-')
-    mkdirSync(dir, { recursive: true })
-    writeJson(join(dir, 'retired-sessions.json'), {
+    const handoffDir = join(dir, 'handoffs')
+    const env = { SWARM_STATE_DIR: dir, SWARM_STATE_LAYOUT: 'legacy' }
+    mkdirSync(handoffDir, { recursive: true })
+    writeJson(join(handoffDir, 'retired-sessions.json'), {
       schema: 'keep-me',
       retired: [{ sessionId: 'old-1', reason: 'done' }, { note: 'no-id-entry' }]
     })
-    const res = retireSession({ handoffDir: dir, sessionId: 's-new' })
+    const res = retireSession({ handoffDir, env, sessionId: 's-new' })
     assert.equal(res.retiredCount, 3)
     const ledger = JSON.parse(readFileSync(res.ledgerPath, 'utf8'))
     assert.equal(ledger.schema, 'keep-me')
@@ -374,9 +380,11 @@ describe('retireSession', () => {
       ['bare-null', 'null\n']
     ]) {
       const dir = tmpDir(t, `retire-${label}-`)
-      mkdirSync(dir, { recursive: true })
-      writeFileSync(join(dir, 'retired-sessions.json'), content)
-      const res = retireSession({ handoffDir: dir, sessionId: `s-${label}`, reason: '' })
+      const handoffDir = join(dir, 'handoffs')
+      const env = { SWARM_STATE_DIR: dir, SWARM_STATE_LAYOUT: 'legacy' }
+      mkdirSync(handoffDir, { recursive: true })
+      writeFileSync(join(handoffDir, 'retired-sessions.json'), content)
+      const res = retireSession({ handoffDir, env, sessionId: `s-${label}`, reason: '' })
       assert.equal(res.retiredCount, 1, label)
       const ledger = JSON.parse(readFileSync(res.ledgerPath, 'utf8'))
       assert.equal(ledger.retired[0].sessionId, `s-${label}`, label)
@@ -387,9 +395,11 @@ describe('retireSession', () => {
 
   test('missing sessionId retires as unknown', (t) => {
     const dir = tmpDir(t, 'retire-')
-    const res = retireSession({ handoffDir: dir })
+    const handoffDir = join(dir, 'handoffs')
+    const env = { SWARM_STATE_DIR: dir, SWARM_STATE_LAYOUT: 'legacy' }
+    const res = retireSession({ handoffDir, env })
     assert.equal(res.sessionId, 'unknown')
-    assert.equal(existsSync(join(dir, 'unknown.md')), true)
+    assert.equal(existsSync(join(handoffDir, 'unknown.md')), true)
   })
 })
 
@@ -480,7 +490,7 @@ describe('grepSessionTranscript', () => {
   test('reports structured empty results when neither handoff nor transcript exists', (t) => {
     const home = tmpDir(t, 'grep-')
     const res = grepSessionTranscript({
-      sessionId: 's-none', query: 'needle', handoffDir: join(home, 'handoffs'), homeDir: home
+      sessionId: 's-none', query: 'needle', handoffDir: join(home, 'handoffs'), homeDir: home, env: { SWARM_STATE_DIR: home, SWARM_STATE_LAYOUT: 'legacy' }
     })
     assert.equal(res.ok, true)
     assert.equal(res.mode, 'grep')
@@ -500,11 +510,11 @@ describe('grepSessionTranscript', () => {
   test('normalizes query terms: lowercases, strips punctuation, drops 1-char terms', (t) => {
     const home = tmpDir(t, 'grep-')
     assert.deepEqual(
-      grepSessionTranscript({ sessionId: 's', query: 'C++ CODE! a  x9  /path-1 ', handoffDir: join(home, 'h'), homeDir: home }).terms,
+      grepSessionTranscript({ sessionId: 's', query: 'C++ CODE! a  x9  /path-1 ', handoffDir: join(home, 'handoffs', 'h'), homeDir: home, env: { SWARM_STATE_DIR: home, SWARM_STATE_LAYOUT: 'legacy' } }).terms,
       ['code', 'x9', '/path-1']
     )
     assert.deepEqual(
-      grepSessionTranscript({ sessionId: 's', query: '', handoffDir: join(home, 'h'), homeDir: home }).terms,
+      grepSessionTranscript({ sessionId: 's', query: '', handoffDir: join(home, 'handoffs', 'h'), homeDir: home, env: { SWARM_STATE_DIR: home, SWARM_STATE_LAYOUT: 'legacy' } }).terms,
       []
     )
   })
@@ -519,7 +529,7 @@ describe('grepSessionTranscript', () => {
       '- unrelated line here',
       '- api_key: AbCdEf1234567890 was rotated'
     ].join('\n') + '\n')
-    const res = grepSessionTranscript({ sessionId: 's-1', query: 'ring ROTATED', handoffDir, homeDir: home })
+    const res = grepSessionTranscript({ sessionId: 's-1', query: 'ring ROTATED', handoffDir, homeDir: home, env: { SWARM_STATE_DIR: home, SWARM_STATE_LAYOUT: 'legacy' } })
     assert.equal(res.handoffFound, true)
     assert.equal(res.matchCount, 2)
     assert.deepEqual(res.matches.map((m) => [m.source, m.line]), [['handoff', 2], ['handoff', 4]])
@@ -541,7 +551,7 @@ describe('grepSessionTranscript', () => {
     ].join('\n') + '\n')
     const res = grepSessionTranscript({
       sessionId: 's-tx', query: 'needle', transcriptPath: transcript,
-      handoffDir: join(home, 'handoffs'), homeDir: home
+      handoffDir: join(home, 'handoffs'), homeDir: home, env: { SWARM_STATE_DIR: home, SWARM_STATE_LAYOUT: 'legacy' }
     })
     // Newest-first: line 7, then 4, 3, 2, 1 (cap 8 not reached).
     assert.deepEqual(res.matches.map((m) => m.line), [7, 4, 3, 2, 1])
@@ -557,12 +567,12 @@ describe('grepSessionTranscript', () => {
     const brainTx = join(home, '.gemini', 'antigravity-cli', 'brain', 's-brain', '.system_generated', 'logs', 'transcript.jsonl')
     mkdirSync(dirname(brainTx), { recursive: true })
     writeFileSync(brainTx, 'brain needle\n')
-    const viaHome = grepSessionTranscript({ sessionId: 's-brain', query: 'needle', handoffDir: join(home, 'h'), homeDir: home })
+    const viaHome = grepSessionTranscript({ sessionId: 's-brain', query: 'needle', handoffDir: join(home, 'handoffs', 'h'), homeDir: home, env: { SWARM_STATE_DIR: home, SWARM_STATE_LAYOUT: 'legacy' } })
     assert.equal(viaHome.matchCount, 1)
     assert.equal(viaHome.transcriptStats.path, brainTx)
     const absent = join(home, 'absent.jsonl')
     const viaExplicit = grepSessionTranscript({
-      sessionId: 's-brain', query: 'needle', transcriptPath: absent, handoffDir: join(home, 'h'), homeDir: home
+      sessionId: 's-brain', query: 'needle', transcriptPath: absent, handoffDir: join(home, 'handoffs', 'h'), homeDir: home, env: { SWARM_STATE_DIR: home, SWARM_STATE_LAYOUT: 'legacy' }
     })
     assert.equal(viaExplicit.matchCount, 0)
     assert.equal(viaExplicit.transcriptStats.path, absent)
@@ -577,13 +587,13 @@ describe('grepSessionTranscript', () => {
     const transcript = join(home, 'tx.jsonl')
     writeFileSync(transcript, 'needle ' + 'x'.repeat(100) + '\n')
     const res = grepSessionTranscript({
-      sessionId: 's-1', query: 'needle', transcriptPath: transcript, handoffDir, homeDir: home,
+      sessionId: 's-1', query: 'needle', transcriptPath: transcript, handoffDir, homeDir: home, env: { SWARM_STATE_DIR: home, SWARM_STATE_LAYOUT: 'legacy' },
       maxMatches: 2, maxCharsPerMatch: 20
     })
     assert.equal(res.matchCount, 2)
     assert.ok(res.matches.every((m) => m.source === 'handoff'))
     const long = grepSessionTranscript({
-      sessionId: 's-x', query: 'needle', transcriptPath: transcript, handoffDir: join(home, 'none'), homeDir: home,
+      sessionId: 's-x', query: 'needle', transcriptPath: transcript, handoffDir: join(home, 'handoffs', 'none'), homeDir: home, env: { SWARM_STATE_DIR: home, SWARM_STATE_LAYOUT: 'legacy' },
       maxCharsPerMatch: 20
     })
     assert.equal(long.matches[0].snippet.length, 20)
@@ -595,7 +605,7 @@ describe('grepSessionTranscript', () => {
     const handoffDir = join(home, 'handoffs')
     mkdirSync(handoffDir, { recursive: true })
     writeFileSync(join(handoffDir, 's-1.md'), '-   spaced    out   content\n\nsecond\tline\n')
-    const res = grepSessionTranscript({ sessionId: 's-1', query: '!', handoffDir, homeDir: home })
+    const res = grepSessionTranscript({ sessionId: 's-1', query: '!', handoffDir, homeDir: home, env: { SWARM_STATE_DIR: home, SWARM_STATE_LAYOUT: 'legacy' } })
     assert.equal(res.matchCount, 2)
     assert.equal(res.matches[0].snippet, '- spaced out content')
     assert.equal(res.matches[1].snippet, 'second line')
@@ -606,7 +616,7 @@ describe('grepSessionTranscript', () => {
     const big = join(home, 'big.jsonl')
     writeFileSync(big, JSON.stringify({ role: 'assistant', content: 'x'.repeat(61_000) + ' needle' }) + '\n')
     const res = grepSessionTranscript({
-      sessionId: 's-big', query: 'needle', transcriptPath: big, handoffDir: join(home, 'h'), homeDir: home
+      sessionId: 's-big', query: 'needle', transcriptPath: big, handoffDir: join(home, 'handoffs', 'h'), homeDir: home, env: { SWARM_STATE_DIR: home, SWARM_STATE_LAYOUT: 'legacy' }
     })
     assert.equal(res.sizeWarning, true)
     assert.equal(res.transcriptStats.exists, true)
@@ -631,7 +641,7 @@ describe('grepAllSessionTranscripts', () => {
     setMtime(brainTx('bb-session'), '2026-03-01T00:00:00.000Z')
     setMtime(brainTx('cc-session'), '2026-01-01T00:00:00.000Z')
 
-    const res = grepAllSessionTranscripts({ query: 'needle', handoffDir, homeDir: home })
+    const res = grepAllSessionTranscripts({ query: 'needle', handoffDir, homeDir: home, env: { SWARM_STATE_DIR: home, SWARM_STATE_LAYOUT: 'legacy' } })
     assert.equal(res.ok, true)
     assert.equal(res.mode, 'grep-all')
     assert.equal(res.totalSessions, 3)
@@ -651,7 +661,7 @@ describe('grepAllSessionTranscripts', () => {
     const tx = join(home, '.gemini', 'antigravity-cli', 'brain', 'both-session', '.system_generated', 'logs', 'transcript.jsonl')
     mkdirSync(dirname(tx), { recursive: true })
     writeFileSync(tx, 'needle from transcript\nneedle transcript two\n')
-    const res = grepAllSessionTranscripts({ query: 'needle', handoffDir, homeDir: home })
+    const res = grepAllSessionTranscripts({ query: 'needle', handoffDir, homeDir: home, env: { SWARM_STATE_DIR: home, SWARM_STATE_LAYOUT: 'legacy' } })
     assert.equal(res.totalSessions, 1)
     assert.equal(res.matchCount, 3)
     assert.deepEqual(res.matches.map((m) => m.source), ['handoff', 'handoff', 'transcript'])
@@ -659,7 +669,7 @@ describe('grepAllSessionTranscripts', () => {
 
   test('empty stores yield zeroed results; global maxMatches stops scanning early', (t) => {
     const home = tmpDir(t, 'grep-all-')
-    const res = grepAllSessionTranscripts({ query: 'needle', handoffDir: join(home, 'absent'), homeDir: home })
+    const res = grepAllSessionTranscripts({ query: 'needle', handoffDir: join(home, 'handoffs', 'absent'), homeDir: home, env: { SWARM_STATE_DIR: home, SWARM_STATE_LAYOUT: 'legacy' } })
     assert.deepEqual(
       { totalSessions: res.totalSessions, sessionsScanned: res.sessionsScanned, matchCount: res.matchCount, matches: res.matches },
       { totalSessions: 0, sessionsScanned: 0, matchCount: 0, matches: [] }
@@ -808,7 +818,7 @@ describe('swarm-handoff CLI / help and write', () => {
     const viaState = sb.run(['--from', 's-default'])
     assert.equal(viaState.status, 0, viaState.stderr)
     assert.ok(existsSync(join(sb.stateRoot, 'handoffs', 's-default.md')))
-    const viaHome = sb.run(['--from', 's-home'], { SWARM_STATE_ROOT: undefined })
+    const viaHome = runHandoff(['--from', 's-home'], { home: sb.home, mpwDir: sb.mpwDir, SWARM_STATE_ROOT: undefined })
     assert.equal(viaHome.status, 0, viaHome.stderr)
     assert.ok(existsSync(join(sb.home, '.local', 'state', 'curl-ai-bridge', 'handoffs', 's-home.md')))
   })
@@ -873,6 +883,31 @@ describe('swarm-handoff CLI / auto open-tasks detection', () => {
     const openSection = card.slice(card.indexOf('## Open Tasks / Cases'), card.indexOf('## Key Decisions'))
     assert.ok(openSection.indexOf('task:t-7') < openSection.indexOf('case:c-3'))
     assert.ok(!openSection.includes('did'))
+  })
+
+  test('Generation-2 queue discovery reads only canonical queue and cases directories', (t) => {
+    const sb = sandbox(t)
+    const canonicalQueue = join(sb.stateRoot, 'active', 'queue', 'active')
+    const canonicalCases = join(sb.stateRoot, 'active', 'queue', 'cases')
+    const legacyQueue = join(sb.stateRoot, 'queue', 'active')
+    const legacyCases = join(sb.stateRoot, 'queue', 'cases')
+    writeJson(join(canonicalQueue, 'canonical.json'), { taskId: 'canonical-task', priority: 'P1', state: 'todo' })
+    writeJson(join(canonicalCases, 'canonical-case.json'), { id: 'canonical-case', state: 'open_case', options: [{}] })
+    writeJson(join(legacyQueue, 'legacy.json'), { taskId: 'legacy-task', priority: 'P0', state: 'todo' })
+    writeJson(join(legacyCases, 'legacy-case.json'), { id: 'legacy-case', state: 'open_case', options: [{}, {}] })
+    const canonicalHandoffs = join(sb.stateRoot, 'active', 'handoffs')
+    const res = sb.run(['--from', 's-canonical', '--handoff-dir', canonicalHandoffs, '--json'], {
+      SWARM_STATE_LAYOUT: 'canonical',
+      SWARM_MIGRATION_GENERATION: '2',
+      SWARM_MIGRATION_MANIFEST_ROOT: join(sb.home, 'manifest'),
+      SWARM_MIGRATION_WITNESS_ROOT: join(sb.home, 'witness')
+    })
+    assert.equal(res.status, 0, res.stderr)
+    const data = JSON.parse(res.stdout)
+    const card = readFileSync(data.filePath, 'utf8')
+    assert.match(card, /canonical-task/)
+    assert.match(card, /canonical-case/)
+    assert.doesNotMatch(card, /legacy-task|legacy-case/)
   })
 
   test('explicit --open overrides auto-detection; empty --open falls back to it', (t) => {

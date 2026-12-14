@@ -19,7 +19,7 @@ test('#242: parent-mediated $0 offload gateway mediates translate, pack, summari
       generation: 4,
       activeParentSlot: 'parent2',
       slots: {
-        sibling2: { cli: 'direct', role: 'parent', promotedAs: 'parent2', findingsPath: '/tmp/f.json' }
+        sibling2: { cli: 'ai-ask-cloudflare', role: 'parent', promotedAs: 'parent2', findingsPath: '/tmp/f.json' }
       }
     }
 
@@ -31,7 +31,7 @@ test('#242: parent-mediated $0 offload gateway mediates translate, pack, summari
     assert.equal(tr.ok, true)
     assert.equal(tr.shadowCallsBlocked, true)
     assert.equal(tr.mediatedBy.parentSlot, 'parent2')
-    assert.equal(tr.mediatedBy.parentCli, 'direct')
+    assert.equal(tr.mediatedBy.parentCli, 'ai-ask-cloudflare')
     assert.match(tr.result.normalized, /opencode-vercel-ai-gateway/)
 
     const packed = await handleParentOffload({ action: 'pack', payload: { files: [sampleFile], maxChars: 500 }, ringState })

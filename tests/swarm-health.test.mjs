@@ -123,7 +123,7 @@ describe('swarm-state-paths (state roots used by swarm-health)', () => {
   test('statePaths canonical layout derives active/ prefixed paths', () => {
     const root = tempDir();
     try {
-      const paths = statePaths({ SWARM_STATE_DIR: root, SWARM_STATE_LAYOUT: 'canonical' });
+      const paths = statePaths({ SWARM_STATE_DIR: root, SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: join(root, '..', 'manifest'), SWARM_MIGRATION_WITNESS_ROOT: join(root, '..', 'witness') });
       assert.equal(paths.root, root);
       assert.equal(paths.layout, 'canonical');
       assert.equal(paths.queueDir, join(root, 'active/queue'));

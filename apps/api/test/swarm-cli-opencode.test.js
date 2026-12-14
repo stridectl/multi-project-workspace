@@ -60,13 +60,16 @@ test('invalid explicit OPENCODE_BIN fails closed with exit 2 and structured diag
   assert.deepEqual(diagnostic.skipped, [{ candidate: join(f.root, 'missing'), source: 'override', status: 'not_found' }])
 })
 
-test('StrideCtl sandbox tier precedes PATH', (t) => {
+test('user PATH precedes and ignores StrideCtl-private OpenCode copies', (t) => {
   const f = fixture(t)
-  const sandbox = f.bin('home/.stridectl/bin/opencode')
-  f.bin('fixture-path/opencode')
-  const result = f.run()
+  const privateBin = f.bin('home/.stridectl/bin/opencode')
+  const pathBin = f.bin('fixture-path/opencode')
+  const result = f.run({ OPENCODE_RESOLVER_JSON: '1' })
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(result.stdout, `${sandbox}\n`)
+  const diagnostic = JSON.parse(result.stdout.trim())
+  assert.equal(diagnostic.binPath, pathBin)
+  assert.equal(diagnostic.source, 'path')
+  assert.ok(!diagnostic.checked.some(item => item.candidate === privateBin))
 })
 
 test('PATH audit records rejected candidates and later valid candidate in order', (t) => {
@@ -90,7 +93,6 @@ test('PATH audit records rejected candidates and later valid candidate in order'
   assert.equal(diagnostic.source, 'path')
   assert.equal(diagnostic.realPath, valid)
   assert.deepEqual(diagnostic.checked, [
-    { candidate: join(f.home, '.stridectl', 'bin', 'opencode'), source: 'stridectl_sandbox' },
     { candidate: join(missingDir, 'opencode'), source: 'path' },
     { candidate: wrapper, source: 'path' },
     { candidate: valid, source: 'path' }
@@ -118,12 +120,14 @@ test('PATH diagnostics distinguish non-executable files and broken symlinks', (t
   assert.ok(diagnostic.skipped.some(item => item.candidate === join(brokenDir, 'opencode') && item.source === 'path' && item.status === 'broken_or_loop'))
 })
 
-test('legacy fallback is used only after sandbox and PATH miss', (t) => {
+test('conventional home fallback is used only after PATH misses', (t) => {
   const f = fixture(t)
+  const privateBin = f.bin('home/.stridectl/bin/opencode')
   const legacy = f.bin('home/.opencode/bin/opencode')
   const result = f.run({ PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(':') })
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stdout, `${legacy}\n`)
+  assert.ok(privateBin)
 })
 
 test('unresolved lookup exits 127 with opencode_not_found diagnostics', (t) => {
@@ -143,12 +147,14 @@ test('swarm-cli does not prepend the legacy OpenCode directory globally', () => 
 })
 
 
-test('whitespace-only override is unset and falls through to the StrideCtl sandbox tier', (t) => {
+test('whitespace-only override is unset and user PATH is used', (t) => {
   const f = fixture(t)
-  const sandbox = f.bin('home/.stridectl/bin/opencode')
+  const privateBin = f.bin('home/.stridectl/bin/opencode')
+  const pathBin = f.bin('fixture-path/opencode')
   const result = f.run({ OPENCODE_BIN: '   ' })
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(result.stdout, sandbox + '\n')
+  assert.equal(result.stdout, pathBin + '\n')
+  assert.ok(privateBin)
 })
 
 for (const kind of ['directory', 'non-executable file', 'broken symlink']) {
@@ -217,7 +223,7 @@ test('PATH directory containing spaces resolves without splitting the entry', (t
   assert.equal(result.stdout, valid + '\n')
 })
 
-function runRelayProbe(t, { legacy = true, siblings = 'direct, opencode', override } = {}) {
+function runRelayProbe(t, { legacy = true, siblings = 'ai-ask-cloudflare, opencode', override } = {}) {
   const f = fixture(t)
   const fakeMpw = join(f.root, 'fake-mpw')
   mkdirSync(join(fakeMpw, 'scripts'), { recursive: true })
@@ -239,7 +245,7 @@ test('relay dry-run exports legacy-only OpenCode resolution to the relay child',
   const output = JSON.parse(result.stdout.trim())
   assert.ok(output.opencode.endsWith('/.opencode/bin/opencode'))
   assert.ok(!output.path.split(':').includes(dirname(output.opencode)))
-  assert.deepEqual(output.args, ['--dry-run', '--siblings', 'direct, opencode'])
+  assert.deepEqual(output.args, ['--dry-run', '--siblings', 'ai-ask-cloudflare, opencode'])
 })
 
 test('tier1-ring preset triggers scoped OpenCode resolution', (t) => {
@@ -256,7 +262,7 @@ test('tier1-ring preset triggers scoped OpenCode resolution', (t) => {
 })
 
 test('relay without OpenCode in its roster does not require or export OpenCode', (t) => {
-  const { result } = runRelayProbe(t, { legacy: false, siblings: 'direct,hermes' })
+  const { result } = runRelayProbe(t, { legacy: false, siblings: 'ai-ask-cloudflare,hermes' })
   assert.equal(result.status, 0, result.stderr)
   assert.equal(JSON.parse(result.stdout.trim()).opencode, null)
 })
@@ -282,7 +288,7 @@ test('self-referential explicit OPENCODE_BIN fails closed before valid sandbox o
   assert.deepEqual(diagnostic.skipped, [{ candidate: wrapper, realPath: wrapper, source: 'override', status: 'self_referential_wrapper' }])
 })
 
-test('self-referential StrideCtl sandbox wrapper is skipped in favor of PATH', (t) => {
+test('StrideCtl-private self-referential wrapper is ignored in favor of user PATH', (t) => {
   const f = fixture(t)
   const wrapper = f.bin('home/.stridectl/bin/opencode', '#!/bin/sh\nexec "$(dirname "$0")/opencode" "$@"\n')
   const valid = f.bin('fixture-path/opencode')
@@ -290,11 +296,8 @@ test('self-referential StrideCtl sandbox wrapper is skipped in favor of PATH', (
   assert.equal(result.status, 0, result.stderr)
   const diagnostic = JSON.parse(result.stdout.trim())
   assert.equal(diagnostic.binPath, valid)
-  assert.deepEqual(diagnostic.checked.slice(0, 2), [
-    { candidate: wrapper, source: 'stridectl_sandbox' },
-    { candidate: valid, source: 'path' }
-  ])
-  assert.ok(diagnostic.skipped.some(item => item.candidate === wrapper && item.source === 'stridectl_sandbox' && item.status === 'self_referential_wrapper'))
+  assert.deepEqual(diagnostic.checked, [{ candidate: valid, source: 'path' }])
+  assert.ok(!diagnostic.skipped.some(item => item.candidate === wrapper))
 })
 
 test('self-referential legacy wrapper is skipped and reported when higher tiers miss', (t) => {
@@ -304,7 +307,7 @@ test('self-referential legacy wrapper is skipped and reported when higher tiers 
   assert.equal(result.status, 127)
   const diagnostic = failureJson(result)
   assert.equal(diagnostic.reason, 'self_referential_wrapper')
-  assert.equal(diagnostic.checked[0].source, 'stridectl_sandbox')
+  assert.equal(diagnostic.checked[0].source, 'path')
   assert.equal(diagnostic.checked.at(-1).source, 'legacy_fallback')
   assert.ok(diagnostic.skipped.some(item => item.candidate === wrapper && item.source === 'legacy_fallback' && item.status === 'self_referential_wrapper'))
 })
@@ -317,8 +320,9 @@ test('all rejected tiers include source-tagged checked and skipped diagnostics',
   const result = f.run({ OPENCODE_RESOLVER_JSON: '1' })
   assert.equal(result.status, 127)
   const diagnostic = failureJson(result)
-  assert.deepEqual(diagnostic.checked.filter(item => [sandbox, pathCandidate, legacy].includes(item.candidate)).map(item => item.source), ['stridectl_sandbox', 'path', 'legacy_fallback'])
-  for (const [candidate, source] of [[sandbox, 'stridectl_sandbox'], [pathCandidate, 'path'], [legacy, 'legacy_fallback']]) {
+  assert.deepEqual(diagnostic.checked.filter(item => [pathCandidate, legacy].includes(item.candidate)).map(item => item.source), ['path', 'legacy_fallback'])
+  assert.ok(!diagnostic.checked.some(item => item.candidate === sandbox))
+  for (const [candidate, source] of [[pathCandidate, 'path'], [legacy, 'legacy_fallback']]) {
     assert.ok(diagnostic.checked.some(item => item.candidate === candidate && item.source === source))
     assert.ok(diagnostic.skipped.some(item => item.candidate === candidate && item.source === source && item.status === 'not_executable'))
   }

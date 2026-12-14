@@ -15,7 +15,7 @@ import {
   buildReadOnlyAskCommand,
   grepAllSessionTranscripts,
   grepSessionTranscript,
-  resolveDefaultHandoffDir
+  resolveHandoffDir
 } from '../apps/api/src/toolchain/dispatch/session-handoff.js'
 import {
   checkPoolFiveHourAdmission,
@@ -82,7 +82,7 @@ const cli = flag('--cli', 'agy')
 const timeoutSec = Number(flag('--timeout', '120')) || 120
 const maxMatches = Number(flag('--max-matches', '8')) || 8
 const transcriptPath = flag('--transcript', null)
-const handoffDir = flag('--handoff-dir', resolveDefaultHandoffDir())
+const handoffDir = resolveHandoffDir({ handoffDir: flag('--handoff-dir', null), env: process.env })
 
 // Extract positional question (first arg not belonging to a known flag)
 const positionals = []
@@ -187,7 +187,7 @@ if (parentSlotKey) {
 }
 
 if (searchAll) {
-  const res = grepAllSessionTranscripts({ query: question, handoffDir, maxMatches })
+  const res = grepAllSessionTranscripts({ query: question, handoffDir, maxMatches, env: process.env })
   if (has('--json')) {
     console.log(JSON.stringify(res, null, 2))
   } else {
@@ -200,7 +200,7 @@ if (searchAll) {
 }
 
 if (mode === 'grep') {
-  const res = grepSessionTranscript({ sessionId, query: question, transcriptPath, handoffDir, maxMatches })
+  const res = grepSessionTranscript({ sessionId, query: question, transcriptPath, handoffDir, maxMatches, env: process.env })
   if (has('--json')) {
     console.log(JSON.stringify(res, null, 2))
   } else {

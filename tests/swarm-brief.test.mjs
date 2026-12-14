@@ -376,3 +376,30 @@ describe('swarm brief CLI', () => {
     assert.match(noGoal, /- goal: \(general status\)/);
   });
 });
+
+test('buildExecutiveBrief uses only canonical Generation-2 queue and case directories', () => {
+  const root = mkdtempSync(join(tmpdir(), 'swarm-brief-gen2-'))
+  try {
+    writeJson(join(root, 'active', 'queue', 'active', 'canonical.json'), { taskId: 'canonical-task', priority: 'P1', state: 'todo' })
+    writeJson(join(root, 'active', 'queue', 'cases', 'canonical.json'), { id: 'canonical-case', state: 'open_case', options: [{}] })
+    writeJson(join(root, 'queue', 'active', 'legacy.json'), { taskId: 'legacy-task', priority: 'P0', state: 'todo' })
+    writeJson(join(root, 'queue', 'cases', 'legacy.json'), { id: 'legacy-case', state: 'open_case', options: [{}, {}] })
+    const env = { SWARM_STATE_DIR: root, SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: join(root, '..', 'manifest'), SWARM_MIGRATION_WITNESS_ROOT: join(root, '..', 'witness') }
+    const brief = buildExecutiveBrief({ stateRoot: root, env, mpwDir: process.cwd() })
+    assert.match(brief.markdown, /canonical-task/)
+    assert.match(brief.markdown, /canonical-case/)
+    assert.doesNotMatch(brief.markdown, /legacy-task|legacy-case/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('buildExecutiveBrief fails closed when canonical queue/cases directories are missing', () => {
+  const root = mkdtempSync(join(tmpdir(), 'swarm-brief-gen2-missing-'))
+  try {
+    const env = { SWARM_STATE_DIR: root, SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: join(root, '..', 'manifest'), SWARM_MIGRATION_WITNESS_ROOT: join(root, '..', 'witness') }
+    assert.throws(() => buildExecutiveBrief({ stateRoot: root, env, mpwDir: process.cwd() }), /canonical_queue_or_cases_directory_missing/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

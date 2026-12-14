@@ -973,3 +973,44 @@ test('parkTask parks zombie tasks with CAS, refuses running jobs and non-parked 
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+
+test('legacy id-keyed queue records normalize on read and preserve registry identity', () => {
+  const dir = tmp()
+  try {
+    const legacy = {
+      id: 'legacy-queue-item',
+      title: 'Legacy registry task',
+      kind: 'task',
+      state: 'queued',
+      priority: 'P1',
+      jobs: [{ id: 'j1', type: 'plan', status: 'pending', attempts: 0 }]
+    }
+    writeFileSync(join(dir, 'legacy-queue-item.json'), JSON.stringify(legacy))
+
+    const fromReadTask = readTask(dir, 'legacy-queue-item')
+    assert.equal(fromReadTask.taskId, 'legacy-queue-item')
+    assert.equal(fromReadTask.id, undefined)
+    assert.equal(fromReadTask.provenance.registryId, 'legacy-queue-item')
+
+    const fromReadQueue = readQueue(dir)
+    assert.equal(fromReadQueue.length, 1)
+    assert.equal(fromReadQueue[0].taskId, 'legacy-queue-item')
+    assert.equal(fromReadQueue[0].provenance.registryId, 'legacy-queue-item')
+
+    const written = writeTask(dir, fromReadTask)
+    assert.equal(written.taskId, 'legacy-queue-item')
+    const onDisk = JSON.parse(readFileSync(join(dir, 'legacy-queue-item.json'), 'utf8'))
+    assert.equal(onDisk.id, undefined)
+    assert.equal(onDisk.taskId, 'legacy-queue-item')
+    assert.equal(onDisk.provenance.registryId, 'legacy-queue-item')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('legacy queue identity conflicts fail closed', () => {
+  const dir = tmp()
+  try {
+    writeFileSync(join(dir, 'expected.json'), JSON.stringify({ id: 'different', state: 'queued', jobs: [] }))
+    assert.throws(() => readQueue(dir), /queue_record_identity_mismatch:different:expected/)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})

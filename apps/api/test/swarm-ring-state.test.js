@@ -57,7 +57,7 @@ test('ring ledger round-trips through the SWARM_STATE_DIR override tree only', (
     const env = { HOME: realHome, SWARM_STATE_DIR: join(dir, 'swarm-state') }
     const relayDir = statePaths(env).relayDir
 
-    const state = createRingState({ siblings: ['hermes', 'direct'], mode: 'pipeline' })
+    const state = createRingState({ siblings: ['hermes', 'ai-ask-cloudflare'], mode: 'pipeline' })
     writeRingState(relayDir, state)
 
     assert.deepStrictEqual(readRingState(relayDir), state)
@@ -72,7 +72,7 @@ test('ring ledger round-trips through the SWARM_STATE_DIR override tree only', (
 test('advanceRingState enforces single-active-parent invariant and writeRingState blocks stale generation split-brain', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ring-split-brain-'))
   try {
-    let state = createRingState({ siblings: ['hermes', 'direct', 'gemini-api'], mode: 'pipeline', runId: 'run-A' })
+    let state = createRingState({ siblings: ['hermes', 'ai-ask-cloudflare', 'gemini-api'], mode: 'pipeline', runId: 'run-A' })
     // W1: sibling1 promoted to parent1
     state = advanceRingState(state, {
       window: 1, sibling: 'hermes', siblingSlot: 'sibling1',
@@ -83,7 +83,7 @@ test('advanceRingState enforces single-active-parent invariant and writeRingStat
 
     // W2: sibling2 promoted to parent2 -> parent1 MUST be demoted so only 1 active parent exists
     state = advanceRingState(state, {
-      window: 2, sibling: 'direct', siblingSlot: 'sibling2',
+      window: 2, sibling: 'ai-ask-cloudflare', siblingSlot: 'sibling2',
       promotedToParentSlot: 'parent2', demotedFromParentSlot: null, parentSlot: 'parent1'
     })
     assert.equal(state.activeParentSlot, 'parent2')

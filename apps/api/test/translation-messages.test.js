@@ -105,3 +105,22 @@ test('#294: phases registry — canonical labels detected from shorthand, prompt
   // Operator-free prompt: no phases.
   assert.deepEqual(translatePromptDeterministic('bump the version').phases, [])
 })
+
+
+test('translateResponse maps each canonical ai-ask/direct relay lane to the direct adapter', () => {
+  const { dir, path } = tmpUsage()
+  try {
+    for (const sibling of [
+      'ai-ask-cloudflare', 'ai-ask-gemini', 'ai-ask-openrouter', 'ai-ask-groq',
+      'ai-ask-nvidia', 'direct-vercel', 'direct-graphn'
+    ]) {
+      const result = translateResponse(sibling, '{"finalAnswer":"ok","turns":2}', { usagePath: path, track: false })
+      assert.equal(result.adapter, sibling)
+      assert.equal(result.findings, 'ok')
+      assert.equal(result.evidence.turns, 2)
+    }
+    const unknown = translateResponse('direct', 'legacy text', { usagePath: path, track: false })
+    assert.equal(unknown.adapter, 'generic-text')
+    assert.equal(unknown.findings, 'legacy text')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})

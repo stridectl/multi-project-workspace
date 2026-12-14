@@ -334,6 +334,20 @@ test('MEASURE #310: failure classes split into recent vs historical by report mt
     const allOld = aggregateRelayTelemetry(reportsDir, { recentWindowMs: 0 })
     assert.equal(Object.keys(allOld.failureClassesRecent).length, 0)
     assert.equal(allOld.failureClassesHistorical.rpm_throttled, 1)
+
+    // Future-dated reports are not recent evidence; clock skew must fail closed.
+    const futureDir = join(dir, 'future-reports')
+    mkdirSync(futureDir, { recursive: true })
+    const futureReport = join(futureDir, 'relay-pipeline-future.json')
+    const futureNow = Date.now()
+    writeFileSync(futureReport, JSON.stringify({ windows: [{ attemptedModels: [
+      { model: 'gemini-3.8-flash', status: 'exit_1', failureClass: 'rpm_throttled' }
+    ] }] }))
+    const futureTime = new Date(futureNow + 24 * 60 * 60 * 1000)
+    utimesSync(futureReport, futureTime, futureTime)
+    const future = aggregateRelayTelemetry(futureDir, { nowMs: futureNow })
+    assert.equal(Object.keys(future.failureClassesRecent).length, 0)
+    assert.equal(future.failureClassesHistorical.rpm_throttled, 1)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 

@@ -38,3 +38,5 @@ apps/api/data/agent-artifacts/
 *.sln
 *.sw?
 *.ipynb.new
+*.pyc
+*.pem

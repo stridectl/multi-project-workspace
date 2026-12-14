@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import Database from 'better-sqlite3'
 import {
   ORCHESTRATOR_LOCK_SCHEMA,
   DEFAULT_ORCHESTRATOR_LOCK_TTL_MS,
@@ -16,6 +17,7 @@ import {
   reclaimExpiredOrchestratorLock
 } from '../scripts/swarm-orchestrator-lock.mjs'
 import * as Resolver from '../scripts/swarm-state-dual-resolver.mjs'
+import { executeC1Rebase } from '../scripts/swarm-state-c1-rebase.mjs'
 
 const T0 = Date.parse('2026-12-09T00:00:00.000Z')
 const iso = (ms) => new Date(ms).toISOString()
@@ -1149,12 +1151,16 @@ describe('reclaimExpiredOrchestratorLock', () => {
 })
 
 const CANON_OP_ID = '11111111-2222-4333-8444-555555555555'
+const CANON_V2_OP_ID = '22222222-3333-4444-8555-666666666666'
 const CANON_FILES = new Map([
   ['queue/active/existing-task.json', '{"taskId":"existing-task","state":"queued"}\n'],
   ['sessions/swarm-sessions.json', '{"sessions":[{"quotaPool":"test","status":"idle"}]}\n'],
   ['plans/existing-plan.md', '# Existing plan\n'],
   ['overnight/pool-calls-5h.jsonl', '{"quotaPool":"old","atMs":1}\n'],
   ['lifecycle-transitions.jsonl', '{"event":"baseline"}\n'],
+  ['overnight/overnight-report.json', '{"ticksExecuted":1}\n'],
+  ['overnight/last-tick-status.txt', '[00:00 IST] idle\n'],
+  ['overnight/cron.log', '[00:00] tick ok\n'],
   ['notifications/wakeup-meta.json', '{"reports":1}\n'],
   ['lessons/decision-lessons.jsonl', '{"lesson":"baseline"}\n'],
   ['relay/ring-state.json', '{"schema":"ring-state/v1","runId":"fixture","generation":0,"siblings":[]}\n'],
@@ -1168,7 +1174,7 @@ function canonWriteAt(root, rel, data) {
   return file
 }
 
-function canonicalFixture(t) {
+async function canonicalFixture(t) {
   const base = tmpDir(t, 'orchestrator-lock-canonical-')
   const stateRoot = join(base, 'state')
   const manifestRoot = join(base, 'backup')
@@ -1179,6 +1185,14 @@ function canonicalFixture(t) {
     canonWriteAt(stateRoot, rel, data)
     entries.push({ file_type: 'file', rel_path: rel, sha256: hash(data) })
   }
+  const legacyDbPath = join(stateRoot, 'queue/cases/cases.sqlite')
+  mkdirSync(dirname(legacyDbPath), { recursive: true })
+  const legacyDb = new Database(legacyDbPath)
+  legacyDb.exec('CREATE TABLE cases (id TEXT PRIMARY KEY, payload_json TEXT NOT NULL, updated_at TEXT NOT NULL)')
+  legacyDb.prepare('INSERT INTO cases(id, payload_json, updated_at) VALUES (?, ?, ?)').run('case-fixture', '{"state":"open_case"}', '2026-12-09T00:00:00.000Z')
+  legacyDb.close()
+  const dbBytes = readFileSync(legacyDbPath)
+  entries.push({ file_type: 'file', rel_path: 'queue/cases/cases.sqlite', sha256: hash(dbBytes) })
   canonWriteAt(stateRoot, 'sessions/.tmp', '')
   symlinkSync('swarm-sessions.json', join(stateRoot, 'sessions/agy-sessions.json'))
   rmSync(join(stateRoot, 'sessions/.tmp'))
@@ -1192,7 +1206,11 @@ function canonicalFixture(t) {
     ['active/notifications/wakeup-meta.json', CANON_FILES.get('notifications/wakeup-meta.json')],
     ['active/lessons/decision-lessons.jsonl', CANON_FILES.get('lessons/decision-lessons.jsonl')],
     ['active/relay/ring-state.json', CANON_FILES.get('relay/ring-state.json')],
-    ['active/overnight/gemini-model-rotation.json', CANON_FILES.get('overnight/gemini-model-rotation.json')]
+    ['active/overnight/gemini-model-rotation.json', CANON_FILES.get('overnight/gemini-model-rotation.json')],
+    ['active/overnight/overnight-report.json', CANON_FILES.get('overnight/overnight-report.json')],
+    ['active/overnight/last-tick-status.txt', CANON_FILES.get('overnight/last-tick-status.txt')],
+    ['active/overnight/cron.log', CANON_FILES.get('overnight/cron.log')],
+    ['active/queue/cases/cases.sqlite', dbBytes]
   ]
   for (const [rel, data] of staged) canonWriteAt(stateRoot, rel, data)
   const tuples = entries.filter((e) => e.file_type === 'file').map((e) => [e.rel_path, e.sha256])
@@ -1215,6 +1233,13 @@ function canonicalFixture(t) {
   }
   canonWriteAt(manifestRoot, Resolver.DEFAULT_WITNESS_REL, JSON.stringify(record, null, 2) + '\n')
   Resolver.writeCutoverMarkerAtomic(stateRoot, record, { journalRoot: manifestRoot })
+  await executeC1Rebase({
+    stateRoot,
+    manifestRoot,
+    operationId: CANON_V2_OP_ID,
+    sqliteDecision: 'retain_canonical',
+    cutoverAt: '2026-12-09T00:01:00.000Z'
+  })
   return { base, stateRoot, manifestRoot }
 }
 
@@ -1222,14 +1247,15 @@ function canonicalEnv(t, fx) {
   useEnv(t, {
     SWARM_STATE_LAYOUT: 'canonical',
     SWARM_STATE_DIR: fx.stateRoot,
+    SWARM_MIGRATION_GENERATION: '2',
     SWARM_MIGRATION_MANIFEST_ROOT: fx.manifestRoot,
     SWARM_MIGRATION_WITNESS_ROOT: fx.manifestRoot
   })
 }
 
 describe('canonical layout (explicit SWARM_STATE_LAYOUT=canonical)', () => {
-  test('resolves lock paths under ledger/ (and ledger/overnight for quota-ledger)', (t) => {
-    const fx = canonicalFixture(t)
+  test('resolves lock paths under ledger/ (and ledger/overnight for quota-ledger)', async (t) => {
+    const fx = await canonicalFixture(t)
     canonicalEnv(t, fx)
     assert.equal(
       orchestratorLockPath(fx.stateRoot),
@@ -1254,8 +1280,8 @@ describe('canonical layout (explicit SWARM_STATE_LAYOUT=canonical)', () => {
     )
   })
 
-  test('acquire, contention refusal, renew, and release stay in the canonical tree', (t) => {
-    const fx = canonicalFixture(t)
+  test('acquire, contention refusal, renew, and release stay in the canonical tree', async (t) => {
+    const fx = await canonicalFixture(t)
     canonicalEnv(t, fx)
     const canonicalPath = join(fx.stateRoot, 'ledger/orchestrator.lock.json')
     const acquired = acquireOrchestratorLock({
@@ -1311,8 +1337,8 @@ describe('canonical layout (explicit SWARM_STATE_LAYOUT=canonical)', () => {
     assert.equal(existsSync(canonicalPath), false)
   })
 
-  test('canonical reclaim deletes an expired dead lease through the dual resolver', (t) => {
-    const fx = canonicalFixture(t)
+  test('canonical reclaim deletes an expired dead lease through the dual resolver', async (t) => {
+    const fx = await canonicalFixture(t)
     canonicalEnv(t, fx)
     const acquired = acquireOrchestratorLock({
       stateDir: fx.stateRoot,
@@ -1346,7 +1372,7 @@ describe('canonical layout (explicit SWARM_STATE_LAYOUT=canonical)', () => {
         pid: process.pid,
         nowMs: T0
       }),
-      (err) => err.code === 'canonical_migration_context_missing'
+      (err) => /generation2_state_pin_incomplete/.test(err.message) || err.code === 'canonical_migration_context_missing'
     )
   })
 })

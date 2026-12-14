@@ -221,12 +221,22 @@ export async function measureResolvedCases(caseDir, { apply = false, lessonsDir 
 }
 
 /** Sibling pool tokens shared with case-solve's telemetry penalty (SOLVE-005). */
-export const SIBLING_TOKENS = ['gemini-api', 'hermes', 'opencode', 'agy', 'copilot', 'cline', 'codex', 'vibe', 'direct']
+export const SIBLING_TOKENS = ['gemini-api', 'hermes', 'opencode', 'agy', 'copilot', 'cline', 'codex', 'vibe', 'ai-ask-cloudflare', 'ai-ask-gemini', 'ai-ask-openrouter', 'ai-ask-groq', 'ai-ask-nvidia', 'direct-vercel', 'direct-graphn']
+
+// Provider-lane aliases share a broad first token (`ai` or `direct`); match their
+// full lane prefix so telemetry is never attributed to sibling aliases together.
+function matchesSiblingToken(model, token) {
+  const prefix = token.startsWith('ai-ask-') || token.startsWith('direct-')
+    ? token
+    : token.split('-')[0]
+  return model.startsWith(prefix)
+}
 
 /**
  * Sum the failureClass/ok distribution over relay-pipeline-*.json reports. Never throws per file.
- * failureClassesByToken attributes each failed attempt to any sibling token whose first
- * hyphen segment prefixes the model name (e.g. `gemini-api` matches `gemini-3.8-flash`),
+ * failureClassesByToken attributes each failed attempt by sibling token; ordinary tokens use
+ * their first hyphen segment (e.g. `gemini-api` matches `gemini-3.8-flash`), while `ai-ask-*`
+ * and `direct-*` provider lanes require their full prefix,
  * so case-solve can penalize only the siblings that actually failed.
  *
  * #310: failures are also split by report recency (file mtime) into
@@ -259,7 +269,10 @@ export function aggregateRelayTelemetry(reportsDir, { recentWindowMs = DEFAULT_R
     // #310: mtime decides whether this report's failures count as recent; stat
     // failures degrade to historical (conservative — never inflates recency).
     let recent = false
-    try { recent = (nowMs - statSync(join(reportsDir, f)).mtimeMs) <= recentWindowMs } catch { /* keep false */ }
+    try {
+      const ageMs = Number(nowMs) - statSync(join(reportsDir, f)).mtimeMs
+      recent = Number.isFinite(ageMs) && Number.isFinite(recentWindowMs) && recentWindowMs > 0 && ageMs >= 0 && ageMs <= recentWindowMs
+    } catch { /* keep false */ }
     const bucket = recent ? agg.failureClassesRecent : agg.failureClassesHistorical
     // MEAS-C-311: per-window reports carry attemptedModels at the TOP level
     // (flushWindowReport merges windowTelemetry into the entry), not only under
@@ -297,7 +310,7 @@ export function aggregateRelayTelemetry(reportsDir, { recentWindowMs = DEFAULT_R
           bucket[a.failureClass] = (bucket[a.failureClass] || 0) + 1
           const model = String(a.model || '').toLowerCase()
           for (const token of SIBLING_TOKENS) {
-            if (model.startsWith(token.split('-')[0])) {
+            if (matchesSiblingToken(model, token)) {
               agg.failureClassesByToken[token] = (agg.failureClassesByToken[token] || 0) + 1
             }
           }
@@ -324,7 +337,7 @@ export function aggregateRelayTelemetry(reportsDir, { recentWindowMs = DEFAULT_R
           if (backfilled) {
             const model = String(a.model || '').toLowerCase()
             for (const token of SIBLING_TOKENS) {
-              if (model.startsWith(token.split('-')[0])) {
+              if (matchesSiblingToken(model, token)) {
                 agg.failureClassesByToken[token] = (agg.failureClassesByToken[token] || 0) + 1
               }
             }

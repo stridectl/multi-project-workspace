@@ -31,6 +31,7 @@ const {
   buildSqliteManifestEntry,
   computeManifestDigest,
   inspectDurableJournal,
+  inspectCanonicalWriteJournal,
   readDualJson,
   readDurableJournal,
   reconcileDurableJournal,
@@ -867,6 +868,57 @@ test('21. Option 1: MILESTONE_STAGES is immutable and cannot reclassify unmatche
     })
     assert.equal(report.status, 'blocked_detached_commit')
     assert.equal(report.unresolved.length, 1)
+  } finally {
+    fx.cleanup()
+  }
+})
+
+
+test('F4 Gen2 compatibility classifier accepts only exact historical pairs and standalone observations without journal mutation', () => {
+  const fx = makeFixture()
+  try {
+    const journalDir = join(fx.stateRoot, 'ledger')
+    mkdirSync(journalDir, { recursive: true })
+    const historical = [
+      { schema_version: '1.0.0', operation_id: '18abb305-2f62-45ec-9d98-07d460327b91', timestamp: '2026-12-10T04:00:35.855Z', stage: 'attempted', target_rel: 'overnight/overnight-report.json', action: 'repair_telemetry_sync_authorized_20261210', expected_sha256: '4e92a79325b49cf8a8c3f3559688193b676ddb717b20df4002e0bccbd3835d67', commit_state: 'attempting' },
+      { schema_version: '1.0.0', operation_id: '18abb305-2f62-45ec-9d98-07d460327b91', timestamp: '2026-12-10T04:00:35.889Z', stage: 'committed', target_rel: 'overnight/overnight-report.json', action: 'repair_telemetry_sync_authorized_20261210', expected_sha256: '4e92a79325b49cf8a8c3f3559688193b676ddb717b20df4002e0bccbd3835d67', commit_state: 'committed' },
+      { schema_version: '1.0.0', operation_id: '18abb305-2f62-45ec-9d98-07d460327b91', timestamp: '2026-12-10T04:00:35.925Z', stage: 'attempted', target_rel: 'pre-migration-manifest-v2.json', action: 'repair_rebaseline_authorized_20261210', expected_sha256: '2a95b998fa8f86656109eea6b1e65582827b2ffac265bd96784610e58a2c5408', commit_state: 'attempting' },
+      { schema_version: '1.0.0', operation_id: '18abb305-2f62-45ec-9d98-07d460327b91', timestamp: '2026-12-10T04:00:35.952Z', stage: 'committed', target_rel: 'pre-migration-manifest-v2.json', action: 'repair_rebaseline_authorized_20261210', expected_sha256: '2a95b998fa8f86656109eea6b1e65582827b2ffac265bd96784610e58a2c5408', commit_state: 'committed' },
+      { schema_version: '1.0.0', operation_id: '18abb305-2f62-45ec-9d98-07d460327b91', timestamp: '2026-12-10T05:07:45.000Z', stage: 'committed', target_rel: 'active/sessions/swarm-sessions.json', action: 'registry_observation_refresh_authorized_20261210', expected_sha256: '5d8eb9abba820adcf0ab79ecd7fdff82fccd51cc003094dc1ea675fd911441b3', commit_state: 'committed' },
+      { schema_version: '1.0.0', operation_id: '18abb305-2f62-45ec-9d98-07d460327b91', timestamp: '2026-12-10T05:34:58.000Z', stage: 'committed', target_rel: 'active/sessions/swarm-sessions.json', action: 'session_observation_refresh_authorized_20261210', expected_sha256: '29882711606d672944cbf6113353cbcd84a892f71624b40ba4505bd1755bdab2', commit_state: 'committed' }
+    ]
+    const journalPath = join(journalDir, 'state-io-journal.jsonl')
+    writeFileSync(journalPath, '\n' + historical.map((row) => JSON.stringify(row)).join('\n') + '\n')
+    const before = readFileSync(journalPath)
+    const report = inspectCanonicalWriteJournal({ stateRoot: fx.stateRoot, operationId: '18abb305-2f62-45ec-9d98-07d460327b91' })
+    assert.equal(report.status, 'clean')
+    assert.equal(report.attempts, 0)
+    assert.equal(report.compatibility.count, 6)
+    assert.equal(report.compatibility.pairs.length, 2)
+    assert.equal(report.compatibility.standalone.length, 2)
+    assert.deepEqual(report.compatibility.pairs[0].lines, [2, 3])
+    assert.deepEqual(readFileSync(journalPath), before)
+  } finally {
+    fx.cleanup()
+  }
+})
+
+test('F4 Gen2 compatibility classifier blocks dangling attempted entries and rejects altered or non-allowlisted records', () => {
+  const fx = makeFixture()
+  try {
+    const journalDir = join(fx.stateRoot, 'ledger')
+    mkdirSync(journalDir, { recursive: true })
+    const row = { schema_version: '1.0.0', operation_id: '18abb305-2f62-45ec-9d98-07d460327b91', timestamp: '2026-12-10T04:00:35.855Z', stage: 'attempted', target_rel: 'overnight/overnight-report.json', action: 'repair_telemetry_sync_authorized_20261210', expected_sha256: '4e92a79325b49cf8a8c3f3559688193b676ddb717b20df4002e0bccbd3835d67', commit_state: 'attempting' }
+    const journalPath = join(journalDir, 'state-io-journal.jsonl')
+    writeFileSync(journalPath, JSON.stringify(row) + '\n')
+    const report = inspectCanonicalWriteJournal({ stateRoot: fx.stateRoot, operationId: row.operation_id })
+    assert.equal(report.status, 'blocked')
+    assert.equal(report.unresolved[0].reason, 'historical_pair_missing_commit')
+    row.target_rel = 'overnight/other.json'
+    writeFileSync(journalPath, JSON.stringify(row) + '\n')
+    assert.throws(() => inspectCanonicalWriteJournal({ stateRoot: fx.stateRoot, operationId: row.operation_id }), (err) => err instanceof ResolverError && err.code === 'unclassified_state_io_journal_entry')
+    writeFileSync(journalPath, '{malformed json}\n')
+    assert.throws(() => inspectCanonicalWriteJournal({ stateRoot: fx.stateRoot, operationId: row.operation_id }), (err) => err instanceof ResolverError && err.code === 'malformed_journal')
   } finally {
     fx.cleanup()
   }

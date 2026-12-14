@@ -21,6 +21,9 @@ export function normalizeExecutionRequest(plannerPlan, { prompt, cwd } = {}) {
       schemaVersion: 'v1.1', decidedAt: plannerPlan.decidedAt, idempotencyKey: plannerPlan.idempotencyKey,
       action, compositeKey: selected.compositeKey, sessionId: selected.sessionId, cli: selected.cli,
       role: selected.role ?? null, model: selected.model, provider: selected.provider, prompt, cwd,
+      // Rule 2 evidence integrity: the probe descriptor needs the exact quota pool
+      // the model was dispatched against, not just the provider label.
+      quotaPool: selected.quotaPool ?? null,
       leaseTtlMs: selected.lease?.ttlMs,
       cliArtifactBoundary: { mergeNativeArtifacts: false }
     }
