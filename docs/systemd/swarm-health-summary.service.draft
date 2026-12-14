@@ -17,8 +17,8 @@ Environment=PATH=/home/sunilkr/.nvm/versions/node/v24.22.2/bin:/usr/local/bin:/u
 Environment=SWARM_STATE_DIR=/home/sunilkr/.local/state/curl-ai-bridge
 Environment=SWARM_STATE_LAYOUT=canonical
 Environment=SWARM_MIGRATION_GENERATION=2
-Environment=SWARM_MIGRATION_MANIFEST_ROOT=/home/sunilkr/.local/state/curl-ai-bridge-migration-backups/bd39ee85-b47c-47d5-9a1d-08ff5dba628c
-Environment=SWARM_MIGRATION_WITNESS_ROOT=/home/sunilkr/.local/state/curl-ai-bridge-migration-backups/bd39ee85-b47c-47d5-9a1d-08ff5dba628c
+Environment=SWARM_MIGRATION_MANIFEST_ROOT=/home/sunilkr/Code/archive/curl-ai-bridge-migration-backups/bd39ee85-b47c-47d5-9a1d-08ff5dba628c
+Environment=SWARM_MIGRATION_WITNESS_ROOT=/home/sunilkr/Code/archive/curl-ai-bridge-migration-backups/bd39ee85-b47c-47d5-9a1d-08ff5dba628c
 Environment=DISPATCH_STATE_DIR=/home/sunilkr/.local/state/mpw-dispatch-state
-ReadOnlyPaths=/home/sunilkr/.local/state/curl-ai-bridge /home/sunilkr/.local/state/curl-ai-bridge-migration-backups
+ReadOnlyPaths=/home/sunilkr/.local/state/curl-ai-bridge /home/sunilkr/Code/archive/curl-ai-bridge-migration-backups
 ExecStart=/home/sunilkr/.nvm/versions/node/v24.22.2/bin/node /home/sunilkr/Code/multi-project-workspace/scripts/swarm-health-summary-deliver.mjs --desktop --json
