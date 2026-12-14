@@ -19,7 +19,7 @@ ConditionPathExists=!/home/sunilkr/.local/state/curl-ai-bridge/ledger/STOP_SWARM
 [Service]
 Type=oneshot
 Environment=HOME=/home/sunilkr
-Environment=PATH=/home/sunilkr/.nvm/versions/node/v24.22.2/bin:/home/sunilkr/.opencode/bin:/home/sunilkr/Code/entry:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=/home/sunilkr/.nvm/versions/node/v24.22.2/bin:/home/sunilkr/.opencode/bin:/home/sunilkr/.local/bin:/home/sunilkr/Code/entry:/usr/local/bin:/usr/bin:/bin
 Environment=SWARM_STATE_DIR=/home/sunilkr/.local/state/curl-ai-bridge
 Environment=SWARM_STATE_LAYOUT=canonical
 Environment=SWARM_MIGRATION_GENERATION=2
