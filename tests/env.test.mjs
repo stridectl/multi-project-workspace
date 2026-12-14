@@ -309,7 +309,13 @@ describe('env contract poolAliases (v2)', () => {
       'github-copilot': [],
       'vercel-fx': [],
       'kaggle-remote': ['kaggle', 'kaggle-ai-models', 'kaggle-tpu'],
-      'colab-remote': ['colab']
+      'colab-remote': ['colab'],
+      'openrouter-direct': [],
+      'groq-direct': [],
+      'nvidia-direct': [],
+      'kilo-direct': [],
+      'cline-direct': [],
+      'vercel-direct': []
     });
   });
 });

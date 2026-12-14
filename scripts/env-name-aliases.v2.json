@@ -73,7 +73,13 @@
     ],
     "colab-remote": [
       "colab"
-    ]
+    ],
+    "openrouter-direct": [],
+    "groq-direct": [],
+    "nvidia-direct": [],
+    "kilo-direct": [],
+    "cline-direct": [],
+    "vercel-direct": []
   },
   "canonicalKeys": {
     "cloudflare": [
