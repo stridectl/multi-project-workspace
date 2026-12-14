@@ -612,7 +612,16 @@ test('local resource gate busy blocks local-1.5b, switches to healthy fallback, 
 
 test('swarm hydrates task and worktree, tracks execution in jobStore, and syncs taskOps and proposals', async () => {
   const models = makeSampleModels()
+  const { execFileSync } = await import('node:child_process')
+  const { mkdirSync, writeFileSync } = await import('node:fs')
   const worktreePath = join(tempDir, 'linked-worktree-auth')
+  mkdirSync(worktreePath, { recursive: true })
+  execFileSync('git', ['init'], { cwd: worktreePath, stdio: 'pipe' })
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: worktreePath, stdio: 'pipe' })
+  execFileSync('git', ['config', 'user.name', 'Test'], { cwd: worktreePath, stdio: 'pipe' })
+  writeFileSync(join(worktreePath, 'README.md'), '# auth\n')
+  execFileSync('git', ['add', '.'], { cwd: worktreePath, stdio: 'pipe' })
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: worktreePath, stdio: 'pipe' })
   const task = database.createTask({
     title: 'Ship v2 auth flow',
     description: 'Implement token refresh and session revocation.',
@@ -626,7 +635,7 @@ test('swarm hydrates task and worktree, tracks execution in jobStore, and syncs 
     async complete(model, request) {
       const system = request.messages?.[0]?.content ?? ''
       const user = request.messages?.[1]?.content ?? ''
-      requests.push({ modelId: model.id, worktreePath: request.worktreePath, system, user })
+      requests.push({ modelId: model.id, worktreePath: request.worktreePath, workspaceReadRoot: request.workspaceReadRoot, system, user })
       request.onUsage?.({ promptTokens: 5, completionTokens: 7, totalTokens: 12 })
 
       if (system.includes('reviewer')) {
@@ -720,7 +729,7 @@ test('swarm hydrates task and worktree, tracks execution in jobStore, and syncs 
     assert.equal(executed.worktreePath, worktreePath)
     assert.ok(executed.jobId)
     assert.ok(requests.length >= 3)
-    assert.ok(requests.every((entry) => entry.worktreePath === worktreePath))
+    assert.ok(requests.every((entry) => typeof entry.worktreePath === 'string' && entry.worktreePath !== worktreePath && entry.workspaceReadRoot === worktreePath))
 
     const jobRes = await fetch(`${baseUrl}/api/local-ai/jobs/${executed.jobId}`)
     assert.equal(jobRes.status, 200)
@@ -1446,7 +1455,7 @@ test('planSwarm and createSwarm surface syncAudit drift warnings when an AGY win
   }
 })
 
-test('isolateWorktrees provisions per-worker Git worktrees and cleans them up on finalization', async () => {
+test('swarm provisions per-agent Git worktrees and preserves them after finalization', async () => {
   const { execFileSync } = await import('node:child_process')
   const { existsSync } = await import('node:fs')
   const tempDir = await mkdtemp(join(tmpdir(), 'swarm-worktree-'))
@@ -1496,15 +1505,15 @@ test('isolateWorktrees provisions per-worker Git worktrees and cleans them up on
     assert.equal(executed.state, 'completed')
     assert.ok(seenWorktrees.includes(worker1Wt))
     assert.ok(seenWorktrees.includes(worker2Wt))
-    assert.equal(existsSync(worker1Wt), false)
-    assert.equal(existsSync(worker2Wt), false)
+    assert.equal(existsSync(worker1Wt), true)
+    assert.equal(existsSync(worker2Wt), true)
   } finally {
     db.close()
     await rm(tempDir, { recursive: true, force: true })
   }
 })
 
-test('isolateWorktrees feeds worktreeDiffs to reviewer and merges approved branches when mergeWorktrees is true', async () => {
+test('swarm feeds isolated worktree diffs to reviewer without automatic merge', async () => {
   const { execFileSync } = await import('node:child_process')
   const { existsSync, writeFileSync } = await import('node:fs')
   const tempDir = await mkdtemp(join(tmpdir(), 'swarm-merge-wt-'))
@@ -1553,7 +1562,7 @@ test('isolateWorktrees feeds worktreeDiffs to reviewer and merges approved branc
     const executed = await runner.executeSwarm(created.runId, { maxSteps: 10 })
     assert.equal(executed.state, 'completed')
     assert.equal(reviewerSawDiff, true)
-    assert.equal(existsSync(join(repoDir, 'worker-output.txt')), true)
+    assert.equal(existsSync(join(repoDir, 'worker-output.txt')), false)
   } finally {
     db.close()
     await rm(tempDir, { recursive: true, force: true })
