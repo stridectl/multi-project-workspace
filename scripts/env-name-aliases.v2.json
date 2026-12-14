@@ -63,9 +63,7 @@
     "claude-agy": [
       "agy-claude-gpt"
     ],
-    "gemini-sdk": [
-      "gemini-api"
-    ]
+    "gemini-api": []
   },
   "canonicalKeys": {
     "cloudflare": [

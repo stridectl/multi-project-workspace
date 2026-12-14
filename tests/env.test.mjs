@@ -302,7 +302,7 @@ describe('env contract poolAliases (v2)', () => {
       'radius-pi': ['radius'],
       'gemini-agy': ['agy-gemini'],
       'claude-agy': ['agy-claude-gpt'],
-      'gemini-sdk': ['gemini-api']
+      'gemini-api': []
     });
   });
 });
