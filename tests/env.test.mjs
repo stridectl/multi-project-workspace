@@ -299,7 +299,9 @@ describe('env contract poolAliases (v2)', () => {
       'cloudflare-direct': ['cloudflare-worker', 'cloudflare-workers-ai'],
       'cline-pi': ['cline', 'cline-free', 'cline-pi-free'],
       'kilo-pi': ['kilo', 'kilo-pi-free'],
-      'radius-pi': ['radius']
+      'radius-pi': ['radius'],
+      'gemini-agy': ['agy-gemini'],
+      'claude-agy': ['agy-claude-gpt']
     });
   });
 });

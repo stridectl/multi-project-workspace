@@ -56,6 +56,12 @@
     ],
     "radius-pi": [
       "radius"
+    ],
+    "gemini-agy": [
+      "agy-gemini"
+    ],
+    "claude-agy": [
+      "agy-claude-gpt"
     ]
   },
   "canonicalKeys": {
