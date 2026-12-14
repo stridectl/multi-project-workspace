@@ -127,6 +127,31 @@ result instead of applying it twice.
 - `propose_task` creates a pending proposal with `origin_agent_run_id`; it does not
   create a task. A duplicate pending proposal is skipped.
 
+## Parallel agents and shared checkouts
+
+Several agents work at the same time on one machine, one set of checkouts, and one
+set of governed stores. These rules keep their changes separate:
+
+- **Warm-start first.** Run `swarm wakeup [since_sha]` before touching anything. It
+  reports live sessions, queue state, recent commits, and dirty trees, and it
+  refreshes the context caches and the shared wakeup baseline.
+- **Claim before work.** Check the wishlist, the queue, and `git worktree list` for an
+  existing claim. Record your own claim before you start, and do not open a duplicate
+  record or worktree for a task someone already holds.
+- **One worktree per task.** Write only inside a worktree you created, using the
+  `isolated_writer` role from the agents registry (`roles.json` in the agents
+  repository). Never write into another agent's worktree or into a main checkout that
+  has uncommitted changes.
+- **Stage by ownership.** When a tree holds interleaved changes, attribute each hunk to
+  a task from the task text, the plan, and in-code task labels. Stage only the hunks
+  you can attribute, and report the rest.
+- **Re-verify before merging.** Base commits and remote refs move between turns.
+  Re-check the base, and check push and merge state per commit and per ref.
+- **Record as you go.** Update existing records instead of duplicating them, correct a
+  wrong statement as soon as you find it, and keep evidence separate from verdicts. A
+  record or a ready state is not authorization, and gated operations need explicit
+  approval.
+
 ## Script-first resolution
 
 Before asking a model to repeat a known procedure, resolve the intent:
