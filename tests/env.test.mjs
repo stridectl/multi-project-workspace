@@ -301,7 +301,8 @@ describe('env contract poolAliases (v2)', () => {
       'kilo-pi': ['kilo', 'kilo-pi-free'],
       'radius-pi': ['radius'],
       'gemini-agy': ['agy-gemini'],
-      'claude-agy': ['agy-claude-gpt']
+      'claude-agy': ['agy-claude-gpt'],
+      'gemini-sdk': ['gemini-api']
     });
   });
 });
