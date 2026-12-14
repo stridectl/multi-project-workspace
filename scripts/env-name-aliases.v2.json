@@ -63,7 +63,17 @@
     "claude-agy": [
       "agy-claude-gpt"
     ],
-    "gemini-api": []
+    "gemini-api": [],
+    "github-copilot": [],
+    "vercel-fx": [],
+    "kaggle-remote": [
+      "kaggle",
+      "kaggle-ai-models",
+      "kaggle-tpu"
+    ],
+    "colab-remote": [
+      "colab"
+    ]
   },
   "canonicalKeys": {
     "cloudflare": [

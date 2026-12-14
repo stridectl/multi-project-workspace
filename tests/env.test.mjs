@@ -302,7 +302,11 @@ describe('env contract poolAliases (v2)', () => {
       'radius-pi': ['radius'],
       'gemini-agy': ['agy-gemini'],
       'claude-agy': ['agy-claude-gpt'],
-      'gemini-api': []
+      'gemini-api': [],
+      'github-copilot': [],
+      'vercel-fx': [],
+      'kaggle-remote': ['kaggle', 'kaggle-ai-models', 'kaggle-tpu'],
+      'colab-remote': ['colab']
     });
   });
 });
