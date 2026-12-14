@@ -40,3 +40,4 @@ apps/api/data/agent-artifacts/
 *.ipynb.new
 *.pyc
 *.pem
+!tests/fixtures/**/*.pem

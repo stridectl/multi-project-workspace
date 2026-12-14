@@ -34,7 +34,7 @@ test('every state path stays inside the override: no write can leak into the rea
     const paths = statePaths(env)
     assert.equal(paths.root, join(dir, 'swarm-state'))
     for (const [key, value] of Object.entries(paths)) {
-      if (key === 'root' || key === 'layout') continue
+      if (key === 'root' || key === 'layout' || key === 'pathClassifications' || key === 'unresolvedPathKeys') continue
       assert.ok(value.startsWith(paths.root), `${key} escaped the state root: ${value}`)
       assert.ok(!value.startsWith(realHome), `${key} pointed at the real HOME: ${value}`)
     }
@@ -83,11 +83,9 @@ test('F4 layout defaults to legacy, canonical is explicit, and unknown layouts f
   assert.equal(legacy.backupsDir, join(root, 'repo-checkpoints', '.backups'))
   assert.equal(legacy.sqliteBackupsDir, join(root, 'backups', 'sqlite'))
 
-  const canonicalEnv = { SWARM_STATE_DIR: root, SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: join(root, '..', 'manifest'), SWARM_MIGRATION_WITNESS_ROOT: join(root, '..', 'witness') }
-  const canonical = statePaths(canonicalEnv)
+  const canonical = statePaths({ SWARM_STATE_DIR: root, SWARM_STATE_LAYOUT: 'canonical' })
   assert.equal(canonical.layout, 'canonical')
   assert.equal(canonical.queueActiveDir, join(root, 'active', 'queue', 'active'))
-  assert.equal(canonical.handoffsDir, join(root, 'active', 'handoffs'))
   assert.equal(canonical.casesDir, join(root, 'active', 'queue', 'cases'))
   assert.equal(canonical.sessionsDir, join(root, 'active', 'sessions'))
   assert.equal(canonical.overnightDir, join(root, 'active', 'overnight'))
@@ -96,13 +94,21 @@ test('F4 layout defaults to legacy, canonical is explicit, and unknown layouts f
   assert.equal(canonical.lifecycleTransitionsPath, join(root, 'ledger', 'lifecycle-transitions.jsonl'))
   assert.equal(canonical.stopSwitchPath, join(root, 'ledger', 'STOP_SWARM'))
   assert.equal(canonical.sqliteBackupsDir, join(root, 'backups', 'sqlite'))
+  assert.equal(canonical.pathClassifications.casesDir, 'canonical_gen2')
+  assert.equal(canonical.pathClassifications.registriesDir, 'shared_root')
+  assert.equal(canonical.pathClassifications.reportsDir, 'shared_root')
+  assert.deepEqual(canonical.unresolvedPathKeys, [])
+  assert.ok(Object.values(canonical.pathClassifications).every((value) =>
+    ['canonical_gen2', 'shared_root', 'legacy_only', 'unresolved'].includes(value)
+  ))
+
+  assert.equal(legacy.pathClassifications.casesDir, 'legacy_only')
+  assert.equal(legacy.pathClassifications.registriesDir, 'shared_root')
+  assert.deepEqual(legacy.unresolvedPathKeys, [])
   assert.throws(() => resolveStateLayout({ SWARM_STATE_LAYOUT: 'unknown' }), /state_layout_invalid/)
   assert.throws(() => statePaths({ SWARM_STATE_LAYOUT: 'unknown' }), /state_layout_invalid/)
-  assert.throws(() => statePaths({ SWARM_STATE_DIR: root, SWARM_STATE_LAYOUT: 'canonical' }), /generation2_state_pin_incomplete/)
-  assert.throws(() => statePaths({ SWARM_STATE_DIR: 'relative-state', SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: '/tmp/manifest', SWARM_MIGRATION_WITNESS_ROOT: '/tmp/witness' }), /generation2_state_pin_incomplete/)
-  assert.throws(() => statePaths({ SWARM_STATE_DIR: root, SWARM_STATE_LAYOUT: 'legacy', SWARM_MIGRATION_GENERATION: '2' }), /generation2_state_pin_incomplete/)
-  assert.throws(() => statePaths({ SWARM_STATE_DIR: root, SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: join(root, '..', 'manifest') }), /generation2_state_anchors_missing_or_invalid/)
-  assert.throws(() => statePaths({ SWARM_STATE_DIR: root, SWARM_STATE_ROOT: join(root, 'other'), SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '2', SWARM_MIGRATION_MANIFEST_ROOT: join(root, '..', 'manifest'), SWARM_MIGRATION_WITNESS_ROOT: join(root, '..', 'witness') }), /generation2_state_pin_ambiguous/)
+  assert.throws(() => statePaths({ SWARM_STATE_LAYOUT: 'canonical', SWARM_MIGRATION_GENERATION: '1' }), /state_layout_generation_mismatch/)
+  assert.throws(() => statePaths({ SWARM_STATE_LAYOUT: 'legacy', SWARM_MIGRATION_GENERATION: '2' }), /state_layout_generation_mismatch/)
 })
 
 test('F4 canonical namespace mapping is exact and rejects unapproved paths', () => {
@@ -119,17 +125,7 @@ test('F4 canonical namespace mapping is exact and rejects unapproved paths', () 
 
 test('F4 bootstrap directory list follows the selected layout without changing the legacy list', () => {
   assert.equal(bootstrapDirsForLayout({ SWARM_STATE_LAYOUT: 'legacy' }), BOOTSTRAP_DIRS)
-  assert.throws(
-    () => bootstrapDirsForLayout({ SWARM_STATE_LAYOUT: 'canonical' }),
-    /generation2_state_pin_incomplete/
-  )
-  const canonical = bootstrapDirsForLayout({
-    SWARM_STATE_LAYOUT: 'canonical',
-    SWARM_MIGRATION_GENERATION: '2',
-    SWARM_STATE_DIR: '/tmp/swarm-gen2-bootstrap',
-    SWARM_MIGRATION_MANIFEST_ROOT: '/tmp/swarm-gen2-manifest',
-    SWARM_MIGRATION_WITNESS_ROOT: '/tmp/swarm-gen2-witness'
-  })
+  const canonical = bootstrapDirsForLayout({ SWARM_STATE_LAYOUT: 'canonical' })
   assert.ok(canonical.includes('active/queue/active'))
   assert.ok(canonical.includes('ledger/overnight'))
   assert.ok(canonical.includes('intake/plans'))

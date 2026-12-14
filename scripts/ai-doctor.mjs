@@ -29,11 +29,11 @@ async function main() {
     modelClient: offline ? undefined : createModelClient(),
     offline
   })
-  const envSnapshot = getEnvSnapshot()
+  const envSnapshot = getEnvSnapshot(undefined, { offline })
   checks.push({
     area: 'workspace-env',
     level: !envSnapshot.executionReady ? 'error' : envSnapshot.toolingReady ? 'ok' : 'warn',
-    message: `profile=${envSnapshot.activeProfile}, execution=${envSnapshot.executionReady ? 'ready' : 'blocked'}, tooling=${envSnapshot.toolingReady ? 'ready' : 'incomplete'}, plugins=${envSnapshot.agy.plugins.filter((p) => p.enabled).length} enabled, python=${envSnapshot.python.compatible ? 'compatible' : 'unavailable/incompatible'}, local=${envSnapshot.localInference.status}`,
+    message: `profile=${envSnapshot.activeProfile}, execution=${envSnapshot.executionReady ? 'ready' : 'blocked'}, tooling=${envSnapshot.toolingReady ? 'ready' : 'incomplete'}, plugins=${envSnapshot.agy.plugins.filter((p) => p.enabled).length} enabled, python=${envSnapshot.python.inspectionSkipped ? 'not inspected (offline)' : envSnapshot.python.compatible ? 'compatible' : 'unavailable/incompatible'}, local=${envSnapshot.localInference.status}`,
   })
   const summary = {
     ok: checks.filter((check) => check.level === 'ok').length,

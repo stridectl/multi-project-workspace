@@ -307,6 +307,8 @@ test('MEASURE #310: failure classes split into recent vs historical by report mt
         { model: null, status: 'exit_null', exitCode: null, signal: 'SIGTERM' }
       ] }]
     }))
+    const recent = new Date(Date.now() - 1_000)
+    utimesSync(join(reportsDir, 'relay-pipeline-new.json'), recent, recent)
     // Historical report: pre-#278 rows backfilled to legacy classes.
     writeFileSync(join(reportsDir, 'relay-pipeline-old.json'), JSON.stringify({
       windows: [{ attemptedModels: [
@@ -335,19 +337,20 @@ test('MEASURE #310: failure classes split into recent vs historical by report mt
     assert.equal(Object.keys(allOld.failureClassesRecent).length, 0)
     assert.equal(allOld.failureClassesHistorical.rpm_throttled, 1)
 
-    // Future-dated reports are not recent evidence; clock skew must fail closed.
-    const futureDir = join(dir, 'future-reports')
-    mkdirSync(futureDir, { recursive: true })
-    const futureReport = join(futureDir, 'relay-pipeline-future.json')
-    const futureNow = Date.now()
-    writeFileSync(futureReport, JSON.stringify({ windows: [{ attemptedModels: [
-      { model: 'gemini-3.8-flash', status: 'exit_1', failureClass: 'rpm_throttled' }
-    ] }] }))
-    const futureTime = new Date(futureNow + 24 * 60 * 60 * 1000)
-    utimesSync(futureReport, futureTime, futureTime)
-    const future = aggregateRelayTelemetry(futureDir, { nowMs: futureNow })
-    assert.equal(Object.keys(future.failureClassesRecent).length, 0)
-    assert.equal(future.failureClassesHistorical.rpm_throttled, 1)
+    // Future-dated reports must never be classified as recent.
+    const futureReportsDir = join(dir, 'future-reports')
+    mkdirSync(futureReportsDir, { recursive: true })
+    const futureReport = join(futureReportsDir, 'relay-pipeline-future.json')
+    writeFileSync(futureReport, JSON.stringify({
+      windows: [{ attemptedModels: [
+        { model: 'future-model', status: 'exit_1', failureClass: 'future_marker' }
+      ] }]
+    }))
+    const future = new Date(Date.now() + 60_000)
+    utimesSync(futureReport, future, future)
+    const futureAgg = aggregateRelayTelemetry(futureReportsDir, { nowMs: Date.now() })
+    assert.equal(futureAgg.failureClassesRecent.future_marker, undefined)
+    assert.equal(futureAgg.failureClassesHistorical.future_marker, 1)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -366,6 +369,8 @@ test('MEASURE #310: evidence-less legacy-shape rows are tracked as backfilled cl
         { model: 'gemini-2.5-flash', status: 'cli_outcome_failed', stderrTail: 'Error 429: resource_exhausted' }
       ] }]
     }))
+    const recent = new Date(Date.now() - 1_000)
+    utimesSync(join(reportsDir, 'relay-pipeline-mixed.json'), recent, recent)
     const agg = aggregateRelayTelemetry(reportsDir)
     assert.deepEqual(agg.failureClassesBackfilled, { legacy_exit_failure: 1, stall_killed: 1, legacy_cli_outcome_failed: 1 })
     // Evidence-backed rpm_throttled stays out of the backfilled bucket.

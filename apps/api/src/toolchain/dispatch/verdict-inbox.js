@@ -11,6 +11,12 @@
  *   tick wins the race, the file is left in place for the next drain.
  * - A task with a genuinely running job keeps its verdict file queued; it is never
  *   force-applied under a live tick.
+ * - Ordering rule: a verdict that arrives before its referenced task is
+ *   synchronized (or before that record has a queue-native revision) must remain
+ *   durably pending and be retried on a later drain. Arrival order must never
+ *   decide correctness, so such a verdict is neither discarded nor treated as
+ *   applied; it is only removed once the task association and application are
+ *   verified.
  * - Unreadable/invalid payloads are moved to `<inbox>/rejected/` (never silently
  *   deleted) so the operator can inspect them.
  */
@@ -104,9 +110,11 @@ export function drainVerdictInbox({ stateDir, queueDir, dir = null, apply = fals
     const current = readTask(queueDir, taskId)
     const expectedRevision = current?.queue?.revision
     if (!Number.isInteger(expectedRevision) || expectedRevision < 1) {
+      // Defer, never reject (see the ordering rule in this module header): a
+      // missing task, or a legacy record still awaiting repair, is a timing
+      // condition, not an invalid verdict.
       const reason = current ? `lifecycle_revision_missing:${taskId}` : `queue_task_not_found:${taskId}`
-      const rejectReason = rejectEntry(inboxDir, entry.file, reason)
-      results.push({ file: entry.name, status: 'rejected', taskId, reason: rejectReason })
+      results.push({ file: entry.name, status: 'deferred', taskId, reason })
       continue
     }
 

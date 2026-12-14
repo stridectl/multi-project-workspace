@@ -388,7 +388,7 @@ test('the doctor CLI skips probing in offline mode', async () => {
         [doctorPath, '--offline', '--json'],
         {
           cwd: process.cwd(),
-          env: { ...process.env, DATABASE_PATH: join(directory, 'doctor.sqlite') }
+          env: { ...process.env, HOME: directory, PATH: directory, DATABASE_PATH: join(directory, 'doctor.sqlite') }
         },
         (error, stdout, stderr) => {
           if (error) reject(new Error(`${error.message}: ${stderr}`))

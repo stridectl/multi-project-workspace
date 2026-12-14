@@ -166,7 +166,10 @@ export async function gatherLiveWork({ env = process.env } = {}) {
   let tasks = []
   try {
     const { createDatabase } = await import('../apps/api/src/database.js')
-    const db = createDatabase()
+    const { resolveDatabasePath } = await import('./env.mjs')
+    // Resolve explicitly from the caller's env: an implicit default would read a
+    // different database than the one this run was configured with.
+    const db = createDatabase(resolveDatabasePath({ env }))
     try {
       const active = [
         ...db.listTasks({ status: 'in_progress' }),
@@ -177,31 +180,31 @@ export async function gatherLiveWork({ env = process.env } = {}) {
       db.close()
     }
   } catch { /* board read failure -> empty; projection still valid for cases */ }
-  // Open cases from the governance registry (board DB) + state cases.sqlite (deduped).
-  let cases = []
+  // One canonical case source: the Generation-2 state registry. Records read
+  // from state are authoritative, so the legacy board mirror can only fill case
+  // IDs the state registry does not carry, and is not consulted at all once the
+  // canonical layout is active.
+  const layout = statePaths(env).layout
+  const cases = []
   const seenCaseIds = new Set()
+  const pushCase = (c) => {
+    if (!c || typeof c !== 'object' || !c.case_id || seenCaseIds.has(c.case_id)) return
+    if (['closed', 'rejected', 'deferred'].includes(c.status)) return
+    seenCaseIds.add(c.case_id)
+    cases.push(c)
+  }
   try {
-    const caseDb = env.DATABASE_PATH || env.SWARM_BOARD_DB
-    const caseArgs = [resolve(SCRIPTS_DIR, 'case-registry.mjs'), 'list', ...(caseDb ? ['--database', caseDb] : [])]
-    const out = execFileSync(process.execPath, caseArgs, { env, encoding: 'utf8', timeout: 10000 })
-    const rows = JSON.parse(out)
-    for (const c of Array.isArray(rows) ? rows : []) {
-      if (!['closed', 'rejected', 'deferred'].includes(c.status) && c.case_id && !seenCaseIds.has(c.case_id)) {
-        seenCaseIds.add(c.case_id)
-        cases.push(c)
-      }
-    }
-  } catch { /* registry read failure -> empty */ }
-  try {
-    for (const c of await readStateCases({ env })) {
-      if (!seenCaseIds.has(c.case_id)) {
-        seenCaseIds.add(c.case_id)
-        cases.push(c)
-      }
-    }
+    for (const c of await readStateCases({ env })) pushCase(c)
   } catch (error) {
-    if (statePaths(env).layout === 'canonical') throw error
+    if (layout === 'canonical') throw error
     // Legacy state cases.sqlite remains optional.
+  }
+  if (layout !== 'canonical') {
+    try {
+      const out = execFileSync(process.execPath, [resolve(SCRIPTS_DIR, 'case-registry.mjs'), 'list'], { env, encoding: 'utf8', timeout: 10000 })
+      const rows = JSON.parse(out)
+      for (const c of Array.isArray(rows) ? rows : []) pushCase(c)
+    } catch { /* legacy board read failure -> empty */ }
   }
   return { tasks, cases }
 }

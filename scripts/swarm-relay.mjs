@@ -145,9 +145,33 @@ fi
 exit 0
 `
 
+/**
+ * Directory Git actually reads hooks from. Linked worktrees keep `.git` as a
+ * file and share hooks through the common git dir, so joining `<repo>/.git/hooks`
+ * both fails with ENOTDIR and would never be executed.
+ */
+function resolveHooksDir(repoDir) {
+  try {
+    const res = spawnSync('git', safeGitArgs(repoDir, ['rev-parse', '--path-format=absolute', '--git-common-dir']), { encoding: 'utf8' })
+    const commonDir = res.status === 0 ? String(res.stdout || '').trim() : ''
+    if (commonDir) return join(commonDir, 'hooks')
+  } catch { /* fall back to the literal checkout layout */ }
+  return join(resolve(repoDir), '.git', 'hooks')
+}
+
+/** Compatibility export for callers that need Git's effective hooks directory. */
+export function resolveGitHooksDir(repoDir) {
+  return resolveHooksDir(repoDir)
+}
+
+/** Only remove hooks this module wrote; never delete an operator's existing hook. */
+function isRelayHook(hookPath) {
+  try { return readFileSync(hookPath, 'utf8') === FORBID_COMMIT_HOOK } catch { return false }
+}
+
 /** Install the W1..W4 forbid-commit hooks only where no hook already exists. */
 export function installForbidCommitHook(repoDir) {
-  const hooksDir = join(resolve(repoDir), '.git', 'hooks')
+  const hooksDir = resolveHooksDir(repoDir)
   if (!existsSync(hooksDir)) mkdirSync(hooksDir, { recursive: true, mode: 0o700 })
   let installed = false
   for (const name of ['pre-commit', 'pre-push']) {
@@ -160,12 +184,14 @@ export function installForbidCommitHook(repoDir) {
   return installed
 }
 
-/** Idempotent cleanup: missing hooks and missing .git/hooks are both fine. */
+/** Idempotent cleanup: missing hooks and missing git dirs are both fine. */
 export function removeForbidCommitHook(repoDir) {
-  const hooksDir = join(resolve(repoDir), '.git', 'hooks')
+  const hooksDir = resolveHooksDir(repoDir)
   if (!existsSync(hooksDir)) return
   for (const name of ['pre-commit', 'pre-push']) {
-    rmSync(join(hooksDir, name), { force: true })
+    const hookPath = join(hooksDir, name)
+    // Shared common-dir hooks may belong to the operator; remove only our bytes.
+    if (isRelayHook(hookPath)) rmSync(hookPath, { force: true })
   }
 }
 

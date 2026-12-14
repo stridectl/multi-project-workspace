@@ -8,23 +8,18 @@
  * SWARM_STATE_DIR and nothing writes into the developer's real state tree.
  */
 import { homedir } from 'node:os'
-import { isAbsolute, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { resolveSwarmStateEnv } from './env.mjs'
 
 export const DEFAULT_STATE_ROOT = join(homedir(), '.local', 'state', 'curl-ai-bridge')
 
-function resolveValidatedStateConfiguration(env = process.env, { requireRoot = false } = {}) {
-  // Resolve aliases/defaults once, then enforce the Generation-2 pin at the
-  // shared boundary used by every exported path-selection helper.
-  const resolvedEnv = resolveSwarmStateEnv(env)
-  validateGeneration2StatePin(env, resolvedEnv)
-  if (requireRoot && !resolvedEnv.stateDir) throw new Error('state_root_invalid')
-  return resolvedEnv
-}
-
 export function resolveStateRoot(env = process.env) {
-  return resolveValidatedStateConfiguration(env, { requireRoot: true }).stateDir
+  // Single source of truth for SWARM_STATE_DIR / legacy SWARM_STATE_ROOT alias
+  // handling (and the default root) lives in resolveSwarmStateEnv (env contract).
+  const stateDir = resolveSwarmStateEnv(env).stateDir
+  if (!stateDir) throw new Error('state_root_invalid')
+  return stateDir
 }
 
 /** Join segments onto the resolved state root. */
@@ -36,9 +31,14 @@ export function statePath(env = process.env, ...segments) {
 export const STATE_LAYOUTS = Object.freeze(['legacy', 'canonical'])
 
 export function resolveStateLayout(env = process.env) {
-  const layout = resolveValidatedStateConfiguration(env).layout
+  const resolved = resolveSwarmStateEnv(env)
+  const layout = resolved.layout
   if (layout === null) {
-    throw new Error(`state_layout_invalid:${String(env.SWARM_STATE_LAYOUT || '').trim().toLowerCase()}`)
+    throw new Error('state_layout_invalid:' + String(env.SWARM_STATE_LAYOUT || '').trim().toLowerCase())
+  }
+  const mismatch = resolved.diagnostics.find((entry) => entry.type === 'state_layout_generation_mismatch')
+  if (mismatch) {
+    throw new Error('state_layout_generation_mismatch:' + mismatch.layout + ':' + mismatch.migrationGeneration + ':required=' + mismatch.requiredGeneration)
   }
   return layout
 }
@@ -50,36 +50,9 @@ export function resolveStateLayout(env = process.env) {
  * 'canonical' is an explicit opt-in for controlled integration tests and, later,
  * a separately authorized live activation.
  */
-function validateGeneration2StatePin(env, resolvedEnv) {
-  const rawLayout = String(env.SWARM_STATE_LAYOUT ?? '').trim().toLowerCase()
-  const rawGeneration = String(env.SWARM_MIGRATION_GENERATION ?? '').trim()
-  const generation2Requested = rawLayout === 'canonical' || rawGeneration === '2'
-  if (!generation2Requested) return
-
-  const rootValues = [env.SWARM_STATE_DIR, env.SWARM_STATE_ROOT]
-  const hasExplicitRoot = rootValues.some((value) => typeof value === 'string' && value.trim().length > 0)
-  const hasWhitespaceRoot = rootValues.some((value) => typeof value === 'string' && value.length > 0 && value.trim().length === 0)
-  if (rawLayout !== 'canonical' || rawGeneration !== '2' || !hasExplicitRoot || hasWhitespaceRoot
-    || typeof resolvedEnv.stateDir !== 'string' || !isAbsolute(resolvedEnv.stateDir)) {
-    throw new Error('generation2_state_pin_incomplete:require_absolute_explicit_canonical_layout_generation2_and_state_root')
-  }
-  if (resolvedEnv.diagnostics.some((item) => item.type === 'alias_conflict' || item.type === 'invalid_state_dir')) {
-    throw new Error('generation2_state_pin_ambiguous')
-  }
-  const manifest = String(env.SWARM_MIGRATION_MANIFEST_ROOT || '').trim()
-  const witness = String(env.SWARM_MIGRATION_WITNESS_ROOT || '').trim()
-  if (!manifest || !witness || !isAbsolute(manifest) || !isAbsolute(witness)) {
-    throw new Error('generation2_state_anchors_missing_or_invalid:require_absolute_manifest_and_witness_roots')
-  }
-}
-
 export function statePaths(env = process.env) {
-  const resolvedEnv = resolveValidatedStateConfiguration(env, { requireRoot: true })
-  const root = resolvedEnv.stateDir
-  const layout = resolvedEnv.layout
-  if (layout === null) {
-    throw new Error(`state_layout_invalid:${String(env.SWARM_STATE_LAYOUT || '').trim().toLowerCase()}`)
-  }
+  const root = resolveStateRoot(env)
+  const layout = resolveStateLayout(env)
   const canonical = layout === 'canonical'
   const activeRoot = join(root, 'active')
   const ledgerRoot = join(root, 'ledger')
@@ -89,6 +62,9 @@ export function statePaths(env = process.env) {
   const queueDir = pathFor('queue', 'active/queue')
   const casesDir = pathFor('queue/cases', 'active/queue/cases')
   const queueActiveDir = pathFor('queue/active', 'active/queue/active')
+  const todosDir = pathFor('queue/todos', 'active/queue/todos')
+  const wishlistDir = pathFor('wishlist', 'active/wishlist')
+  const artifactsDir = pathFor('artifacts', 'active/artifacts')
   const overnightDir = pathFor('overnight', 'active/overnight')
   const sessionsDir = pathFor('sessions', 'active/sessions')
   const quotaLedgerDir = pathFor('overnight', 'ledger/overnight')
@@ -96,15 +72,12 @@ export function statePaths(env = process.env) {
   const lifecycleTransitionsPath = pathFor('lifecycle-transitions.jsonl', 'ledger/lifecycle-transitions.jsonl')
   const poolCallsPath = pathFor('overnight/pool-calls-5h.jsonl', 'ledger/overnight/pool-calls-5h.jsonl')
 
-  return {
+  const pathValues = {
     root,
-    layout,
     activeRoot,
     ledgerRoot,
     intakeRoot,
     relayDir: pathFor('relay', 'active/relay'),
-    // Registries were not part of the CP-2 mutable-state snapshot; retain their
-    // existing root-level paths until a separately verified migration covers them.
     registriesDir: join(root, 'registries'),
     discoveriesDir: join(root, 'discoveries'),
     jobsDir: join(root, 'registries', 'jobs'),
@@ -112,6 +85,9 @@ export function statePaths(env = process.env) {
     queueDir,
     casesDir,
     queueActiveDir,
+    todosDir,
+    wishlistDir,
+    artifactsDir,
     overnightDir,
     quotaLedgerDir,
     handoffsDir: pathFor('handoffs', 'active/handoffs'),
@@ -139,6 +115,37 @@ export function statePaths(env = process.env) {
     translationUsagePath: pathFor('translation-usage.jsonl', 'ledger/translation-usage.jsonl'),
     workflowsDir: pathFor('workflows', 'active/workflows'),
     workspaceIndexPath: pathFor('workspace-index.json', 'active/workspace-index.json')
+  }
+  const canonicalPathKeys = new Set([
+    'activeRoot', 'ledgerRoot', 'intakeRoot', 'relayDir', 'queueDir', 'casesDir',
+    'queueActiveDir', 'todosDir', 'wishlistDir', 'artifactsDir',
+    'overnightDir', 'quotaLedgerDir', 'handoffsDir',
+    'notificationsDir', 'identityDir', 'authorityStatePath', 'lessonsDir',
+    'sessionsDir', 'sessionsRegistryPath', 'repoCheckpointsDir', 'backupsDir',
+    'ringStatePath', 'orchestratorLockDir', 'orchestratorLockPath',
+    'checkpointLedgerPath', 'lifecycleTransitionsPath', 'poolCallsPath',
+    'rotationPath', 'stopSwitchPath', 'translationUsagePath', 'workflowsDir',
+    'workspaceIndexPath'
+  ])
+  const sharedRootKeys = new Set([
+    'root', 'registriesDir', 'discoveriesDir', 'jobsDir', 'workItemsDir',
+    'supervisorSessionsPath', 'reportsDir', 'sqliteBackupsDir', 'quarantineDir',
+    'translationRegistryPath'
+  ])
+  const pathClassifications = Object.freeze(Object.fromEntries(
+    Object.keys(pathValues).map((key) => [
+      key,
+      sharedRootKeys.has(key) ? 'shared_root'
+        : canonical && canonicalPathKeys.has(key) ? 'canonical_gen2'
+          : !canonical && canonicalPathKeys.has(key) ? 'legacy_only'
+            : 'unresolved'
+    ])
+  ))
+  return {
+    ...pathValues,
+    layout,
+    pathClassifications,
+    unresolvedPathKeys: Object.freeze(Object.keys(pathValues).filter((key) => pathClassifications[key] === 'unresolved'))
   }
 }
 

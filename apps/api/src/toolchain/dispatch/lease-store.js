@@ -395,7 +395,7 @@ export function createLeaseStore({
     const prior = readObservations().filter((o) => o.scope === scope && String(o.target) === String(target))
     let run = 0
     for (let i = prior.length - 1; i >= 0 && prior[i].kind !== 'ok'; i--) run++
-    const record = { scope, target: String(target), kind, observedAt: iso(nowMs), consecutive: run + 1 }
+    const record = { scope, target: String(target), kind, observedAt: iso(nowMs), consecutive: run + 1, probeScope: String(probe.scope) }
     if (pool) record.pool = pool
     if (typeof retryAfterMs === 'number') record.retryAfterMs = retryAfterMs
     const file = path.join(dirs.obs, `${String(nowMs).padStart(15, '0')}-${randomUUID()}.json`)

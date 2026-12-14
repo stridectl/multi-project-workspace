@@ -7,7 +7,7 @@ import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import Database from 'better-sqlite3'
 import { DEFAULT_SIBLINGS, buildRelayPlan, buildSiblingCommand, opencodeFallbackModelsForPool, agyFallbackModelsForPool, supportsNextFreeModelFallback, nextFreeModelsForSibling, NEXT_FREE_MODEL_FALLBACK_SUPPORTED,
-  buildAssignment, buildSiblingPrompt, parseModelMap, parseCommandOverride, resolveWindowStatus, isSuccessfulWindowStatus, w5CleanupReportPath, headDriftReason, installForbidCommitHook, removeForbidCommitHook, evaluateReviewGate, reviewGateReason, computeHorizonDeadlineMs, effectiveWindowBudgetMs, parseSiblingVerdict, buildReviewBrief, pickFocusedTest, buildBuildBrief, applyPublishGate, roundBaseSha, resolveNextTaskId, advanceTaskAfterCheckpoint, classifyFailure, classifyFailureTail, isEligibleAgyModelRetry, runChild, MAX_POOL_TURN_MS, POOL_HANDOFF_DELAY_MS } from '../../../scripts/swarm-relay.mjs'
+  buildAssignment, buildSiblingPrompt, parseModelMap, parseCommandOverride, resolveWindowStatus, isSuccessfulWindowStatus, w5CleanupReportPath, headDriftReason, installForbidCommitHook, removeForbidCommitHook, resolveGitHooksDir, evaluateReviewGate, reviewGateReason, computeHorizonDeadlineMs, effectiveWindowBudgetMs, parseSiblingVerdict, buildReviewBrief, pickFocusedTest, buildBuildBrief, applyPublishGate, roundBaseSha, resolveNextTaskId, advanceTaskAfterCheckpoint, classifyFailure, classifyFailureTail, isEligibleAgyModelRetry, runChild, MAX_POOL_TURN_MS, POOL_HANDOFF_DELAY_MS } from '../../../scripts/swarm-relay.mjs'
 import { computeEvidenceFingerprint, reconcileStaleDiscoveredTasks, parseSeedPayload, discoverSplitBrainChecks, scanWorkspaceIndex, discoverExternalRoots } from '../../../scripts/swarm-discover.mjs'
 import { scanExternalProjects, scanSplitBrainHazards } from '../../../apps/api/src/toolchain/dispatch/split-brain-scanner.js'
 import { buildExecutiveBrief } from '../../../scripts/swarm-brief.mjs'
@@ -707,21 +707,62 @@ test('#232: W5 checkpoint_pushed advances the pinned task (via advanceTaskAfterC
 test('#222: forbid-commit hooks install idempotently and never clobber an existing hook', () => {
   const repo = mkdtempSync(join(tmpdir(), 'relay-forbid-commit-'))
   try {
-    mkdirSync(join(repo, '.git', 'hooks'), { recursive: true })
+    execFileSync('git', ['init', repo], { stdio: 'ignore' })
+    const hooksDir = resolve(repo, execFileSync('git', ['-C', repo, 'rev-parse', '--git-path', 'hooks'], { encoding: 'utf8' }).trim())
+    rmSync(join(hooksDir, 'pre-commit'), { force: true })
+    rmSync(join(hooksDir, 'pre-push'), { force: true })
     assert.equal(installForbidCommitHook(repo), true)
-    const hook = join(repo, '.git', 'hooks', 'pre-commit')
+    const hook = join(hooksDir, 'pre-commit')
     assert.equal(existsSync(hook), true)
     assert.match(readFileSync(hook, 'utf8'), /SWARM_FORBID_COMMIT/)
     assert.equal(installForbidCommitHook(repo), false, 'second install must not overwrite')
+    // Relay-authored hooks are removed on cleanup...
+    removeForbidCommitHook(repo)
+    assert.equal(existsSync(hook), false)
+    assert.equal(existsSync(join(hooksDir, 'pre-push')), false)
+    removeForbidCommitHook(repo)
+
+    // ...but an operator hook is never clobbered on install nor deleted on cleanup.
+    // Hooks may live in a shared common git dir, so removing foreign bytes would
+    // destroy unrelated repository configuration.
     writeFileSync(hook, '#!/bin/sh\nexit 0\n')
     installForbidCommitHook(repo)
     assert.equal(readFileSync(hook, 'utf8'), '#!/bin/sh\nexit 0\n', 'existing hook preserved')
+    assert.equal(existsSync(join(repo, '.git', 'hooks', 'pre-push')), true)
     removeForbidCommitHook(repo)
-    assert.equal(existsSync(hook), false)
+    assert.equal(readFileSync(hook, 'utf8'), '#!/bin/sh\nexit 0\n', 'foreign hook preserved on cleanup')
     assert.equal(existsSync(join(repo, '.git', 'hooks', 'pre-push')), false)
-    removeForbidCommitHook(repo)
   } finally {
     rmSync(repo, { recursive: true, force: true })
+  }
+})
+
+test('#222: forbid-commit hooks resolve and clean up inside a linked worktree', () => {
+  const root = mkdtempSync(join(tmpdir(), 'relay-linked-hooks-'))
+  const primary = join(root, 'primary')
+  const linked = join(root, 'linked')
+  try {
+    mkdirSync(primary, { recursive: true })
+    execFileSync('git', ['init', primary], { stdio: 'ignore' })
+    execFileSync('git', ['-C', primary, 'config', 'user.name', 'Relay Test'])
+    execFileSync('git', ['-C', primary, 'config', 'user.email', 'relay-test@example.invalid'])
+    writeFileSync(join(primary, 'README.md'), 'linked worktree hook regression\n')
+    execFileSync('git', ['-C', primary, 'add', 'README.md'])
+    execFileSync('git', ['-C', primary, 'commit', '-m', 'test fixture'], { stdio: 'ignore' })
+    execFileSync('git', ['-C', primary, 'worktree', 'add', '-b', 'linked-test', linked, 'HEAD'], { stdio: 'ignore' })
+
+    assert.equal(readFileSync(join(linked, '.git'), 'utf8').startsWith('gitdir:'), true)
+    const expectedHooksDir = resolve(linked, execFileSync('git', ['-C', linked, 'rev-parse', '--git-path', 'hooks'], { encoding: 'utf8' }).trim())
+    assert.equal(resolveGitHooksDir(linked), expectedHooksDir)
+    assert.equal(installForbidCommitHook(linked), true)
+    const hook = join(expectedHooksDir, 'pre-commit')
+    assert.equal(existsSync(hook), true)
+    assert.match(readFileSync(hook, 'utf8'), /SWARM_FORBID_COMMIT/)
+    assert.equal(removeForbidCommitHook(linked), undefined)
+    assert.equal(existsSync(hook), false)
+    assert.equal(existsSync(join(expectedHooksDir, 'pre-push')), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })
 

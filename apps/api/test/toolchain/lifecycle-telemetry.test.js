@@ -71,7 +71,7 @@ test('#259: discover fingerprint dedupe emits duplicate_fingerprint', () => {
     const queueDir = join(root, 'queue')
     mkdirSync(queueDir, { recursive: true })
     writeTask(queueDir, {
-      taskId: 'task-fp', state: 'queued', priority: 'P1', costTier: 'local', fingerprint: 'fp-259', jobs: []
+      taskId: 'task-fp', state: 'queued', priority: 'P1', costTier: 'local', fingerprint: 'fp-259', jobs: [{ type: 'plan' }]
     })
     const candidates = discoverCandidates({
       repoDir: root,

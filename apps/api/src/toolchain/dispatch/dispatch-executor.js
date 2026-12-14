@@ -290,9 +290,16 @@ export async function runDispatch({
       // SWARM-DISPATCH-RULES-HARDENING-001 rule 2: each observation cites the exact
       // probe that proved it (scope + target + quota pool). Provider success is
       // recorded as a provider probe only — never inferred into model health.
-      const probePool = plan.quotaPool ?? plan.provider ?? plan.cli ?? null
+      // Only an explicitly pinned quotaPool is pool attribution. Provider and CLI
+      // labels identify execution routes, not quota pools; never promote them.
+      const probePool = typeof plan.quotaPool === 'string' && plan.quotaPool.trim()
+        ? plan.quotaPool.trim()
+        : null
       for (const [scope, target] of [['model', plan.model], ['provider', plan.provider]]) {
         if (target === undefined || target === null || String(target).trim() === '') continue
+        // A model observation without an exact quota pool cannot establish Rule-2
+        // model health. Keep provider-only evidence as explicitly non-pool evidence.
+        if (scope === 'model' && !probePool) continue
         store.recordObservation({
           scope,
           target,

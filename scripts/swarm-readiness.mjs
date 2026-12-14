@@ -127,17 +127,30 @@ function evaluateProviderObservation({ scope, target, leaseStoreObservations, se
   }
 
   const expectedTarget = String(target)
-  const exactLeaseObservations = leaseStoreObservations
+  const matchingLeaseObservations = leaseStoreObservations
     .filter(observation => observation?.scope === scope && String(observation?.target ?? '') === expectedTarget)
+  const validLeaseObservation = observation => observation?.probeScope === scope
+    && (scope !== 'model' || (typeof observation?.pool === 'string' && observation.pool.trim() && observation.pool === pool))
+  const exactLeaseObservations = matchingLeaseObservations
+    .filter(validLeaseObservation)
     .map(observation => ({ ...observation, source: 'lease-store' }))
-  const matchingSessionObservations = sessionObservations.map(observation => ({
-    scope,
-    target: expectedTarget,
-    kind: observation.kind,
-    observedAt: observation.observedAt,
-    source: 'session-registry-session',
-    sessionId: observation.sessionId
-  }))
+  const rejectedLeaseObservationCount = matchingLeaseObservations.length - exactLeaseObservations.length
+  // Session-registry health is only admissible when it carries the same explicit
+  // probe provenance as lease-store evidence. A generic lastProbeAt/health flag
+  // must not be relabelled as a provider or model observation by this reader.
+  const matchingSessionObservations = sessionObservations
+    .filter(observation => observation?.scope === scope
+      && observation?.probeScope === scope
+      && String(observation?.target ?? '') === expectedTarget
+      && (scope !== 'model' || (typeof observation?.pool === 'string' && observation.pool.trim() && observation.pool === pool)))
+    .map(observation => ({
+      scope,
+      target: expectedTarget,
+      kind: observation.kind,
+      observedAt: observation.observedAt,
+      source: 'session-registry-session',
+      sessionId: observation.sessionId
+    }))
   const candidates = [...exactLeaseObservations, ...matchingSessionObservations]
   const mismatchedLeaseTarget = leaseStoreObservations.some(observation =>
     observation?.scope === scope && String(observation?.target ?? '') !== expectedTarget
@@ -164,9 +177,12 @@ function evaluateProviderObservation({ scope, target, leaseStoreObservations, se
       ageMs: null,
       kind: null,
       candidateCount: 0,
+      rejectedObservationCount: rejectedLeaseObservationCount,
       detail: mismatch
         ? `No observation matches ${scope}:${expectedTarget}; available evidence targets differ`
-        : `No observation exists for ${scope}:${expectedTarget}`
+        : rejectedLeaseObservationCount
+          ? `Matching ${scope}:${expectedTarget} lease-store observations rejected: explicit probe scope and exact quota pool are required`
+          : `No observation exists for ${scope}:${expectedTarget}`
     }
   }
 
@@ -268,8 +284,13 @@ export function collectSwarmReadiness({ task, rootDir = process.cwd(), env = pro
       : []
   const sessionHealthObservations = exactCandidateSessions.map(candidate => {
     const health = candidate?.health || {}
+    const probe = health.probe && typeof health.probe === 'object' ? health.probe : {}
     return {
       sessionId: candidate?.sessionId || null,
+      scope: health.scope || probe.scope || null,
+      target: health.target || probe.target || null,
+      probeScope: health.probeScope || probe.scope || null,
+      pool: health.pool || probe.pool || null,
       observedAt: health.observedAt || candidate?.lastProbeAt || candidate?.providerObservedAt || null,
       kind: candidate?.lastProbeError ? 'unhealthy' : (health.kind || (health.state === 'healthy' ? 'ok' : health.state || 'unhealthy'))
     }
