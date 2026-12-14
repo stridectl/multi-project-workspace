@@ -45,12 +45,14 @@
       "cloudflare-worker",
       "cloudflare-workers-ai"
     ],
-    "cline-pi-free": [
+    "cline-pi": [
       "cline",
-      "cline-free"
+      "cline-free",
+      "cline-pi-free"
     ],
-    "kilo-pi-free": [
-      "kilo"
+    "kilo-pi": [
+      "kilo",
+      "kilo-pi-free"
     ],
     "radius-pi": [
       "radius"

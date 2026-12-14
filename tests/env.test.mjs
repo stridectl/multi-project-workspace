@@ -297,8 +297,8 @@ describe('env contract poolAliases (v2)', () => {
       'vercel-aider': ['vercel', 'vercel-ai-gateway', 'aider'],
       'nous-hermes': ['hermes', 'nous-hermes-free'],
       'cloudflare-direct': ['cloudflare-worker', 'cloudflare-workers-ai'],
-      'cline-pi-free': ['cline', 'cline-free'],
-      'kilo-pi-free': ['kilo'],
+      'cline-pi': ['cline', 'cline-free', 'cline-pi-free'],
+      'kilo-pi': ['kilo', 'kilo-pi-free'],
       'radius-pi': ['radius']
     });
   });
