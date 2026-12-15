@@ -62,7 +62,8 @@ const LEGACY_LIMITS = [
   ['kaggle-3b', 'KAGGLE_AI_MAX_REQUESTS_PER_DAY'],
   ['opencode', 'OPENCODE_AI_MAX_REQUESTS_PER_DAY'],
   ['agy', 'AGY_AI_MAX_REQUESTS_PER_DAY'],
-  ['ollama', 'OLLAMA_AI_MAX_REQUESTS_PER_DAY']
+  ['ollama', 'OLLAMA_AI_MAX_REQUESTS_PER_DAY'],
+  ['lightning', 'LIGHTNING_AI_MAX_REQUESTS_PER_DAY']
 ]
 
 function readLimit(env, key) {

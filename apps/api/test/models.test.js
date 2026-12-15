@@ -115,8 +115,8 @@ function refine(url, body = {}) {
 test('registry contains two callable local models and five CLI-backed remote models', () => {
   const models = createModelRegistry({ env: {} })
   assert.deepEqual(models.map((model) => [model.id, model.execution, model.backend, model.autoSelect]), [
-    ['local-0.5b', 'live', 'http', true],
-    ['local-1.5b', 'live', 'http', true],
+    ['local-0.5b', 'live', 'http', false],
+    ['local-1.5b', 'live', 'http', false],
     ['colab-3b', 'live', 'colab-cli', false],
     ['kaggle-3b', 'batch', 'kaggle-cli', false],
     ['opencode', 'live', 'opencode-cli', false],
@@ -194,6 +194,32 @@ test('registry contains two callable local models and five CLI-backed remote mod
     env: { COLAB_AI_AUDIT_DIR: '/tmp/workspace-colab-audit' }
   })
   assert.equal(audited[2].cli.auditDir, '/tmp/workspace-colab-audit')
+})
+
+test('lightning model registers only with explicit LIGHTNING_AI_URL (#469)', () => {
+  const absent = createModelRegistry({ env: { LIGHTNING_AI_MODEL: 'qwen' } })
+  assert.equal(absent.some((model) => model.id === 'lightning'), false)
+
+  const models = createModelRegistry({
+    env: {
+      LIGHTNING_AI_URL: 'https://lightning.example/api',
+      LIGHTNING_AI_MODEL: 'qwen2.5-coder-3b',
+      LIGHTNING_AI_TIMEOUT_MS: '5000',
+      LIGHTNING_AI_AUTO_SELECT: 'true'
+    }
+  })
+  const lightning = models.find((model) => model.id === 'lightning')
+  assert.ok(lightning)
+  assert.equal(lightning.provider, 'lightning')
+  assert.equal(lightning.backend, 'http')
+  assert.equal(lightning.url, 'https://lightning.example/api')
+  assert.equal(lightning.chatUrl, 'https://lightning.example/api/chat')
+  assert.equal(lightning.apiModel, 'qwen2.5-coder-3b')
+  assert.equal(lightning.timeoutMs, 5000)
+  assert.equal(lightning.autoSelect, true)
+  // Archived llama pair: registered but never auto-selected.
+  assert.equal(models.find((m) => m.id === 'local-0.5b').autoSelect, false)
+  assert.equal(models.find((m) => m.id === 'local-1.5b').autoSelect, false)
 })
 
 test('external models become live when a URL is configured', () => {

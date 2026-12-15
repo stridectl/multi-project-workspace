@@ -24,6 +24,9 @@ export const LOCAL_MODEL_DEFINITIONS = Object.freeze([
     remote: false,
     resourceGated: true,
     limitKind: 'resource',
+    // Archived-not-deleted (#469): explicit selection only, never auto-picked
+    // for the parallel workstream (local 3B measured ~15s via aider/pi).
+    autoSelect: false,
     launchKey: '0.5b',
     priority: 10,
     billingCategory: 'free',
@@ -48,6 +51,7 @@ export const LOCAL_MODEL_DEFINITIONS = Object.freeze([
     remote: false,
     resourceGated: true,
     limitKind: 'resource',
+    autoSelect: false,
     launchKey: '1.5b',
     priority: 20,
     billingCategory: 'free',
@@ -618,6 +622,45 @@ function buildServerlessModel(definition, config) {
   }
 }
 
+/**
+ * Lightning AI experiment model (#469): env-gated remote-GPU lane beside
+ * Colab/Kaggle. Registers ONLY when LIGHTNING_AI_URL is set explicitly
+ * (typesafe opt-in; a stale key/model alone never registers it). Executes
+ * through the generic HTTP backend like the llama.cpp locals.
+ */
+function createLightningModel(env, billingCategories) {
+  const url = readUrl(env, 'LIGHTNING_AI_URL')
+  if (!url) return null
+  const base = trimUrl(url)
+  const chatUrl = base.endsWith('/chat') ? base : `${base}/chat`
+  return {
+    id: 'lightning',
+    label: 'Lightning AI (remote GPU)',
+    provider: 'lightning',
+    execution: 'live',
+    backend: 'http',
+    callable: true,
+    remote: true,
+    limitKind: 'provider_model',
+    priority: 6,
+    billingCategory: resolveBillingCategory({
+      env,
+      categories: billingCategories,
+      id: 'lightning',
+      definition: { billingEnv: 'LIGHTNING_AI_BILLING', billingCategory: 'payg' },
+      label: 'LIGHTNING_AI_BILLING'
+    }),
+    autoSelect: readBoolean(env, 'LIGHTNING_AI_AUTO_SELECT', false),
+    timeoutMs: readNumber(env, 'LIGHTNING_AI_TIMEOUT_MS', 120000),
+    minAvailableMemoryMb: 0,
+    url: base,
+    chatUrl,
+    apiKey: env.LIGHTNING_AI_API_KEY || env.LIGHTNING_AI_TOKEN,
+    apiModel: readText(env, 'LIGHTNING_AI_MODEL', ''),
+    notes: 'Experimental Lightning AI endpoint; set LIGHTNING_AI_URL to register.'
+  }
+}
+
 export function hasExplicitGeminiApiPaidConfig(env = {}) {
   const enabledFlag = String(env.GEMINI_API_PAID_ENABLED ?? '').trim().toLowerCase()
   if (['0', 'false', 'no', 'off'].includes(enabledFlag)) return false
@@ -821,7 +864,7 @@ export function createModelRegistry({ env = process.env, localAiUrl } = {}) {
       execution: 'live',
       backend: 'http',
       callable: true,
-      autoSelect: true,
+      autoSelect: definition.autoSelect ?? true,
       billingCategory: resolveBillingCategory({
         env,
         categories: billingCategories,
@@ -906,9 +949,11 @@ export function createModelRegistry({ env = process.env, localAiUrl } = {}) {
     ...createServerlessSlots(env, billingCategories)
   ]
   const geminiApiPaidModel = createGeminiApiPaidModel(env, billingCategories)
+  const lightningModel = createLightningModel(env, billingCategories)
   const models = [
     ...localModels,
     ...serverlessModels,
+    ...(lightningModel ? [lightningModel] : []),
     ...externalModels,
     ...(geminiApiPaidModel ? [geminiApiPaidModel] : [])
   ]
