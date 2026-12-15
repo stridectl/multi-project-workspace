@@ -18,6 +18,7 @@ import {
 } from './swarmLive.mjs'
 import { collectDashboardState } from './dashboardState.mjs'
 import { importEnvFile, listEnvFiles, readEnvFile } from './envFiles.mjs'
+import { collectJournalLog, collectTickLog, JOURNAL_UNITS } from './logs.mjs'
 
 const CORS_HEADERS = {
   'access-control-allow-origin': '*',
@@ -306,6 +307,24 @@ export function createSwarmServer({
         } catch (e) {
           const status = e.code === 'unknown_scope' ? 404 : 400
           return sendJson(res, status, err('envFiles', e.code || 'invalid_import', e.message || String(e), { recoverable: true }))
+        }
+      }
+
+      if (method === 'GET' && pathname === '/logs/tick') {
+        const data = collectTickLog({ env, lines: url.searchParams.get('lines') })
+        return sendJson(res, 200, ok('tickLog', data))
+      }
+
+      if (method === 'GET' && pathname === '/logs/journal') {
+        const unit = url.searchParams.get('unit') || ''
+        try {
+          const data = collectJournalLog({ unit, lines: url.searchParams.get('lines') })
+          return sendJson(res, 200, ok('journalLog', data))
+        } catch (e) {
+          if (e.code === 'unknown_unit') {
+            return sendJson(res, 400, err('logs', 'unknown_unit', `${e.message}; allowlist: ${JOURNAL_UNITS.join(', ')}`))
+          }
+          return sendJson(res, 502, err('logs', 'upstream_unavailable', `journalctl failed: ${e.message || String(e)}`))
         }
       }
 
