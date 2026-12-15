@@ -22,6 +22,9 @@ export function buildOpenApiSpec({ serverUrl = 'http://127.0.0.1:4100/api/swarm'
       '/worktrees': { get: { operationId: 'getWorktrees', summary: 'Live git worktrees across workspace repos and active swarm sessions/locks', responses: jsonOk('Worktrees and sessions snapshot') } },
       '/merge-readiness': { get: { operationId: 'getMergeReadiness', summary: 'Bounded merge readiness across feature and ready_to_publish branches', responses: jsonOk('Merge readiness snapshot') } },
       '/dashboard/state': { get: { operationId: 'getDashboardState', summary: 'Observatory aggregation: overnight run, pools (with legacy marking), queue, registries, peers, alerts (#455)', responses: jsonOk('Dashboard state snapshot') } },
+      '/env-files': { get: { operationId: 'listEnvFiles', summary: 'Governed .env scopes with key counts (no values) (#459)', responses: jsonOk('Env file list') } },
+      '/env-files/{scope}': { get: { operationId: 'getEnvFile', summary: 'Masked key inventory for a scope: names, lengths, fingerprints — never values (#459)', parameters: [{ name: 'scope', in: 'path', required: true, schema: { type: 'string' } }], responses: jsonOk('Env file masked inventory') } },
+      '/env-files/{scope}/import': { post: { operationId: 'importEnvFile', summary: 'Atomic merge-import of KEY=VALUE lines (backup + audit, values never echoed) (#459)', parameters: [{ name: 'scope', in: 'path', required: true, schema: { type: 'string' } }], requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { content: { type: 'string' } }, required: ['content'] } } } }, responses: { ...jsonOk('Import result'), 400: { description: 'Invalid import content', content: { 'application/json': { schema: envelopeRef } } } } } },
       '/schedule': {
         get: {
           operationId: 'getSchedule',

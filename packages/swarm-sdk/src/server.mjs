@@ -17,6 +17,7 @@ import {
   collectTimerInfo
 } from './swarmLive.mjs'
 import { collectDashboardState } from './dashboardState.mjs'
+import { importEnvFile, listEnvFiles, readEnvFile } from './envFiles.mjs'
 
 const CORS_HEADERS = {
   'access-control-allow-origin': '*',
@@ -288,6 +289,33 @@ export function createSwarmServer({
       if (method === 'GET' && pathname === '/dashboard/state') {
         const snapshot = await collectDashboardState({ env })
         return sendJson(res, 200, ok('dashboardState', snapshot))
+      }
+
+      if (method === 'GET' && pathname === '/env-files') {
+        return sendJson(res, 200, ok('envFiles', listEnvFiles({ env })))
+      }
+
+      const envImportMatch = pathname.match(/^\/env-files\/(.+)\/import$/)
+      if (method === 'POST' && envImportMatch) {
+        let scope = envImportMatch[1]
+        try { scope = decodeURIComponent(scope) } catch { /* keep raw */ }
+        const body = await readJsonBody(req)
+        try {
+          const result = importEnvFile({ env, scope, content: body.content })
+          return sendJson(res, 200, ok('envImport', result))
+        } catch (e) {
+          const status = e.code === 'unknown_scope' ? 404 : 400
+          return sendJson(res, status, err('envFiles', e.code || 'invalid_import', e.message || String(e), { recoverable: true }))
+        }
+      }
+
+      const envFileMatch = pathname.match(/^\/env-files\/(.+)$/)
+      if (method === 'GET' && envFileMatch) {
+        let scope = envFileMatch[1]
+        try { scope = decodeURIComponent(scope) } catch { /* keep raw */ }
+        const result = readEnvFile({ env, scope })
+        if (!result) return sendJson(res, 404, err('envFiles', 'unknown_scope', `unknown env scope: ${scope}`))
+        return sendJson(res, 200, ok('envFile', result))
       }
 
       if (method === 'GET' && pathname === '/schedule') {
