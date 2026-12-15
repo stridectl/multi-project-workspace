@@ -618,44 +618,6 @@ function buildServerlessModel(definition, config) {
   }
 }
 
-function createOllamaModel(env, billingCategories) {
-  const url = readUrl(env, 'OLLAMA_AI_URL') || (env.OLLAMA_API_BASE ? trimUrl(env.OLLAMA_API_BASE) : null)
-  // A key alone is only a credential; the model registers on explicit URL or
-  // model opt-in so a stale key cannot fail availability checks.
-  if (!url && !env.OLLAMA_AI_MODEL) return null
-
-  const base = trimUrl(url || 'https://ollama.com/api')
-  const chatUrl = base.endsWith('/chat') ? base : `${base}/chat`
-  const apiKey = env.OLLAMA_API_KEY || env.OLLAMA_AI_API_KEY
-  return {
-    id: 'ollama',
-    label: 'Ollama',
-    provider: 'ollama',
-    execution: 'live',
-    backend: 'ollama',
-    callable: true,
-    remote: true,
-    limitKind: 'provider_model',
-    priority: 6,
-    billingCategory: resolveBillingCategory({
-      env,
-      categories: billingCategories,
-      id: 'ollama',
-      definition: { billingEnv: 'OLLAMA_AI_BILLING', billingCategory: 'payg' },
-      label: 'OLLAMA_AI_BILLING'
-    }),
-    autoSelect: readBoolean(env, 'OLLAMA_AI_AUTO_SELECT', false),
-    timeoutMs: readNumber(env, 'OLLAMA_AI_TIMEOUT_MS', 120000),
-    minAvailableMemoryMb: 0,
-    url: base,
-    chatUrl,
-    apiKey,
-    apiModel: readText(env, 'OLLAMA_AI_MODEL', 'gpt-oss:120b'),
-    healthPath: '/api/tags',
-    notes: 'Ollama native chat API; set OLLAMA_AI_MODEL to choose a model.'
-  }
-}
-
 export function hasExplicitGeminiApiPaidConfig(env = {}) {
   const enabledFlag = String(env.GEMINI_API_PAID_ENABLED ?? '').trim().toLowerCase()
   if (['0', 'false', 'no', 'off'].includes(enabledFlag)) return false
@@ -943,12 +905,10 @@ export function createModelRegistry({ env = process.env, localAiUrl } = {}) {
     ...(legacyServerless ? [legacyServerless] : []),
     ...createServerlessSlots(env, billingCategories)
   ]
-  const ollamaModel = createOllamaModel(env, billingCategories)
   const geminiApiPaidModel = createGeminiApiPaidModel(env, billingCategories)
   const models = [
     ...localModels,
     ...serverlessModels,
-    ...(ollamaModel ? [ollamaModel] : []),
     ...externalModels,
     ...(geminiApiPaidModel ? [geminiApiPaidModel] : [])
   ]
