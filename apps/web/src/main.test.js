@@ -539,7 +539,12 @@ describe('development board', () => {
     document.querySelector('#draft-model').value = ''
     const item = document.querySelector('.task-item')
     item.querySelector('button[data-action="edit"]').click()
-    const form = item.querySelector('.task-edit-form')
+    const drawer = document.querySelector('#task-detail-drawer')
+    expect(drawer.hidden).toBe(false)
+    expect(document.querySelector('#drawer-task-title').textContent).toBe('Ship board')
+    const form = document.querySelector('#drawer-form-root .task-edit-form')
+    expect(form).toBeTruthy()
+    expect(item.querySelector('.task-edit-form')).toBeNull()
     expect(form.elements.objectives.value).toBe('Make the board useful.')
     expect(form.elements.important_context.value).toBe('Keep services loopback-only.')
     expect(form.elements.next_move.value).toBe('Review and commit.')
@@ -561,6 +566,10 @@ describe('development board', () => {
       expect(item.querySelector('.task-ai-runs summary').textContent).toBe('AI runs (2)')
     })
     expect(item.querySelector('.ai-run-message').textContent).toContain('kaggle-3b')
+
+    form.querySelector('button[data-action="cancel-edit"]').click()
+    expect(drawer.hidden).toBe(true)
+    expect(document.querySelector('#drawer-form-root .task-edit-form')).toBeNull()
   })
 })
 

@@ -285,6 +285,21 @@ app.innerHTML = `
     </div>
     <div id="view-agents" hidden></div>
     <div id="view-observatory" hidden></div>
+
+    <div id="task-detail-drawer" class="task-drawer" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-task-title">
+      <div id="drawer-backdrop" class="drawer-backdrop"></div>
+      <aside class="drawer-panel">
+        <header class="drawer-header">
+          <div>
+            <span id="drawer-task-project" class="badge badge-dim mono"></span>
+            <span id="drawer-task-status" class="badge badge-warn"></span>
+            <h3 id="drawer-task-title" class="drawer-title"></h3>
+          </div>
+          <button type="button" id="close-drawer-btn" class="secondary-button" aria-label="Close task detail drawer">×</button>
+        </header>
+        <div id="drawer-form-root"></div>
+      </aside>
+    </div>
   </main>
 `
 
@@ -1363,11 +1378,42 @@ taskList.addEventListener('change', async (event) => {
   }
 })
 
-taskList.addEventListener('click', async (event) => {
+const drawerEl = document.querySelector('#task-detail-drawer')
+const drawerBackdrop = document.querySelector('#drawer-backdrop')
+const drawerFormRoot = document.querySelector('#drawer-form-root')
+const drawerTitle = document.querySelector('#drawer-task-title')
+const drawerProject = document.querySelector('#drawer-task-project')
+const drawerStatus = document.querySelector('#drawer-task-status')
+const closeDrawerBtn = document.querySelector('#close-drawer-btn')
+
+function openTaskDrawer(task) {
+  drawerEl.dataset.taskId = String(task.id)
+  drawerTitle.textContent = task.title || ''
+  drawerProject.textContent = task.project || 'workspace'
+  drawerStatus.textContent = String(task.status || 'todo').replace('_', ' ')
+  drawerFormRoot.replaceChildren(createEditForm(task))
+  drawerEl.hidden = false
+  drawerFormRoot.querySelector('.task-edit-form [name="title"]')?.focus()
+}
+
+function closeTaskDrawer() {
+  drawerEl.hidden = true
+  drawerFormRoot.replaceChildren()
+  delete drawerEl.dataset.taskId
+}
+
+drawerBackdrop?.addEventListener('click', closeTaskDrawer)
+closeDrawerBtn?.addEventListener('click', closeTaskDrawer)
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && drawerEl && !drawerEl.hidden) closeTaskDrawer()
+})
+
+// Delegation root is #app so both the task list and the drawer share handlers.
+app.addEventListener('click', async (event) => {
   const button = event.target.closest('button[data-action]')
   if (!button) return
   const item = button.closest('.task-item')
-  const id = Number(item.dataset.taskId)
+  const id = Number(item?.dataset.taskId || drawerEl?.dataset.taskId)
   const task = tasks.find((candidate) => candidate.id === id)
 
   if (button.dataset.action === 'history') {
@@ -1379,7 +1425,7 @@ taskList.addEventListener('click', async (event) => {
 
     try {
       const detail = await request(`/api/tasks/${id}`)
-      item.querySelector('.task-edit-form')?.remove()
+      if (Number(drawerEl?.dataset.taskId) === id) closeTaskDrawer()
       item.append(renderTaskHistory(detail))
     } catch (error) {
       showStatus(`Could not load task history: ${error.message}`, true)
@@ -1387,19 +1433,18 @@ taskList.addEventListener('click', async (event) => {
     return
   }
   if (button.dataset.action === 'edit') {
-    item.querySelector('.task-edit-form')?.remove()
-    item.append(createEditForm(task))
-    item.querySelector('.task-edit-form [name="title"]').focus()
+    if (task) openTaskDrawer(task)
     return
   }
   if (button.dataset.action === 'draft-edit') {
-    const form = item.querySelector('.task-edit-form')
+    const form = button.closest('.task-edit-form')
     if (!form) return
     await draftTaskIntoForm({ form, taskId: id, button })
     return
   }
   if (button.dataset.action === 'cancel-edit') {
-    item.querySelector('.task-edit-form').remove()
+    closeTaskDrawer()
+    item?.querySelector('.task-edit-form')?.remove()
     return
   }
   if (button.dataset.action !== 'delete') return
@@ -1413,11 +1458,11 @@ taskList.addEventListener('click', async (event) => {
   }
 })
 
-taskList.addEventListener('submit', async (event) => {
+app.addEventListener('submit', async (event) => {
   if (!event.target.matches('.task-edit-form')) return
   event.preventDefault()
   const item = event.target.closest('.task-item')
-  const id = Number(item.dataset.taskId)
+  const id = Number(item?.dataset.taskId || drawerEl?.dataset.taskId)
   const values = Object.fromEntries(new FormData(event.target))
 
   try {
@@ -1427,6 +1472,7 @@ taskList.addEventListener('submit', async (event) => {
       body: JSON.stringify(values)
     })
     showStatus('Task details saved.')
+    closeTaskDrawer()
     await Promise.all([loadTasks(), loadProjects()])
   } catch (error) {
     showStatus(`Could not save task: ${error.message}`, true)
