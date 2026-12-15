@@ -11,7 +11,7 @@ export function buildOpenApiSpec({ serverUrl = 'http://127.0.0.1:4100/api/swarm'
     openapi: '3.1.0',
     info: {
       title: 'Swarm API',
-      version: '0.2.0',
+      version: '0.3.0',
       description: 'Unified HTTP/JSON + SSE API for swarm-cli, swarm-tui, swarm-gui, cURL, and Node/Python SDKs.'
     },
     servers: [{ url: serverUrl }],
@@ -27,6 +27,27 @@ export function buildOpenApiSpec({ serverUrl = 'http://127.0.0.1:4100/api/swarm'
           summary: 'SP-009 priority schedule projection (--simulate)',
           parameters: [{ name: 'simulate', in: 'query', schema: { type: 'boolean', default: true } }],
           responses: jsonOk('Projected schedule')
+        }
+      },
+      '/quota/headroom': {
+        get: {
+          operationId: 'getQuotaHeadroom',
+          summary: 'Per-pool quota headroom probe derived read-only from quota-snapshot + ledger/overnight (SWARM-NEXT-WISH-002)',
+          responses: jsonOk('Quota headroom snapshot')
+        }
+      },
+      '/quota/burn-rate': {
+        get: {
+          operationId: 'getQuotaBurnRate',
+          summary: 'Nightly burn-rate trend (per-pool call buckets) derived read-only from ledger/overnight (SWARM-NEXT-WISH-002)',
+          parameters: [
+            { name: 'nights', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 14, default: 7 }, description: 'Lookback nights (daily cap 14, hourly cap 7; out-of-range clamped)' },
+            { name: 'bucket', in: 'query', schema: { type: 'string', enum: ['daily', 'hourly'], default: 'daily' } }
+          ],
+          responses: {
+            ...jsonOk('Quota burn-rate trend'),
+            400: { description: 'Invalid query parameters', content: { 'application/json': { schema: envelopeRef } } }
+          }
         }
       },
       '/workflows': { get: { operationId: 'listWorkflows', summary: 'List registered portable workflows', responses: jsonOk('Workflow list') } },

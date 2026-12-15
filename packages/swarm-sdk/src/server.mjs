@@ -8,6 +8,7 @@ import { listWorkflows, loadWorkflow, runWorkflow } from '../../../scripts/swarm
 import { projectSchedule, gatherLiveWork } from '../../../scripts/swarm-schedule.mjs'
 import { collectWorktreesAndSessions } from './worktrees.mjs'
 import { collectMergeReadiness } from './merge-readiness.mjs'
+import { collectQuotaHeadroom, collectQuotaBurnRate, parseBurnRateParams } from './quotaHeadroom.mjs'
 
 const CORS_HEADERS = {
   'access-control-allow-origin': '*',
@@ -111,7 +112,8 @@ export function createSwarmServer({
   sseMaxFrameBytes = 16384,
   sseHeartbeatMs = 15000,
   ssePollMs = 15000,
-  statusPoller = null
+  statusPoller = null,
+  quotaNow = null
 } = {}) {
   const eventStream = createEventStream({
     capacity: sseCapacity,
@@ -226,6 +228,21 @@ export function createSwarmServer({
         const { tasks, cases } = await gatherLiveWork({ env })
         const plan = projectSchedule({ tasks, cases })
         return sendJson(res, 200, ok('schedule', plan))
+      }
+
+      if (method === 'GET' && pathname === '/quota/headroom') {
+        const data = collectQuotaHeadroom({ env, now: quotaNow ? quotaNow() : undefined })
+        return sendJson(res, 200, ok('quotaHeadroom', data))
+      }
+
+      if (method === 'GET' && pathname === '/quota/burn-rate') {
+        const parsed = parseBurnRateParams(Object.fromEntries(url.searchParams))
+        if (!parsed.ok) {
+          return sendJson(res, 400, err('quotaBurnRate', parsed.error, 'Invalid burn-rate query parameters (bucket must be daily|hourly, nights an integer)', { recoverable: true }))
+        }
+        const data = collectQuotaBurnRate({ env, now: quotaNow ? quotaNow() : undefined, nights: parsed.nights, bucket: parsed.bucket })
+        if (parsed.clamped) data.clamped = true
+        return sendJson(res, 200, ok('quotaBurnRate', data))
       }
 
       if (method === 'GET' && pathname === '/workflows') {
