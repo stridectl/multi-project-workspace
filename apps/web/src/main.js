@@ -60,6 +60,7 @@ app.innerHTML = `
       </section>
     </div>
 
+    <div class="workbench-split">
     <section class="task-section" aria-labelledby="tasks-heading">
       <div class="section-heading">
         <div>
@@ -210,7 +211,15 @@ app.innerHTML = `
       <ul id="task-list" class="task-list"></ul>
     </section>
 
-    <section class="files-section" aria-labelledby="files-heading">
+    <aside class="inspector" aria-label="Workspace inspector">
+      <div class="inspector-tabs" role="tablist" aria-label="Workspace inspector sections">
+        <button type="button" role="tab" id="tab-projects" data-tab="projects" aria-selected="true" aria-controls="panel-projects" class="is-selected">Projects</button>
+        <button type="button" role="tab" id="tab-files" data-tab="files" aria-selected="false" aria-controls="panel-files">User Files</button>
+        <button type="button" role="tab" id="tab-folders" data-tab="folders" aria-selected="false" aria-controls="panel-folders">Folders</button>
+        <button type="button" role="tab" id="tab-satellite" data-tab="satellite" aria-selected="false" aria-controls="panel-satellite">Python Satellite</button>
+      </div>
+
+    <section class="files-section" id="panel-files" role="tabpanel" aria-labelledby="tab-files" hidden>
       <div class="section-heading">
         <div>
           <h2 id="files-heading">User files</h2>
@@ -223,7 +232,7 @@ app.innerHTML = `
       <ul id="file-list" class="file-list"></ul>
     </section>
 
-    <section class="folders-section" aria-labelledby="folders-heading">
+    <section class="folders-section" id="panel-folders" role="tabpanel" aria-labelledby="tab-folders" hidden>
       <div class="section-heading">
         <div>
           <h2 id="folders-heading">Folders</h2>
@@ -236,7 +245,7 @@ app.innerHTML = `
       <ul id="folder-list" class="folder-list"></ul>
     </section>
 
-    <section class="satellite-section" aria-labelledby="satellite-heading">
+    <section class="satellite-section" id="panel-satellite" role="tabpanel" aria-labelledby="tab-satellite" hidden>
       <div class="section-heading">
         <div>
           <h2 id="satellite-heading">Python satellite</h2>
@@ -247,10 +256,12 @@ app.innerHTML = `
       <div id="satellite-summary" class="satellite-summary"></div>
     </section>
 
-    <section class="projects-section" aria-labelledby="projects-heading">
+    <section class="projects-section" id="panel-projects" role="tabpanel" aria-labelledby="tab-projects">
       <h2 id="projects-heading">Workspace projects</h2>
       <ul class="project-list">${getProjectCards()}</ul>
     </section>
+    </aside>
+    </div>
   </main>
 `
 
@@ -284,6 +295,18 @@ let files = []
 let folders = []
 let draftController = null
 let activeJobId = null
+
+// Workspace inspector tabs (Projects / User Files / Folders / Python Satellite).
+const inspectorTabs = document.querySelectorAll('[data-tab]')
+function selectInspectorTab(name) {
+  inspectorTabs.forEach((tab) => {
+    const selected = tab.dataset.tab === name
+    tab.setAttribute('aria-selected', String(selected))
+    tab.classList.toggle('is-selected', selected)
+    document.querySelector(`#panel-${tab.dataset.tab}`)?.toggleAttribute('hidden', !selected)
+  })
+}
+inspectorTabs.forEach((tab) => tab.addEventListener('click', () => selectInspectorTab(tab.dataset.tab)))
 
 async function request(path, options) {
   const response = await fetch(path, options)

@@ -307,6 +307,28 @@ describe('development board', () => {
     })
   })
 
+  it('switches workspace inspector tabs and toggles panels', async () => {
+    const projectsPanel = document.querySelector('#panel-projects')
+    const filesPanel = document.querySelector('#panel-files')
+    const foldersPanel = document.querySelector('#panel-folders')
+    const satellitePanel = document.querySelector('#panel-satellite')
+    expect(projectsPanel.hidden).toBe(false)
+    expect(filesPanel.hidden).toBe(true)
+    expect(foldersPanel.hidden).toBe(true)
+    expect(satellitePanel.hidden).toBe(true)
+
+    document.querySelector('[data-tab="folders"]').click()
+    expect(document.querySelector('[data-tab="folders"]').getAttribute('aria-selected')).toBe('true')
+    expect(document.querySelector('[data-tab="projects"]').getAttribute('aria-selected')).toBe('false')
+    expect(foldersPanel.hidden).toBe(false)
+    expect(projectsPanel.hidden).toBe(true)
+    expect(filesPanel.hidden).toBe(true)
+
+    document.querySelector('[data-tab="projects"]').click()
+    expect(projectsPanel.hidden).toBe(false)
+    expect(foldersPanel.hidden).toBe(true)
+  })
+
   it('lists all four registered models', async () => {
     await vi.waitFor(() => {
       expect(document.querySelectorAll('.model-item')).toHaveLength(4)

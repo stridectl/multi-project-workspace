@@ -152,6 +152,61 @@ h4 {
   }
 }
 
+/* Split workbench: board (7fr) + tabbed inspector (5fr). */
+.workbench-split {
+  display: grid;
+  grid-template-columns: 7fr 5fr;
+  gap: 24px;
+  align-items: start;
+}
+
+.workbench-split > .task-section {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0;
+  min-width: 0;
+}
+
+.inspector {
+  background: var(--wb-surface-2);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: var(--wb-radius-lg);
+  padding: 18px;
+  min-width: 0;
+}
+
+.inspector-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.inspector-tabs [role="tab"] {
+  justify-self: auto;
+  background: transparent;
+  border: 1px solid var(--wb-border-strong);
+  color: var(--wb-text-2);
+}
+
+.inspector-tabs [role="tab"].is-selected {
+  background: var(--wb-btn-bg);
+  border-color: transparent;
+  color: #fff;
+}
+
+.inspector > section {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0;
+}
+
+@media (max-width: 1024px) {
+  .workbench-split {
+    grid-template-columns: 1fr;
+  }
+}
+
 .workspace-banner {
   display: inline-flex;
   align-items: center;
