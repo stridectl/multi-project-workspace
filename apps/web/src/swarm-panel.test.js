@@ -268,4 +268,27 @@ describe('swarm-panel dashboard enhancements', () => {
 
     handle.destroy()
   })
+
+  it('toggles color theme and persists preference', async () => {
+    localStorage.removeItem('swarm-workbench-theme')
+    const client = makeClient()
+    const container = document.createElement('div')
+    const handle = await mountSwarmPanel(container, { client })
+
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    const themeBtn = container.querySelector('[data-action="theme-toggle"]')
+    expect(themeBtn).toBeTruthy()
+    expect(themeBtn.textContent).toBe('Light')
+
+    themeBtn.onclick()
+    expect(document.documentElement.dataset.theme).toBe('light')
+    expect(localStorage.getItem('swarm-workbench-theme')).toBe('light')
+    expect(themeBtn.textContent).toBe('Dark')
+
+    themeBtn.onclick()
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(localStorage.getItem('swarm-workbench-theme')).toBe('dark')
+
+    handle.destroy()
+  })
 })

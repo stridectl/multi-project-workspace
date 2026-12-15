@@ -1,13 +1,92 @@
+/* Swarm Workbench self-hosted fonts (Fontsource latin woff2, apps/web/public/fonts). */
+@font-face { font-family: 'Mona Sans'; src: url('/fonts/mona-sans-500.woff2') format('woff2'); font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Mona Sans'; src: url('/fonts/mona-sans-600.woff2') format('woff2'); font-weight: 600; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Mona Sans'; src: url('/fonts/mona-sans-700.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Recursive'; src: url('/fonts/recursive-400.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Recursive'; src: url('/fonts/recursive-500.woff2') format('woff2'); font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Recursive'; src: url('/fonts/recursive-600.woff2') format('woff2'); font-weight: 600; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Source Code Pro'; src: url('/fonts/source-code-pro-400.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Source Code Pro'; src: url('/fonts/source-code-pro-500.woff2') format('woff2'); font-weight: 500; font-style: normal; font-display: swap; }
+
+/* Swarm Workbench tokens (Stitch design system). Dark is the default theme
+   (preserves current appearance + mock default); light via [data-theme="light"]
+   toggled in the Swarm Control panel and persisted to localStorage. */
 :root {
-  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  color-scheme: dark;
+  font-family: 'Recursive', Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   line-height: 1.5;
   font-weight: 400;
-  color: #e5eefb;
-  background: #0f172a;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  --wb-font-headings: 'Mona Sans', 'Recursive', Inter, system-ui, sans-serif;
+  --wb-font-body: 'Recursive', Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --wb-font-mono: 'Source Code Pro', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --wb-text: #e5eefb;
+  --wb-heading: #f8fbff;
+  --wb-text-2: #cbd5e1;
+  --wb-text-3: #94a3b8;
+  --wb-accent: #93c5fd;
+  --wb-accent-soft: #bfdbfe;
+  --wb-link-sky: #7dd3fc;
+  --wb-success-text: #86efac;
+  --wb-error-text: #fca5a5;
+  --wb-warning-text: #fde68a;
+  --wb-violet-text: #d8b4fe;
+  --wb-body-bg: radial-gradient(circle at top, #172554 0%, #0f172a 42%, #020817 100%);
+  --wb-body-bg-solid: #0f172a;
+  --wb-surface: rgba(15, 23, 42, 0.8);
+  --wb-surface-2: rgba(15, 23, 42, 0.56);
+  --wb-card: rgba(30, 41, 59, 0.5);
+  --wb-card-solid: rgba(30, 41, 59, 0.9);
+  --wb-panel-bg: rgba(15, 23, 42, 0.85);
+  --wb-panel-border: rgba(96, 165, 250, 0.35);
+  --wb-input-bg: #0b1220;
+  --wb-input-border: #334155;
+  --wb-border-strong: #475569;
+  --wb-surface-hover: #1e293b;
+  --wb-focus: #38bdf8;
+  --wb-btn-bg: #0e7490;
+  --wb-btn-bg-hover: #0891b2;
+  --wb-radius-sm: 4px;
+  --wb-radius-md: 12px;
+  --wb-radius-lg: 16px;
+  --wb-radius-full: 999px;
+  --wb-motion-state: 120ms;
+  --wb-motion-panel: 220ms;
+  color: var(--wb-text);
+  background: var(--wb-body-bg-solid);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --wb-text: #0C1E24;
+  --wb-heading: #0C1E24;
+  --wb-text-2: #3d4c53;
+  --wb-text-3: #506168;
+  --wb-accent: #8B4C00;
+  --wb-accent-soft: #00647E;
+  --wb-link-sky: #00647E;
+  --wb-success-text: #1B6E3A;
+  --wb-error-text: #BA1A1A;
+  --wb-warning-text: #8C5400;
+  --wb-violet-text: #6d28d9;
+  --wb-body-bg: radial-gradient(circle at top, #E5F6FF 0%, #F3FBFF 42%, #FFFFFF 100%);
+  --wb-body-bg-solid: #F3FBFF;
+  --wb-surface: #FFFFFF;
+  --wb-surface-2: #E5F6FF;
+  --wb-card: #DEF1FA;
+  --wb-card-solid: #FFFFFF;
+  --wb-panel-bg: #FFFFFF;
+  --wb-panel-border: rgba(139, 76, 0, 0.35);
+  --wb-input-bg: #FFFFFF;
+  --wb-input-border: #867466;
+  --wb-border-strong: #867466;
+  --wb-surface-hover: #DEF1FA;
+  --wb-focus: #8B4C00;
+  --wb-btn-bg: #8B4C00;
+  --wb-btn-bg-hover: #AA6317;
 }
 
 * {
@@ -18,7 +97,7 @@ html,
 body {
   margin: 0;
   min-height: 100%;
-  background: radial-gradient(circle at top, #172554 0%, #0f172a 42%, #020817 100%);
+  background: var(--wb-body-bg);
 }
 
 body {
@@ -26,17 +105,51 @@ body {
 }
 
 #app {
-  width: min(1120px, 100%);
+  width: min(1280px, 100%);
   margin: 0 auto;
   padding: 32px 20px;
 }
 
 .workspace-shell {
-  background: rgba(15, 23, 42, 0.8);
-  border: 1px solid rgba(96, 165, 250, 0.4);
-  border-radius: 24px;
+  background: var(--wb-surface);
+  border: 1px solid var(--wb-panel-border);
+  border-radius: var(--wb-radius-lg);
   padding: 40px 28px;
   box-shadow: 0 20px 60px rgba(15, 23, 42, 0.5);
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--wb-font-headings);
+}
+
+/* Hero band: telemetry (2fr) + models (1fr) above the board (mock layout). */
+.hero-band {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 24px;
+  margin: 8px 0 24px;
+  align-items: start;
+}
+
+.hero-band > section {
+  background: var(--wb-surface-2);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: var(--wb-radius-lg);
+  padding: 18px;
+  min-width: 0;
+}
+
+.hero-band .models-section {
+  margin: 0;
+}
+
+@media (max-width: 1024px) {
+  .hero-band {
+    grid-template-columns: 1fr;
+  }
 }
 
 .workspace-banner {
@@ -48,8 +161,8 @@ body {
   font-size: 11px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #93c5fd;
-  background: rgba(30, 41, 59, 0.9);
+  color: var(--wb-accent);
+  background: var(--wb-card-solid);
 }
 
 h1,
@@ -62,18 +175,18 @@ h1 {
   margin: 18px 0 12px;
   font-size: clamp(2.2rem, 4vw, 4rem);
   line-height: 1.1;
-  color: #f8fbff;
+  color: var(--wb-heading);
 }
 
 h2 {
   margin-bottom: 4px;
-  color: #f8fbff;
+  color: var(--wb-heading);
   font-size: 1.35rem;
 }
 
 .lead,
 .section-heading p {
-  color: #cbd5e1;
+  color: var(--wb-text-2);
 }
 
 .lead {
@@ -103,20 +216,20 @@ h2 {
 .task-count,
 .satellite-status {
   flex: none;
-  color: #93c5fd;
+  color: var(--wb-accent);
   font-size: 0.9rem;
 }
 
 .satellite-status {
-  color: #86efac;
+  color: var(--wb-success-text);
 }
 
 .satellite-status.is-error {
-  color: #fca5a5;
+  color: var(--wb-error-text);
 }
 
 .satellite-summary {
-  color: #bfdbfe;
+  color: var(--wb-accent-soft);
 }
 
 .models-section {
@@ -125,7 +238,7 @@ h2 {
 
 .models-section h3 {
   margin: 0 0 2px;
-  color: #f8fbff;
+  color: var(--wb-heading);
   font-size: 1.05rem;
 }
 
@@ -150,21 +263,21 @@ h2 {
   border: 1px solid rgba(148, 163, 184, 0.25);
   border-radius: 12px;
   padding: 10px 12px;
-  background: rgba(30, 41, 59, 0.5);
+  background: var(--wb-card);
 }
 
 .model-item strong {
-  color: #f8fbff;
+  color: var(--wb-heading);
 }
 
 .model-item small {
   flex-basis: 100%;
-  color: #94a3b8;
+  color: var(--wb-text-3);
 }
 
 .model-meta {
   flex-basis: 100%;
-  color: #7dd3fc;
+  color: var(--wb-link-sky);
   font-size: 0.75rem;
 }
 
@@ -174,22 +287,22 @@ h2 {
   font-size: 0.68rem;
   letter-spacing: 0.03em;
   background: rgba(148, 163, 184, 0.15);
-  color: #cbd5e1;
+  color: var(--wb-text-2);
 }
 
 .model-billing-free {
   background: rgba(34, 197, 94, 0.14);
-  color: #86efac;
+  color: var(--wb-success-text);
 }
 
 .model-billing-payg {
   background: rgba(56, 189, 248, 0.16);
-  color: #7dd3fc;
+  color: var(--wb-link-sky);
 }
 
 .model-billing-subscription {
   background: rgba(192, 132, 252, 0.16);
-  color: #d8b4fe;
+  color: var(--wb-violet-text);
 }
 
 .model-state {
@@ -200,33 +313,33 @@ h2 {
   letter-spacing: 0.05em;
   text-transform: uppercase;
   background: rgba(148, 163, 184, 0.2);
-  color: #cbd5e1;
+  color: var(--wb-text-2);
 }
 
 .model-state-ready {
   background: rgba(34, 197, 94, 0.18);
-  color: #86efac;
+  color: var(--wb-success-text);
 }
 
 .model-state-live {
   background: rgba(34, 197, 94, 0.18);
-  color: #86efac;
+  color: var(--wb-success-text);
 }
 
 .model-state-busy {
   background: rgba(250, 204, 21, 0.18);
-  color: #fde68a;
+  color: var(--wb-warning-text);
 }
 
 .model-state-unavailable {
   background: rgba(248, 113, 113, 0.18);
-  color: #fca5a5;
+  color: var(--wb-error-text);
 }
 
 .model-state-manual,
 .model-state-batch {
   background: rgba(96, 165, 250, 0.18);
-  color: #93c5fd;
+  color: var(--wb-accent);
 }
 
 .task-form,
@@ -237,7 +350,7 @@ h2 {
   padding: 18px;
   border: 1px solid rgba(148, 163, 184, 0.22);
   border-radius: 16px;
-  background: rgba(15, 23, 42, 0.56);
+  background: var(--wb-surface-2);
 }
 
 .task-form label,
@@ -246,12 +359,12 @@ h2 {
   display: grid;
   gap: 6px;
   min-width: 0;
-  color: #cbd5e1;
+  color: var(--wb-text-2);
   font-size: 0.9rem;
 }
 
 .task-form small {
-  color: #94a3b8;
+  color: var(--wb-text-3);
 }
 
 .field-title {
@@ -267,12 +380,12 @@ h2 {
   border: 1px solid rgba(148, 163, 184, 0.22);
   border-radius: 12px;
   padding: 10px 12px;
-  background: rgba(15, 23, 42, 0.42);
+  background: var(--wb-surface-2);
 }
 
 .task-planning summary {
   width: fit-content;
-  color: #93c5fd;
+  color: var(--wb-accent);
   cursor: pointer;
   font-size: 0.9rem;
 }
@@ -294,11 +407,11 @@ h2 {
 .task-status-select {
   width: 100%;
   min-width: 0;
-  border: 1px solid #334155;
+  border: 1px solid var(--wb-input-border);
   border-radius: 10px;
   padding: 10px 11px;
-  background: #0b1220;
-  color: #f8fafc;
+  background: var(--wb-input-bg);
+  color: var(--wb-heading);
   font: inherit;
 }
 
@@ -311,7 +424,7 @@ h2 {
 .filter-form input:focus,
 .filter-form select:focus,
 .task-status-select:focus {
-  outline: 2px solid #38bdf8;
+  outline: 2px solid var(--wb-focus);
   outline-offset: 1px;
 }
 
@@ -320,15 +433,16 @@ button {
   border: 0;
   border-radius: 10px;
   padding: 10px 14px;
-  background: #0e7490;
+  background: var(--wb-btn-bg);
   color: white;
   font: inherit;
   font-weight: 600;
   cursor: pointer;
+  transition: background-color var(--wb-motion-state) ease-out;
 }
 
 button:hover {
-  background: #0891b2;
+  background: var(--wb-btn-bg-hover);
 }
 
 .task-form > button {
@@ -336,13 +450,13 @@ button:hover {
 }
 
 .secondary-button {
-  border: 1px solid #475569;
+  border: 1px solid var(--wb-border-strong);
   background: transparent;
-  color: #cbd5e1;
+  color: var(--wb-text-2);
 }
 
 .secondary-button:hover {
-  background: #1e293b;
+  background: var(--wb-surface-hover);
 }
 
 .filter-form {
@@ -371,12 +485,12 @@ button:hover {
 .task-status {
   min-height: 1.5em;
   margin: 10px 0 4px;
-  color: #86efac;
+  color: var(--wb-success-text);
   font-size: 0.9rem;
 }
 
 .task-status.is-error {
-  color: #fca5a5;
+  color: var(--wb-error-text);
 }
 
 .task-list,
@@ -395,11 +509,11 @@ button:hover {
   border-left: 3px solid #64748b;
   border-radius: 12px;
   padding: 14px;
-  background: rgba(15, 23, 42, 0.65);
+  background: var(--wb-surface-2);
 }
 
 .task-item.status-in_progress {
-  border-left-color: #38bdf8;
+  border-left-color: var(--wb-focus);
 }
 
 .task-item.status-blocked {
@@ -423,19 +537,19 @@ button:hover {
 }
 
 .task-content strong {
-  color: #f8fafc;
+  color: var(--wb-heading);
   overflow-wrap: anywhere;
 }
 
 .task-content p {
   margin: 3px 0 0;
-  color: #94a3b8;
+  color: var(--wb-text-3);
   font-size: 0.9rem;
   overflow-wrap: anywhere;
 }
 
 .task-content .is-completed {
-  color: #94a3b8;
+  color: var(--wb-text-3);
   text-decoration: line-through;
 }
 
@@ -458,10 +572,10 @@ button:hover {
 .task-meta span {
   display: inline-flex;
   align-items: center;
-  border: 1px solid #334155;
+  border: 1px solid var(--wb-input-border);
   border-radius: 999px;
   padding: 2px 9px;
-  color: #cbd5e1;
+  color: var(--wb-text-2);
   font-size: 0.76rem;
   text-transform: capitalize;
 }
@@ -469,14 +583,14 @@ button:hover {
 .task-meta .priority-urgent,
 .task-meta .priority-high {
   border-color: rgba(251, 113, 133, 0.5);
-  color: #fda4af;
+  color: var(--wb-error-text);
 }
 
 .task-timestamps {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 14px;
-  color: #94a3b8;
+  color: var(--wb-text-3);
   font-size: 0.76rem;
 }
 
@@ -487,13 +601,13 @@ button:hover {
 .task-activity {
   border-top: 1px solid rgba(148, 163, 184, 0.2);
   padding-top: 10px;
-  color: #cbd5e1;
+  color: var(--wb-text-2);
   font-size: 0.88rem;
 }
 
 .task-activity summary {
   width: fit-content;
-  color: #93c5fd;
+  color: var(--wb-accent);
   cursor: pointer;
 }
 
@@ -519,13 +633,13 @@ button:hover {
 
 .activity-list time {
   flex: none;
-  color: #94a3b8;
+  color: var(--wb-text-3);
   font-size: 0.78rem;
 }
 
 .activity-empty {
   margin: 8px 0 0;
-  color: #94a3b8;
+  color: var(--wb-text-3);
 }
 
 .task-history {
@@ -541,13 +655,13 @@ button:hover {
 }
 
 .task-ai-runs {
-  color: #cbd5e1;
+  color: var(--wb-text-2);
   font-size: 0.88rem;
 }
 
 .task-ai-runs summary {
   width: fit-content;
-  color: #93c5fd;
+  color: var(--wb-accent);
   cursor: pointer;
 }
 
@@ -577,33 +691,33 @@ button:hover {
 
 .ai-run-list time {
   flex: none;
-  color: #94a3b8;
+  color: var(--wb-text-3);
   font-size: 0.78rem;
 }
 
 .ai-run-empty {
   margin: 8px 0 0;
-  color: #94a3b8;
+  color: var(--wb-text-3);
 }
 
 .history-task {
-  border: 1px solid #475569;
+  border: 1px solid var(--wb-border-strong);
   background: transparent;
-  color: #bfdbfe;
+  color: var(--wb-accent-soft);
 }
 
 .history-task:hover {
-  background: #1e293b;
+  background: var(--wb-surface-hover);
 }
 
 .task-notes {
-  color: #cbd5e1;
+  color: var(--wb-text-2);
   font-size: 0.88rem;
 }
 
 .task-notes summary {
   width: fit-content;
-  color: #93c5fd;
+  color: var(--wb-accent);
   cursor: pointer;
 }
 
@@ -625,18 +739,18 @@ button:hover {
 }
 
 .edit-task {
-  border: 1px solid #475569;
+  border: 1px solid var(--wb-border-strong);
   background: transparent;
-  color: #bfdbfe;
+  color: var(--wb-accent-soft);
 }
 
 .edit-task:hover {
-  background: #1e293b;
+  background: var(--wb-surface-hover);
 }
 
 .delete-task {
   background: transparent;
-  color: #fca5a5;
+  color: var(--wb-error-text);
 }
 
 .delete-task:hover {
@@ -653,9 +767,9 @@ button:hover {
 
 .empty-state {
   padding: 16px;
-  border: 1px dashed #475569;
+  border: 1px dashed var(--wb-border-strong);
   border-radius: 12px;
-  color: #94a3b8;
+  color: var(--wb-text-3);
   text-align: center;
 }
 
@@ -676,7 +790,7 @@ button:hover {
   border: 1px solid rgba(148, 163, 184, 0.22);
   border-radius: 10px;
   padding: 8px 10px;
-  color: #cbd5e1;
+  color: var(--wb-text-2);
   font-size: 0.85rem;
   overflow-wrap: anywhere;
 }
@@ -693,7 +807,7 @@ button:hover {
   border: 1px solid rgba(148, 163, 184, 0.22);
   border-radius: 10px;
   padding: 8px 10px;
-  color: #cbd5e1;
+  color: var(--wb-text-2);
   font-size: 0.85rem;
   overflow-wrap: anywhere;
 }
@@ -709,12 +823,12 @@ button:hover {
 }
 
 .project-card strong {
-  color: #f8fafc;
+  color: var(--wb-heading);
 }
 
 .project-card span,
 .project-card small {
-  color: #bfdbfe;
+  color: var(--wb-accent-soft);
 }
 
 @media (max-width: 900px) {
@@ -771,19 +885,23 @@ button:hover {
 }
 
 #swarm-gui-root {
-  width: min(1120px, 100%);
+  width: min(1280px, 100%);
   margin: 16px auto 0;
   padding: 0 20px;
 }
 
 .swarm-gui-panel {
+  position: sticky;
+  top: 12px;
+  z-index: 30;
   padding: 12px 16px;
-  border: 1px solid rgba(96, 165, 250, 0.35);
-  border-radius: 14px;
-  background: rgba(15, 23, 42, 0.85);
-  color: #e5eefb;
+  border: 1px solid var(--wb-panel-border);
+  border-radius: var(--wb-radius-lg);
+  background: var(--wb-panel-bg);
+  color: var(--wb-text);
   font-size: 0.85rem;
   box-shadow: 0 8px 24px rgba(2, 8, 23, 0.45);
+  transition: background-color var(--wb-motion-panel) ease-out;
 }
 
 .swarm-header {
@@ -805,14 +923,29 @@ button:hover {
 
 .swarm-heading {
   font-size: 0.92rem;
-  color: #f8fbff;
+  color: var(--wb-heading);
   letter-spacing: 0.02em;
 }
 
 .swarm-api-url {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--wb-font-mono);
   font-size: 0.75rem;
-  color: #94a3b8;
+  color: var(--wb-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.swarm-stats,
+.task-timestamps,
+.task-count {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+  }
 }
 
 .swarm-gui-panel .swarm-badge {
@@ -822,13 +955,13 @@ button:hover {
   font-weight: 600;
   text-transform: uppercase;
   background: rgba(34, 197, 94, 0.18);
-  color: #86efac;
+  color: var(--wb-success-text);
   border: 1px solid rgba(34, 197, 94, 0.35);
 }
 
 .swarm-gui-panel[data-kill-switch="ARMED"] .swarm-badge {
   background: rgba(239, 68, 68, 0.2);
-  color: #fca5a5;
+  color: var(--wb-error-text);
   border-color: rgba(239, 68, 68, 0.45);
 }
 
@@ -841,8 +974,8 @@ button:hover {
   line-height: 1.2;
   border-radius: 6px;
   border: 1px solid rgba(148, 163, 184, 0.35);
-  background: rgba(30, 41, 59, 0.9);
-  color: #e5eefb;
+  background: var(--wb-card-solid);
+  color: var(--wb-text);
   cursor: pointer;
 }
 
@@ -853,7 +986,7 @@ button:hover {
 
 .swarm-gui-panel .swarm-btn-ks {
   border-color: rgba(248, 113, 113, 0.45);
-  color: #fecaca;
+  color: var(--wb-error-text);
 }
 
 .swarm-stats {
@@ -862,7 +995,7 @@ button:hover {
   gap: 6px 16px;
   margin-top: 8px;
   font-size: 0.8rem;
-  color: #cbd5e1;
+  color: var(--wb-text-2);
 }
 
 .swarm-queue {
@@ -878,7 +1011,7 @@ button:hover {
   align-items: baseline;
   gap: 6px;
   font-size: 0.8rem;
-  color: #cbd5e1;
+  color: var(--wb-text-2);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -891,27 +1024,27 @@ button:hover {
   padding: 1px 5px;
   border-radius: 4px;
   background: rgba(96, 165, 250, 0.18);
-  color: #93c5fd;
+  color: var(--wb-accent);
 }
 
 .swarm-kind-task {
   background: rgba(168, 85, 247, 0.18);
-  color: #d8b4fe;
+  color: var(--wb-violet-text);
 }
 
 .swarm-status {
-  color: #94a3b8;
+  color: var(--wb-text-3);
   font-size: 0.76rem;
 }
 
 .swarm-title {
-  color: #e2e8f0;
+  color: var(--wb-text-2);
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .swarm-gui-panel .swarm-error {
-  color: #fca5a5;
+  color: var(--wb-error-text);
   margin-top: 6px;
   font-size: 0.8rem;
 }

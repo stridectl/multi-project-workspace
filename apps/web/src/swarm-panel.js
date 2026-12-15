@@ -57,6 +57,12 @@ function normalizeJobs(jobs) {
  * backed exclusively by swarm-api HTTP+SSE.
  */
 export async function mountSwarmPanel(container, { client = createSwarmGuiClient() } = {}) {
+  // Theme init (dark default preserves current appearance; light via toggle).
+  try {
+    document.documentElement.dataset.theme = localStorage.getItem('swarm-workbench-theme') || 'dark'
+  } catch {
+    document.documentElement.dataset.theme = 'dark'
+  }
   let state = {
     status: null,
     env: null,
@@ -129,7 +135,18 @@ export async function mountSwarmPanel(container, { client = createSwarmGuiClient
       }
     }
 
-    actions.append(toggleBtn, refreshBtn)
+    const themeBtn = el('button', 'swarm-btn swarm-btn-theme', document.documentElement.dataset.theme === 'light' ? 'Dark' : 'Light')
+    themeBtn.type = 'button'
+    themeBtn.dataset.action = 'theme-toggle'
+    themeBtn.title = 'Toggle color theme'
+    themeBtn.onclick = () => {
+      const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'
+      document.documentElement.dataset.theme = next
+      try { localStorage.setItem('swarm-workbench-theme', next) } catch { /* private mode */ }
+      themeBtn.textContent = next === 'light' ? 'Dark' : 'Light'
+    }
+
+    actions.append(toggleBtn, refreshBtn, themeBtn)
     header.append(left, actions)
     section.append(header)
 

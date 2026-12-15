@@ -24,6 +24,42 @@ app.innerHTML = `
     <h1>${workspaceSummary.title}</h1>
     <p class="lead">A lightweight board for planning and tracking development work.</p>
 
+    <div class="hero-band">
+      <section class="telemetry-section" aria-labelledby="telemetry-heading">
+        <div class="section-heading">
+          <div>
+            <h3 id="telemetry-heading">Quota &amp; Swarm Telemetry</h3>
+            <p>Live quota ledger windows, sync audit status, and recent swarm worktree runs.</p>
+          </div>
+          <div class="telemetry-actions">
+            <span id="telemetry-status" class="satellite-status" aria-live="polite">Loading…</span>
+            <button id="refresh-telemetry" type="button" class="secondary-button">Refresh</button>
+          </div>
+        </div>
+        <div id="telemetry-panel" class="telemetry-panel">
+          <div class="telemetry-group">
+            <h4>Provider Quota</h4>
+            <ul id="quota-telemetry-list" class="model-list"></ul>
+          </div>
+          <div class="telemetry-group">
+            <h4>Swarm Runs</h4>
+            <ul id="swarm-telemetry-list" class="model-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="models-section" aria-labelledby="models-heading">
+        <div class="section-heading">
+          <div>
+            <h3 id="models-heading">Models</h3>
+            <p>Local models run under resource limits; Colab and Kaggle use their CLIs or a configured HTTP endpoint.</p>
+          </div>
+          <span id="model-roster-status" class="satellite-status" aria-live="polite">Loading…</span>
+        </div>
+        <ul id="model-roster" class="model-list"></ul>
+      </section>
+    </div>
+
     <section class="task-section" aria-labelledby="tasks-heading">
       <div class="section-heading">
         <div>
@@ -125,40 +161,6 @@ app.innerHTML = `
         <button type="submit">Add task</button>
         <button id="draft-task" class="secondary-button field-wide" type="button">Draft brief with AI</button>
       </form>
-
-      <section class="models-section" aria-labelledby="models-heading">
-        <div class="section-heading">
-          <div>
-            <h3 id="models-heading">Models</h3>
-            <p>Local models run under resource limits; Colab and Kaggle use their CLIs or a configured HTTP endpoint.</p>
-          </div>
-          <span id="model-roster-status" class="satellite-status" aria-live="polite">Loading…</span>
-        </div>
-        <ul id="model-roster" class="model-list"></ul>
-      </section>
-
-      <section class="telemetry-section" aria-labelledby="telemetry-heading">
-        <div class="section-heading">
-          <div>
-            <h3 id="telemetry-heading">Quota &amp; Swarm Telemetry</h3>
-            <p>Live quota ledger windows, sync audit status, and recent swarm worktree runs.</p>
-          </div>
-          <div class="telemetry-actions">
-            <span id="telemetry-status" class="satellite-status" aria-live="polite">Loading…</span>
-            <button id="refresh-telemetry" type="button" class="secondary-button">Refresh</button>
-          </div>
-        </div>
-        <div id="telemetry-panel" class="telemetry-panel">
-          <div class="telemetry-group">
-            <h4>Provider Quota</h4>
-            <ul id="quota-telemetry-list" class="model-list"></ul>
-          </div>
-          <div class="telemetry-group">
-            <h4>Swarm Runs</h4>
-            <ul id="swarm-telemetry-list" class="model-list"></ul>
-          </div>
-        </div>
-      </section>
 
       <form id="filter-form" class="filter-form" aria-label="Filter development tasks">
         <label class="search-field">
