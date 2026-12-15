@@ -8,7 +8,7 @@ import { listWorkflows, loadWorkflow, runWorkflow } from '../../../scripts/swarm
 import { projectSchedule, gatherLiveWork } from '../../../scripts/swarm-schedule.mjs'
 import { collectWorktreesAndSessions } from './worktrees.mjs'
 import { collectMergeReadiness } from './merge-readiness.mjs'
-import { collectQuotaHeadroom, collectQuotaBurnRate, parseBurnRateParams } from './quotaHeadroom.mjs'
+import { collectQuotaHeadroom, collectQuotaBurnRate, collectPoolCooldowns, parseBurnRateParams } from './quotaHeadroom.mjs'
 
 const CORS_HEADERS = {
   'access-control-allow-origin': '*',
@@ -243,6 +243,11 @@ export function createSwarmServer({
         const data = collectQuotaBurnRate({ env, now: quotaNow ? quotaNow() : undefined, nights: parsed.nights, bucket: parsed.bucket })
         if (parsed.clamped) data.clamped = true
         return sendJson(res, 200, ok('quotaBurnRate', data))
+      }
+
+      if (method === 'GET' && pathname === '/quota/cooldowns') {
+        const data = collectPoolCooldowns({ env, now: quotaNow ? quotaNow() : undefined })
+        return sendJson(res, 200, ok('quotaCooldowns', data))
       }
 
       if (method === 'GET' && pathname === '/workflows') {

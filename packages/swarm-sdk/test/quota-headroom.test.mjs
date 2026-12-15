@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { collectQuotaHeadroom, collectQuotaBurnRate, parseBurnRateParams } from '../src/quotaHeadroom.mjs'
+import { collectQuotaHeadroom, collectQuotaBurnRate, collectPoolCooldowns, parseBurnRateParams } from '../src/quotaHeadroom.mjs'
 import { createSwarmServer } from '../src/server.mjs'
 
 const NOW = Date.parse('2026-12-15T12:00:00.000Z')
@@ -42,7 +42,30 @@ function makeFixture() {
   }
   const snapshotPath = join(overnightDir, 'quota-snapshot.json')
   writeFileSync(snapshotPath, JSON.stringify(snapshot))
-  return { root, ledgerPath, snapshotPath }
+  const poolStateDir = join(root, 'active', 'overnight', 'pool-state')
+  mkdirSync(poolStateDir, { recursive: true })
+  const agyPoolStatePath = join(poolStateDir, 'agy-gemini.json')
+  writeFileSync(agyPoolStatePath, JSON.stringify({
+    pool: 'agy-gemini', limits: null, quota: null, updated_at: '2026-12-15T06:30:43.828Z',
+    cooldowns: {
+      'agents:coverage': iso(NOW + 30 * 60_000),
+      'entry:audit': iso(NOW - 60_000),
+      'burned:lane': 'not-a-date'
+    },
+    outcomes: {
+      ok: 3, fail: 1, timeouts: 0,
+      recent: [
+        { ts: iso(NOW - 3_600_000), success: true, exit_reason: 'ok' },
+        { ts: iso(NOW - 600_000), success: false, exit_reason: 'nonzero_exit' }
+      ]
+    }
+  }))
+  writeFileSync(join(poolStateDir, 'cline-free.json'), JSON.stringify({
+    pool: 'cline-free', limits: null, quota: null, updated_at: '2026-12-15T11:30:00.000Z',
+    outcomes: { ok: 1, fail: 1, timeouts: 0, recent: [{ ts: iso(NOW - 1_800_000), success: false, exit_reason: 'nonzero_exit' }] }
+  }))
+  writeFileSync(join(poolStateDir, 'broken.json'), '{not-json')
+  return { root, ledgerPath, snapshotPath, poolStateDir, agyPoolStatePath }
 }
 
 test('headroom: snapshot observation + recent ledger calls, bounded warnings', () => {
@@ -91,6 +114,59 @@ test('burn-rate: daily buckets zero-filled, hourly sparse, window bounds', () =>
   }
 })
 
+test('cooldowns: pool-state lane countdowns + ledger failure history by status', () => {
+  const fx = makeFixture()
+  try {
+    const data = collectPoolCooldowns({ stateDir: fx.root, now: NOW })
+    assert.equal(data.available, true)
+    assert.equal(data.source, 'pool-state+ledger')
+    assert.equal(data.rateLimit.classified, false)
+    const agy = data.pools.find((p) => p.pool === 'agy-gemini')
+    assert.equal(agy.source, 'pool-state+ledger')
+    assert.equal(agy.cooldown.active, true)
+    assert.equal(agy.cooldown.nextUntil, iso(NOW + 30 * 60_000))
+    assert.equal(agy.cooldown.nextRemainingMs, 30 * 60_000)
+    assert.equal(agy.cooldown.activeLanes, 1)
+    assert.equal(agy.cooldown.lanes.length, 2) // malformed lane entry skipped
+    const expired = agy.cooldown.lanes.find((l) => l.lane === 'entry:audit')
+    assert.equal(expired.active, false)
+    assert.equal(expired.remainingMs, 0)
+    assert.equal(agy.outcomes.ok, 3)
+    assert.deepEqual(agy.outcomes.recent.map((r) => r.exitReason), ['ok', 'nonzero_exit'])
+    assert.deepEqual(agy.ledger5h.byStatus, { ok: 1 })
+    assert.equal(agy.ledger5h.lastFailureAt, null)
+
+    const cline = data.pools.find((p) => p.pool === 'cline-free')
+    assert.equal(cline.cooldown.active, false)
+    assert.deepEqual(cline.cooldown.lanes, [])
+    assert.deepEqual(cline.ledger5h.byStatus, { exit_5: 1, ok: 1 })
+    assert.equal(cline.ledger5h.lastFailureAt, '2026-12-15T11:00:00.000Z')
+    assert.ok(data.warnings.includes('malformed_pool_state_skipped:1'))
+    assert.ok(data.warnings.includes('malformed_cooldown_entries_skipped:1'))
+  } finally {
+    rmSync(fx.root, { recursive: true, force: true })
+  }
+})
+
+test('cooldowns: symlinked pool-state file escaping the root is rejected', () => {
+  const root = mkdtempSync(join(tmpdir(), 'swarm-cooldown-link-'))
+  const outside = mkdtempSync(join(tmpdir(), 'swarm-cooldown-outside-'))
+  try {
+    const outsideFile = join(outside, 'evil.json')
+    writeFileSync(outsideFile, JSON.stringify({ pool: 'evil-pool', outcomes: { ok: 1, fail: 0, timeouts: 0, recent: [] } }))
+    const poolStateDir = join(root, 'active', 'overnight', 'pool-state')
+    mkdirSync(poolStateDir, { recursive: true })
+    symlinkSync(outsideFile, join(poolStateDir, 'evil.json'))
+    const data = collectPoolCooldowns({ stateDir: root, now: NOW })
+    assert.equal(data.available, false)
+    assert.ok(data.warnings.includes('pool_state_path_rejected'))
+    assert.deepEqual(data.pools, [])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
+  }
+})
+
 test('parseBurnRateParams: validation + clamping', () => {
   assert.deepEqual(parseBurnRateParams({}), { ok: true, bucket: 'daily', nights: 7, clamped: false })
   assert.equal(parseBurnRateParams({ bucket: 'weekly' }).ok, false)
@@ -111,6 +187,11 @@ test('unavailable state root degrades to structured empty payloads', () => {
     assert.equal(burn.available, false)
     assert.deepEqual(burn.series, [])
     assert.ok(burn.warnings.includes('ledger_unavailable'))
+    const cooldowns = collectPoolCooldowns({ stateDir: root, now: NOW })
+    assert.equal(cooldowns.available, false)
+    assert.deepEqual(cooldowns.pools, [])
+    assert.ok(cooldowns.warnings.includes('pool_state_unavailable'))
+    assert.ok(cooldowns.warnings.includes('ledger_unavailable'))
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -203,10 +284,12 @@ test('swarm-api: /quota/headroom + /quota/burn-rate over HTTP, read-only', async
   const base = `http://127.0.0.1:${port}/api/swarm`
   const ledgerBefore = readFileSync(fx.ledgerPath, 'utf8')
   const snapshotBefore = readFileSync(fx.snapshotPath, 'utf8')
+  const poolStateBefore = readFileSync(fx.agyPoolStatePath, 'utf8')
   try {
     const spec = await (await fetch(`${base}/openapi.json`)).json()
     assert.ok(spec.paths['/quota/headroom'])
     assert.ok(spec.paths['/quota/burn-rate'])
+    assert.ok(spec.paths['/quota/cooldowns'])
 
     const headroom = await (await fetch(`${base}/quota/headroom`)).json()
     assert.equal(headroom.ok, true)
@@ -224,8 +307,16 @@ test('swarm-api: /quota/headroom + /quota/burn-rate over HTTP, read-only', async
     const bad = await fetch(`${base}/quota/burn-rate?bucket=weekly`)
     assert.equal(bad.status, 400)
 
+    const cooldowns = await (await fetch(`${base}/quota/cooldowns`)).json()
+    assert.equal(cooldowns.ok, true)
+    assert.equal(cooldowns.schema, 'swarm.quotaCooldowns/v1')
+    const agyCd = cooldowns.data.pools.find((p) => p.pool === 'agy-gemini')
+    assert.equal(agyCd.cooldown.active, true)
+    assert.equal(agyCd.cooldown.nextRemainingMs, 30 * 60_000)
+
     assert.equal(readFileSync(fx.ledgerPath, 'utf8'), ledgerBefore)
     assert.equal(readFileSync(fx.snapshotPath, 'utf8'), snapshotBefore)
+    assert.equal(readFileSync(fx.agyPoolStatePath, 'utf8'), poolStateBefore)
   } finally {
     await new Promise((resolve) => server.close(resolve))
     rmSync(fx.root, { recursive: true, force: true })

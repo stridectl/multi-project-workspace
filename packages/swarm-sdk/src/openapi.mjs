@@ -50,6 +50,13 @@ export function buildOpenApiSpec({ serverUrl = 'http://127.0.0.1:4100/api/swarm'
           }
         }
       },
+      '/quota/cooldowns': {
+        get: {
+          operationId: 'getQuotaCooldowns',
+          summary: 'Per-pool lane cooldown countdowns (pool-state) + failure history by status (ledger, last 5h), derived read-only (SWARM-DASH-WISH-005)',
+          responses: jsonOk('Pool cooldowns and failure history')
+        }
+      },
       '/workflows': { get: { operationId: 'listWorkflows', summary: 'List registered portable workflows', responses: jsonOk('Workflow list') } },
       '/workflows/{id}/run': {
         post: {
