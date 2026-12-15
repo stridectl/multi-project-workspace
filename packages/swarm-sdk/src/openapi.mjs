@@ -21,6 +21,7 @@ export function buildOpenApiSpec({ serverUrl = 'http://127.0.0.1:4100/api/swarm'
       '/status': { get: { operationId: 'getStatus', summary: 'Swarm registry, queue, cases, and kill-switch status', responses: jsonOk('Swarm status') } },
       '/worktrees': { get: { operationId: 'getWorktrees', summary: 'Live git worktrees across workspace repos and active swarm sessions/locks', responses: jsonOk('Worktrees and sessions snapshot') } },
       '/merge-readiness': { get: { operationId: 'getMergeReadiness', summary: 'Bounded merge readiness across feature and ready_to_publish branches', responses: jsonOk('Merge readiness snapshot') } },
+      '/dashboard/state': { get: { operationId: 'getDashboardState', summary: 'Observatory aggregation: overnight run, pools (with legacy marking), queue, registries, peers, alerts (#455)', responses: jsonOk('Dashboard state snapshot') } },
       '/schedule': {
         get: {
           operationId: 'getSchedule',

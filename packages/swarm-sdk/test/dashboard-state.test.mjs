@@ -1,0 +1,100 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { collectDashboardState } from '../src/dashboardState.mjs'
+import { createSwarmServer } from '../src/server.mjs'
+
+const CONTRACT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'scripts', 'env-name-aliases.v2.json')
+const CANONICAL = Object.keys(JSON.parse(readFileSync(CONTRACT, 'utf8')).poolAliases)[0]
+
+function makeFixture() {
+  const root = mkdtempSync(join(tmpdir(), 'swarm-dash-state-'))
+  const env = {
+    ...process.env,
+    SWARM_STATE_DIR: root,
+    SWARM_STATE_LAYOUT: 'legacy',
+    SWARM_MIGRATION_GENERATION: '1'
+  }
+  const put = (rel, content) => {
+    const file = join(root, rel)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, typeof content === 'string' ? content : JSON.stringify(content))
+  }
+  put('overnight/overnight-report.json', {
+    ok: true, mode: 'overnight', stopReason: 'queue_idle', ticksExecuted: 3,
+    consecutiveFailures: 0, discoveryRuns: 1, elapsedMs: 1200,
+    writtenAt: new Date().toISOString(), queueStats: { queued: 1 }
+  })
+  put('overnight/last-tick-status.txt', 'idle fixture\n')
+  put(`overnight/pool-state/${CANONICAL}.json`, {
+    pool: CANONICAL,
+    outcomes: { ok: 2, fail: 1, timeouts: 0, recent: [{ ts: '2026-01-01T00:00:00Z', status: 'ok' }] },
+    cooldowns: { 'lane:x': new Date(Date.now() + 60000).toISOString() },
+    quota: { remaining_pct: 55 }
+  })
+  put('overnight/pool-state/old-pool.json', { pool: 'totally-legacy-pool', outcomes: { ok: 0, fail: 0 } })
+  put('queue/active/TASK-1.json', { taskId: 'TASK-1', state: 'queued', priority: 'P2' })
+  put('cases/a.json', '{}')
+  put('cases/b.json', '{}')
+  put('wishlist/items.json', { W1: { id: 'W1', title: 'Wish one', state: 'open_wishlist' } })
+  put('sessions/swarm-sessions.json', {
+    updatedAt: '2026-01-01T00:00:00Z',
+    quotaObservations: [{ quotaPool: CANONICAL, weeklyRemainingPct: 42, source: 'fixture' }]
+  })
+  put('handoffs/latest-auto-handoff.md', 'short\n')
+  return { root, env }
+}
+
+const stubGate = async () => ({ decision: { allow_dispatch: false, bottleneck: 'cpu' } })
+
+test('collectDashboardState aggregates run, legacy pools, queue, registries, alerts', async () => {
+  const fx = makeFixture()
+  try {
+    const state = await collectDashboardState({ env: fx.env, runScaleGate: stubGate })
+    assert.equal(state.killSwitch, false)
+    assert.equal(state.run.ticks, 3)
+    assert.equal(state.lastTick, 'idle fixture')
+
+    const canonical = state.pools.find((p) => p.pool === CANONICAL)
+    assert.ok(canonical, 'canonical pool present')
+    assert.equal(canonical.legacy, false)
+    assert.equal(canonical.ok, 2)
+    assert.equal(canonical.cooldowns.length, 1)
+
+    const legacy = state.pools.find((p) => p.pool === 'totally-legacy-pool')
+    assert.ok(legacy, 'legacy pool present')
+    assert.equal(legacy.legacy, true)
+
+    assert.deepEqual(state.queue.byState, { queued: 1 })
+    assert.equal(state.registries.cases, 2)
+    assert.equal(state.wishlists.length, 1)
+    assert.equal(state.wishlists[0].title, 'Wish one')
+    assert.equal(state.quotaObservations[0].quotaPool, CANONICAL)
+    assert.equal(state.sessionRotation.rotateRecommended, false)
+    assert.ok(state.alerts.some((a) => a.text.includes('Scale gate blocking dispatch')))
+    assert.ok(state.alerts.some((a) => a.text.includes('cooldown lane:x')))
+  } finally {
+    rmSync(fx.root, { recursive: true, force: true })
+  }
+})
+
+test('server exposes observatory aggregation at /api/swarm/dashboard/state', async () => {
+  const fx = makeFixture()
+  const { server } = createSwarmServer({ env: fx.env, ssePollMs: 0 })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  try {
+    const body = await (await fetch(`${base}/api/swarm/dashboard/state`)).json()
+    assert.equal(body.ok, true)
+    assert.equal(body.schema, 'swarm.dashboardState/v1')
+    assert.equal(body.data.stateRoot, fx.root)
+    assert.ok(body.data.pools.some((p) => p.pool === 'totally-legacy-pool' && p.legacy === true))
+    assert.equal(body.data.registries.cases, 2)
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+    rmSync(fx.root, { recursive: true, force: true })
+  }
+})

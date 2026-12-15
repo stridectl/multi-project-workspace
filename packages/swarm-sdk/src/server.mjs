@@ -16,6 +16,7 @@ import {
   collectQueueActive,
   collectTimerInfo
 } from './swarmLive.mjs'
+import { collectDashboardState } from './dashboardState.mjs'
 
 const CORS_HEADERS = {
   'access-control-allow-origin': '*',
@@ -171,7 +172,8 @@ export function createSwarmServer({
   quotaNow = null,
   webDistDir = null,
   apiProxyTarget = 'http://127.0.0.1:3001',
-  satelliteProxyTarget = 'http://127.0.0.1:3002'
+  satelliteProxyTarget = 'http://127.0.0.1:3002',
+  coCliProxyTarget = 'http://127.0.0.1:4097'
 } = {}) {
   const eventStream = createEventStream({
     capacity: sseCapacity,
@@ -281,6 +283,11 @@ export function createSwarmServer({
       if (method === 'GET' && pathname === '/merge-readiness') {
         const snapshot = collectMergeReadiness({ stateRoot: resolved.SWARM_STATE_DIR })
         return sendJson(res, 200, ok('mergeReadiness', snapshot))
+      }
+
+      if (method === 'GET' && pathname === '/dashboard/state') {
+        const snapshot = await collectDashboardState({ env })
+        return sendJson(res, 200, ok('dashboardState', snapshot))
       }
 
       if (method === 'GET' && pathname === '/schedule') {
@@ -426,6 +433,13 @@ export function createSwarmServer({
         } else if (satelliteProxyTarget && (url.pathname === '/satellite' || url.pathname.startsWith('/satellite/'))) {
           proxyTarget = satelliteProxyTarget
           upstreamPath = (url.pathname.slice('/satellite'.length) || '/') + url.search
+        } else if (coCliProxyTarget && url.pathname.startsWith('/co-cli/')) {
+          // Agents page (#455): read-only proxy to co-cli backend (:4097).
+          if (method !== 'GET' && method !== 'HEAD') {
+            return sendJson(res, 405, { error: 'method_not_allowed: co-cli proxy is read-only' })
+          }
+          proxyTarget = coCliProxyTarget
+          upstreamPath = (url.pathname.slice('/co-cli'.length) || '/') + url.search
         }
         if (proxyTarget) {
           const target = new URL(proxyTarget)

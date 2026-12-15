@@ -32,8 +32,10 @@ function makeUpstream(label) {
 test('proxies /api/* to apps/api and /satellite/* (prefix stripped) to satellite; /api/swarm stays local', async () => {
   const api = makeUpstream('api')
   const sat = makeUpstream('satellite')
+  const cocli = makeUpstream('co-cli')
   const apiPort = await listen(api.server)
   const satPort = await listen(sat.server)
+  const cocliPort = await listen(cocli.server)
   const stateRoot = mkdtempSync(join(tmpdir(), 'swarm-proxy-state-'))
   const dist = mkdtempSync(join(tmpdir(), 'swarm-proxy-dist-'))
   mkdirSync(dist, { recursive: true })
@@ -43,7 +45,8 @@ test('proxies /api/* to apps/api and /satellite/* (prefix stripped) to satellite
     ssePollMs: 0,
     webDistDir: dist,
     apiProxyTarget: `http://127.0.0.1:${apiPort}`,
-    satelliteProxyTarget: `http://127.0.0.1:${satPort}`
+    satelliteProxyTarget: `http://127.0.0.1:${satPort}`,
+    coCliProxyTarget: `http://127.0.0.1:${cocliPort}`
   })
   await listen(server)
   const base = `http://127.0.0.1:${server.address().port}`
@@ -74,6 +77,17 @@ test('proxies /api/* to apps/api and /satellite/* (prefix stripped) to satellite
     assert.equal(status.schema, 'swarm.status/v1')
     assert.equal(api.seen.length, 2)
 
+    // Co-cli proxy: GET forwarded with prefix stripped; writes refused.
+    const agents = await (await fetch(`${base}/co-cli/api/agents/status`)).json()
+    assert.equal(agents.upstream, 'co-cli')
+    assert.equal(agents.url, '/api/agents/status')
+    assert.equal(cocli.seen.length, 1)
+
+    const refused = await fetch(`${base}/co-cli/api/agents/status`, { method: 'POST', body: '{}' })
+    assert.equal(refused.status, 405)
+    assert.match((await refused.json()).error, /read-only/)
+    assert.equal(cocli.seen.length, 1)
+
     // Static panel hosting still works alongside the proxy.
     const home = await fetch(`${base}/`)
     assert.equal(home.status, 200)
@@ -82,6 +96,7 @@ test('proxies /api/* to apps/api and /satellite/* (prefix stripped) to satellite
     await close(server)
     await close(api.server)
     await close(sat.server)
+    await close(cocli.server)
     rmSync(stateRoot, { recursive: true, force: true })
     rmSync(dist, { recursive: true, force: true })
   }
