@@ -293,10 +293,13 @@ app.innerHTML = `
           <div>
             <span id="drawer-task-project" class="badge badge-dim mono"></span>
             <span id="drawer-task-status" class="badge badge-warn"></span>
+            <span id="drawer-task-priority" class="badge badge-dim"></span>
             <h3 id="drawer-task-title" class="drawer-title"></h3>
           </div>
           <button type="button" id="close-drawer-btn" class="secondary-button" aria-label="Close task detail drawer">×</button>
         </header>
+        <div id="drawer-task-meta" class="drawer-meta mono" hidden></div>
+        <div id="drawer-history-root" hidden></div>
         <div id="drawer-form-root"></div>
       </aside>
     </div>
@@ -890,7 +893,7 @@ function createTaskItem(task) {
   const actions = document.createElement('div')
   actions.className = 'task-actions'
   actions.append(
-    makeButton('History', 'history-task', 'history'),
+    makeButton('Inspect history', 'history-task', 'history'),
     makeButton('Edit', 'edit-task', 'edit'),
     makeButton('Delete', 'delete-task', 'delete')
   )
@@ -993,6 +996,11 @@ function renderTaskHistory(task) {
 async function refreshTaskHistory(taskId) {
   try {
     const detail = await request(`/api/tasks/${taskId}`)
+    if (drawerEl && !drawerEl.hidden && drawerEl.dataset.mode === 'history' && Number(drawerEl.dataset.taskId) === taskId) {
+      const task = tasks.find((candidate) => candidate.id === taskId)
+      if (task) openTaskHistoryDrawer(task, detail)
+      return
+    }
     const item = taskList.querySelector(`.task-item[data-task-id="${taskId}"]`)
     if (!item) return
     item.querySelector('.task-history')?.remove()
@@ -1381,16 +1389,29 @@ taskList.addEventListener('change', async (event) => {
 const drawerEl = document.querySelector('#task-detail-drawer')
 const drawerBackdrop = document.querySelector('#drawer-backdrop')
 const drawerFormRoot = document.querySelector('#drawer-form-root')
+const drawerHistoryRoot = document.querySelector('#drawer-history-root')
+const drawerMeta = document.querySelector('#drawer-task-meta')
 const drawerTitle = document.querySelector('#drawer-task-title')
 const drawerProject = document.querySelector('#drawer-task-project')
 const drawerStatus = document.querySelector('#drawer-task-status')
+const drawerPriority = document.querySelector('#drawer-task-priority')
 const closeDrawerBtn = document.querySelector('#close-drawer-btn')
 
-function openTaskDrawer(task) {
+function setDrawerHeader(task) {
   drawerEl.dataset.taskId = String(task.id)
   drawerTitle.textContent = task.title || ''
   drawerProject.textContent = task.project || 'workspace'
   drawerStatus.textContent = String(task.status || 'todo').replace('_', ' ')
+  if (drawerPriority) drawerPriority.textContent = task.priority || '—'
+}
+
+function openTaskDrawer(task) {
+  setDrawerHeader(task)
+  drawerEl.dataset.mode = 'edit'
+  drawerMeta.hidden = true
+  drawerHistoryRoot.hidden = true
+  drawerHistoryRoot.replaceChildren()
+  drawerFormRoot.hidden = false
   drawerFormRoot.replaceChildren(createEditForm(task))
   drawerEl.hidden = false
   drawerFormRoot.querySelector('.task-edit-form [name="title"]')?.focus()
@@ -1399,7 +1420,254 @@ function openTaskDrawer(task) {
 function closeTaskDrawer() {
   drawerEl.hidden = true
   drawerFormRoot.replaceChildren()
+  drawerHistoryRoot.replaceChildren()
   delete drawerEl.dataset.taskId
+  delete drawerEl.dataset.mode
+}
+
+let gitWorktreesCache = null
+async function loadGitWorktreeFor(task) {
+  if (!task.worktree_path) return null
+  try {
+    gitWorktreesCache ??= await request('/api/git-worktrees')
+    const list = Array.isArray(gitWorktreesCache) ? gitWorktreesCache : []
+    return list.find((wt) => (wt.worktreePath || wt.worktree_path) === task.worktree_path) || null
+  } catch {
+    return null
+  }
+}
+
+function buildDrawerLogLines(detail) {
+  const lines = []
+  for (const entry of detail.activity || []) {
+    const parts = [entry.createdAt || entry.created_at || '', entry.action || 'activity']
+    if (entry.field) parts.push(entry.field)
+    if (entry.oldValue !== undefined || entry.newValue !== undefined) parts.push(`${entry.oldValue ?? ''} → ${entry.newValue ?? ''}`)
+    lines.push(parts.filter(Boolean).join(' '))
+  }
+  for (const run of detail.aiRuns || []) {
+    const ts = run.startedAt || run.started_at || run.createdAt || run.created_at || ''
+    lines.push([ts, `run ${run.id || ''}`, run.state || run.status || '', run.model || run.modelId || ''].filter(Boolean).join(' '))
+  }
+  return lines
+}
+
+function renderTintedDiff(diffText) {
+  const pre = document.createElement('pre')
+  pre.className = 'worktree-log'
+  let additions = 0
+  let deletions = 0
+  for (const line of String(diffText || '').split('\n')) {
+    const span = document.createElement('span')
+    if (line.startsWith('+') && !line.startsWith('+++')) { span.className = 'diff-add'; additions++ }
+    else if (line.startsWith('-') && !line.startsWith('---')) { span.className = 'diff-del'; deletions++ }
+    else if (line.startsWith('@@')) span.className = 'diff-hunk'
+    span.textContent = `${line}\n`
+    pre.append(span)
+  }
+  return { pre, additions, deletions }
+}
+
+function openTaskHistoryDrawer(task, detail) {
+  setDrawerHeader(task)
+  drawerEl.dataset.mode = 'history'
+  drawerFormRoot.hidden = true
+  drawerFormRoot.replaceChildren()
+  drawerHistoryRoot.hidden = false
+  drawerHistoryRoot.replaceChildren()
+
+  if (task.worktree_path) {
+    drawerMeta.textContent = task.worktree_path
+    drawerMeta.hidden = false
+    loadGitWorktreeFor(task).then((wt) => {
+      if (drawerEl.hidden || Number(drawerEl.dataset.taskId) !== task.id) return
+      const branch = wt?.branch || '—'
+      const sha = String(wt?.headCommit || wt?.head_commit || '').slice(0, 12) || '—'
+      drawerMeta.textContent = `${branch} · ${sha} · ${task.worktree_path}`
+    })
+  } else {
+    drawerMeta.hidden = true
+  }
+
+  const logLines = buildDrawerLogLines(detail)
+
+  // Tabs: History & Criteria | Diffs | Worktree Logs
+  const tabBar = document.createElement('div')
+  tabBar.className = 'drawer-tabs'
+  tabBar.setAttribute('role', 'tablist')
+  tabBar.setAttribute('aria-label', 'Task history sections')
+  const panels = {}
+  const tabDefs = [
+    ['history', 'History & Criteria'],
+    ['diffs', 'Diffs'],
+    ['logs', 'Worktree Logs']
+  ]
+  for (const [name, label] of tabDefs) {
+    const tab = document.createElement('button')
+    tab.type = 'button'
+    tab.role = 'tab'
+    tab.dataset.dtab = name
+    tab.className = name === 'history' ? 'is-selected' : ''
+    tab.setAttribute('aria-selected', String(name === 'history'))
+    tab.textContent = label
+    tabBar.append(tab)
+    const panel = document.createElement('div')
+    panel.dataset.dpanel = name
+    panel.hidden = name !== 'history'
+    panels[name] = panel
+  }
+
+  // History & Criteria panel: existing history renderer + criteria sections.
+  panels.history.append(renderTaskHistory(detail))
+  const criteriaWrap = document.createElement('div')
+  for (const [key, label] of TASK_CARD_SECTIONS) {
+    if (detail[key]) appendTaskSection(criteriaWrap, label, detail[key])
+  }
+  if (criteriaWrap.children.length > 0) panels.history.append(criteriaWrap)
+
+  // Diffs panel from aiRuns worktreeDiffs.
+  let totalAdd = 0
+  let totalDel = 0
+  const diffEntries = []
+  for (const run of detail.aiRuns || []) {
+    for (const entry of run.worktreeDiffs || []) {
+      diffEntries.push({ run, entry })
+    }
+  }
+  if (diffEntries.length === 0) {
+    panels.diffs.append(Object.assign(document.createElement('p'), { className: 'empty-state', textContent: 'No diffs recorded for this task yet.' }))
+  }
+  for (const { run, entry } of diffEntries) {
+    const { pre, additions, deletions } = renderTintedDiff(entry.diff || '')
+    totalAdd += additions
+    totalDel += deletions
+    const summary = document.createElement('div')
+    summary.className = 'mono drawer-diff-summary'
+    summary.textContent = `run ${run.id || ''} · ${entry.agent || entry.branch || 'diff'} (+${additions} -${deletions})`
+    const block = document.createElement('div')
+    block.className = 'page-section'
+    block.append(summary, pre)
+    panels.diffs.append(block)
+  }
+  tabBar.querySelector('[data-dtab="diffs"]').textContent = `Diffs (+${totalAdd} -${totalDel})`
+
+  // Worktree Logs panel: filterable + copyable live log stream.
+  const logSearch = document.createElement('input')
+  logSearch.type = 'search'
+  logSearch.id = 'drawer-log-search'
+  logSearch.placeholder = 'Filter logs…'
+  logSearch.setAttribute('aria-label', 'Filter worktree logs')
+  const copyBtn = document.createElement('button')
+  copyBtn.type = 'button'
+  copyBtn.className = 'secondary-button'
+  copyBtn.textContent = 'Copy logs'
+  const logFilterBar = document.createElement('div')
+  logFilterBar.className = 'filter-bar'
+  logFilterBar.append(logSearch, copyBtn)
+  const logPre = document.createElement('pre')
+  logPre.className = 'worktree-log'
+  panels.logs.append(logFilterBar, logPre)
+
+  function visibleLogLines() {
+    const query = logSearch.value.trim().toLowerCase()
+    return query ? logLines.filter((line) => line.toLowerCase().includes(query)) : logLines
+  }
+  function renderLogs() {
+    const visible = visibleLogLines()
+    logPre.textContent = visible.length > 0 ? visible.join('\n') : 'No log lines match the current filter.'
+  }
+  function appendLog(line) {
+    logLines.push(`${new Date().toISOString()} ${line}`)
+    renderLogs()
+  }
+  logSearch.addEventListener('input', renderLogs)
+  copyBtn.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(visibleLogLines().join('\n'))
+      copyBtn.textContent = 'Copied'
+    } catch {
+      copyBtn.textContent = 'Copy failed'
+    }
+    setTimeout(() => { copyBtn.textContent = 'Copy logs' }, 1500)
+  }
+
+  function selectDtab(name) {
+    tabBar.querySelectorAll('[data-dtab]').forEach((tab) => {
+      const on = tab.dataset.dtab === name
+      tab.setAttribute('aria-selected', String(on))
+      tab.classList.toggle('is-selected', on)
+    })
+    for (const [panelName, panel] of Object.entries(panels)) {
+      panel.hidden = panelName !== name
+    }
+  }
+  tabBar.querySelectorAll('[data-dtab]').forEach((tab) => {
+    tab.addEventListener('click', () => selectDtab(tab.dataset.dtab))
+  })
+
+  // Sticky retry & recovery footer.
+  const footer = document.createElement('div')
+  footer.className = 'drawer-footer'
+  const overrideLabel = document.createElement('label')
+  overrideLabel.textContent = 'Pool override '
+  const overrideSelect = document.createElement('select')
+  overrideSelect.id = 'drawer-pool-override'
+  overrideSelect.setAttribute('aria-label', 'Pool override')
+  const defaultOption = document.createElement('option')
+  defaultOption.value = ''
+  defaultOption.textContent = 'Task default'
+  overrideSelect.append(defaultOption)
+  for (const model of allModels) {
+    const option = document.createElement('option')
+    option.value = model.id || ''
+    option.textContent = model.label || model.id || ''
+    overrideSelect.append(option)
+  }
+  overrideLabel.append(overrideSelect)
+  const overrideName = () => overrideSelect.selectedOptions?.[0]?.textContent || 'Task default'
+
+  const resetBreakerBtn = document.createElement('button')
+  resetBreakerBtn.type = 'button'
+  resetBreakerBtn.className = 'secondary-button'
+  resetBreakerBtn.textContent = 'Reset breaker'
+  resetBreakerBtn.onclick = () => {
+    selectDtab('logs')
+    appendLog(`reset-breaker requested (pool: ${overrideName()}) — not wired: no backend breaker-reset endpoint yet`)
+  }
+
+  const preflightBtn = document.createElement('button')
+  preflightBtn.type = 'button'
+  preflightBtn.className = 'secondary-button'
+  preflightBtn.textContent = 'Re-run preflight'
+  preflightBtn.onclick = () => {
+    selectDtab('logs')
+    appendLog('re-run preflight requested — not wired: swarm preflight is CLI-only, no HTTP endpoint yet')
+  }
+
+  const retryBtn = document.createElement('button')
+  retryBtn.type = 'button'
+  retryBtn.textContent = 'Retry task'
+  retryBtn.onclick = async () => {
+    selectDtab('logs')
+    appendLog(`retry requested (pool override: ${overrideName()})`)
+    try {
+      await request(`/api/tasks/${task.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'todo' })
+      })
+      drawerStatus.textContent = 'todo'
+      appendLog(`retry: status reset to todo (was ${detail.status || 'unknown'})`)
+      await loadTasks()
+    } catch (error) {
+      appendLog(`retry failed: ${error.message}`)
+    }
+  }
+
+  footer.append(overrideLabel, resetBreakerBtn, preflightBtn, retryBtn)
+  drawerHistoryRoot.append(tabBar, panels.history, panels.diffs, panels.logs, footer)
+  renderLogs()
+  drawerEl.hidden = false
 }
 
 drawerBackdrop?.addEventListener('click', closeTaskDrawer)
@@ -1417,16 +1685,9 @@ app.addEventListener('click', async (event) => {
   const task = tasks.find((candidate) => candidate.id === id)
 
   if (button.dataset.action === 'history') {
-    const current = item.querySelector('.task-history')
-    if (current) {
-      current.remove()
-      return
-    }
-
     try {
       const detail = await request(`/api/tasks/${id}`)
-      if (Number(drawerEl?.dataset.taskId) === id) closeTaskDrawer()
-      item.append(renderTaskHistory(detail))
+      if (task) openTaskHistoryDrawer(task, detail)
     } catch (error) {
       showStatus(`Could not load task history: ${error.message}`, true)
     }

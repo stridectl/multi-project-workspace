@@ -440,22 +440,44 @@ describe('development board', () => {
     item.querySelector('button[data-action="history"]').click()
 
     await vi.waitFor(() => {
-      expect(item.querySelector('.task-activity')).not.toBeNull()
+      expect(document.querySelector('#drawer-history-root .task-activity')).not.toBeNull()
     })
 
-    expect(item.querySelector('.task-activity summary').textContent).toBe('History (3)')
-    expect([...item.querySelectorAll('.activity-message')].map((node) => node.textContent))
+    const drawer = document.querySelector('#task-detail-drawer')
+    expect(drawer.hidden).toBe(false)
+    expect(drawer.dataset.mode).toBe('history')
+    expect(document.querySelector('#drawer-task-title').textContent).toBe('Ship board')
+    const historyRoot = document.querySelector('#drawer-history-root')
+    expect(historyRoot.querySelector('.task-activity summary').textContent).toBe('History (3)')
+    expect([...historyRoot.querySelectorAll('.activity-message')].map((node) => node.textContent))
       .toEqual([
         'Status: Todo → In progress',
         'Priority: Medium → High',
         'Created'
       ])
-    expect(item.querySelector('.task-ai-runs summary').textContent).toBe('AI runs (2)')
-    expect([...item.querySelectorAll('.ai-run-message')].map((node) => node.textContent))
+    expect(historyRoot.querySelector('.task-ai-runs summary').textContent).toBe('AI runs (2)')
+    expect([...historyRoot.querySelectorAll('.ai-run-message')].map((node) => node.textContent))
       .toEqual([
         'kaggle-3b · kaggle-cli · error (finished) · 1m 5s — Kaggle runner failed. (retry in 30s)',
         'local-0.5b · http · done (finished) · 2s'
       ])
+    expect(item.querySelector('.task-activity')).toBeNull()
+
+    // Worktree Logs tab: live filter narrows the stream.
+    historyRoot.querySelector('[data-dtab="logs"]').click()
+    const logPre = historyRoot.querySelector('.worktree-log')
+    expect(logPre.textContent).toContain('created')
+    const logSearch = historyRoot.querySelector('#drawer-log-search')
+    logSearch.value = 'zzz-no-match'
+    logSearch.dispatchEvent(new Event('input'))
+    expect(logPre.textContent).toContain('No log lines match')
+    logSearch.value = ''
+    logSearch.dispatchEvent(new Event('input'))
+    expect(logPre.textContent).toContain('created')
+    expect(historyRoot.querySelector('#drawer-pool-override')).not.toBeNull()
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(drawer.hidden).toBe(true)
   })
 
   it('cancels a running batch job from the draft button', async () => {
