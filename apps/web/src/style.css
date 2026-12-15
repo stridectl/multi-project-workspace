@@ -1452,6 +1452,19 @@ button:hover {
   max-width: 240px;
 }
 
+.env-textarea {
+  width: 100%;
+  min-height: 120px;
+  border: 1px solid var(--wb-input-border);
+  border-radius: 10px;
+  padding: 10px 11px;
+  background: var(--wb-input-bg);
+  color: var(--wb-heading);
+  font-family: var(--wb-font-mono);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .task-drawer {
     animation: none;

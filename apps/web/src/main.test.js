@@ -351,9 +351,18 @@ describe('development board', () => {
       expect(observatory.textContent).toContain('Observatory')
     })
 
+    document.querySelector('[data-page="secrets"]').click()
+    const secrets = document.querySelector('#view-secrets')
+    expect(secrets.hidden).toBe(false)
+    expect(observatory.hidden).toBe(true)
+    await vi.waitFor(() => {
+      expect(secrets.textContent).toContain('Environment & Secrets')
+    })
+
     document.querySelector('[data-page="workbench"]').click()
     expect(workbench.hidden).toBe(false)
     expect(observatory.hidden).toBe(true)
+    expect(secrets.hidden).toBe(true)
   })
 
   it('filters the model roster by status and resets via the global reset event', async () => {
