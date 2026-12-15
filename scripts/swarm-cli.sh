@@ -317,8 +317,14 @@ case "$cmd" in
       const category = flag("--category", "self-improvement");
       const sibling = flag("--sibling", null);
       const quotaPool = flag("--pool", null);
+      // Gate provenance (generic checkpoint path): --gate-verdict <ACCEPT artifact>
+      // records verdictArtifactPath/gateSource in the checkpoint ledger, like the
+      // publish-gate path. Env SWARM_GATE_VERDICT_PATH/SWARM_GATE_SOURCE remain honored.
+      const gateVerdict = flag("--gate-verdict", process.env.SWARM_GATE_VERDICT_PATH || null);
+      const gateSource = flag("--gate-source", process.env.SWARM_GATE_SOURCE || null);
+      const gateWindow = flag("--window-id", process.env.SWARM_WINDOW_ID || null);
       const push = argv.includes("--push");
-      const valueFlags = new Set(["-m", "--message", "--task", "--category", "--sibling", "--pool"]);
+      const valueFlags = new Set(["-m", "--message", "--task", "--category", "--sibling", "--pool", "--gate-verdict", "--gate-source", "--window-id"]);
       const files = [];
       for (let i = 0; i < argv.length; i++) {
         if (valueFlags.has(argv[i])) { i++; continue; }
@@ -330,7 +336,6 @@ case "$cmd" in
       const stateDirs = [layoutPaths.sessionsDir, layoutPaths.lessonsDir, layoutPaths.handoffsDir, layoutPaths.reportsDir, layoutPaths.relayDir, layoutPaths.casesDir, layoutPaths.queueActiveDir]
         .map(dir => join(dir, ".backups"))
         .filter(d => existsSync(d));
-      const __gatePath = process.env.SWARM_GATE_VERDICT_PATH || null;
       const res = checkpointPassingDiff({
         repoDir: "'"$MPW_DIR"'",
         files,
@@ -342,8 +347,8 @@ case "$cmd" in
         backupRoot: layoutPaths.repoCheckpointsDir,
         stateBackupDirs: stateDirs,
         push,
-        gate: __gatePath
-          ? { verdictPath: __gatePath, windowId: process.env.SWARM_WINDOW_ID || null }
+        gate: gateVerdict
+          ? { verdictPath: gateVerdict, gateSource, windowId: gateWindow }
           : null
       });
       console.log(JSON.stringify(res, null, 2));

@@ -95,6 +95,48 @@ test('registry lifecycle rollup measures automated discovery and promotion/demot
   }
 })
 
+test('dual-layout ledgers merge deduped: registry transitions and checkpoint provenance count across legacy+canonical files', () => {
+  const root = fixtureRoot()
+  try {
+    const sharedTransition = { event: 'registry_transition_applied', fromKind: 'discovery', toKind: 'task' }
+    // Legacy-layout lifecycle file (what trio appends under the default layout).
+    writeJsonl(join(root, 'lifecycle-transitions.jsonl'), [
+      { event: 'discovery_cycle_completed', candidateCount: 1 },
+      sharedTransition,
+      { event: 'registry_transition_applied', fromKind: 'task', toKind: 'case' }
+    ])
+    // Canonical-layout lifecycle file: one exact duplicate + one unique row.
+    mkdirSync(join(root, 'ledger'), { recursive: true })
+    writeJsonl(join(root, 'ledger', 'lifecycle-transitions.jsonl'), [
+      sharedTransition,
+      { event: 'registry_transition_applied', fromKind: 'case', toKind: 'task' }
+    ])
+    const sharedCheckpoint = { commitSha: 'a', pushed: true, filesCount: 2, verdictArtifactPath: '/x.json' }
+    writeJsonl(join(root, 'repo-checkpoints', 'checkpoint-ledger.jsonl'), [sharedCheckpoint])
+    mkdirSync(join(root, 'active', 'repo-checkpoints'), { recursive: true })
+    writeJsonl(join(root, 'active', 'repo-checkpoints', 'checkpoint-ledger.jsonl'), [
+      sharedCheckpoint,
+      { commitSha: 'b', pushed: true, filesCount: 3, gateSource: 'preflight' }
+    ])
+    const report = computeHealthRollup({ paths: statePaths({ SWARM_STATE_DIR: root }), nowMs: 2_600 })
+    assert.deepEqual(report.registryLifecycle, {
+      instrumented: true,
+      discoveryCycles: 1,
+      transitions: 3,
+      promotions: 2,
+      demotions: 1,
+      byTransition: { 'discovery>task': 1, 'task>case': 1, 'case>task': 1 }
+    })
+    assert.equal(report.sources.lifecycleTransitions.rows, 4)
+    assert.equal(report.sources.checkpointLedger.rows, 2)
+    assert.equal(report.delivery.commitsPushed, 2)
+    assert.equal(report.delivery.withGateProvenance, 2)
+    assert.equal(report.delivery.gateProvenanceRate, 100)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('quarantine snapshots under repo-checkpoints are counted; a real tree is untouched', () => {
   const root = fixtureRoot()
   try {

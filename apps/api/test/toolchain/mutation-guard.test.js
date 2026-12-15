@@ -233,6 +233,22 @@ test('checkpointPassingDiff enforces fresh ACCEPT gate provenance; snapshotResto
     assert.equal(JSON.parse(lastLine).windowId, 'r1-w5')
     assert.equal(JSON.parse(lastLine).verdict, 'ACCEPT')
     assert.equal(JSON.parse(lastLine).gateSource, 'w4_sibling_stdout_accept')
+
+    // Generic checkpoint path: verdict artifact without an explicit gateSource
+    // falls back to the artifact's own source field (doc.source).
+    writeFileSync(join(dir, 'a.txt'), 'changed again\n')
+    const res2 = checkpointPassingDiff({
+      repoDir: dir,
+      files: ['a.txt'],
+      backupRoot: state,
+      ledgerPath: join(state, 'ledger.jsonl'),
+      push: false,
+      gate: { verdictPath: join(state, 'ok.json') }
+    })
+    assert.equal(res2.gate.gateSource, 'w4_sibling_stdout')
+    const lastLine2 = readFileSync(join(state, 'ledger.jsonl'), 'utf8').trim().split('\n').pop()
+    assert.equal(JSON.parse(lastLine2).gateSource, 'w4_sibling_stdout')
+    assert.equal(JSON.parse(lastLine2).verdictArtifactPath, join(state, 'ok.json'))
   } finally {
     rmSync(dir, { recursive: true, force: true })
     rmSync(state, { recursive: true, force: true })
