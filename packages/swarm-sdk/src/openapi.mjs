@@ -11,7 +11,7 @@ export function buildOpenApiSpec({ serverUrl = 'http://127.0.0.1:4100/api/swarm'
     openapi: '3.1.0',
     info: {
       title: 'Swarm API',
-      version: '0.1.0',
+      version: '0.2.0',
       description: 'Unified HTTP/JSON + SSE API for swarm-cli, swarm-tui, swarm-gui, cURL, and Node/Python SDKs.'
     },
     servers: [{ url: serverUrl }],
@@ -21,7 +21,6 @@ export function buildOpenApiSpec({ serverUrl = 'http://127.0.0.1:4100/api/swarm'
       '/status': { get: { operationId: 'getStatus', summary: 'Swarm registry, queue, cases, and kill-switch status', responses: jsonOk('Swarm status') } },
       '/worktrees': { get: { operationId: 'getWorktrees', summary: 'Live git worktrees across workspace repos and active swarm sessions/locks', responses: jsonOk('Worktrees and sessions snapshot') } },
       '/merge-readiness': { get: { operationId: 'getMergeReadiness', summary: 'Bounded merge readiness across feature and ready_to_publish branches', responses: jsonOk('Merge readiness snapshot') } },
-      '/wakeup': { get: { operationId: 'getWakeup', summary: 'Zero-LLM wakeup brief', responses: jsonOk('Wakeup brief') } },
       '/schedule': {
         get: {
           operationId: 'getSchedule',
@@ -51,8 +50,14 @@ export function buildOpenApiSpec({ serverUrl = 'http://127.0.0.1:4100/api/swarm'
       '/events': {
         get: {
           operationId: 'streamEvents',
-          summary: 'Server-Sent Events (SSE) stream for live relay, queue, and case updates',
-          responses: { 200: { description: 'SSE event stream', content: { 'text/event-stream': { schema: { type: 'string' } } } } }
+          summary: 'Bounded Server-Sent Events (SSE) stream for live swarm status/task/case updates (SWARM-NEXT-WISH-001)',
+          description: 'Event names: connected (per-client handshake), status, task, case, killSwitch, workflow.run; heartbeat is an SSE comment line. Frames carry monotonic id/event/data. Send Last-Event-ID to replay buffered events (ring buffer, default 200); a gap frame is sent when requested events were evicted. Client and frame-size caps apply.',
+          parameters: [{ name: 'Last-Event-ID', in: 'header', required: false, schema: { type: 'integer', minimum: 0 }, description: 'Replay buffered events with id greater than this value; invalid values are rejected' }],
+          responses: {
+            200: { description: 'SSE event stream', content: { 'text/event-stream': { schema: { type: 'string' } } } },
+            400: { description: 'Invalid Last-Event-ID', content: { 'application/json': { schema: envelopeRef } } },
+            503: { description: 'SSE client limit reached', content: { 'application/json': { schema: envelopeRef } } }
+          }
         }
       }
     },

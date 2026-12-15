@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, writeFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveEnv, ok, err } from './env.mjs'
 import { buildOpenApiSpec } from './openapi.mjs'
+import { createEventStream, parseLastEventId } from './events.mjs'
 import { listWorkflows, loadWorkflow, runWorkflow } from '../../../scripts/swarm-workflow.mjs'
 import { projectSchedule, gatherLiveWork } from '../../../scripts/swarm-schedule.mjs'
 import { collectWorktreesAndSessions } from './worktrees.mjs'
@@ -11,7 +12,7 @@ import { collectMergeReadiness } from './merge-readiness.mjs'
 const CORS_HEADERS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, POST, OPTIONS',
-  'access-control-allow-headers': 'content-type, accept'
+  'access-control-allow-headers': 'content-type, accept, last-event-id'
 }
 
 function sendJson(res, statusCode, payload) {
@@ -36,16 +37,134 @@ function readJsonBody(req) {
 }
 
 /**
+ * Normalize a status poll snapshot to minimal, sorted, bounded fields.
+ * Accepts board tasks ({id|taskId, status|state, priority}) and
+ * cases ({case_id|caseId|id, status|state}).
+ */
+export function summarizeSnapshot(raw = {}) {
+  const byString = (a, b) => String(a).localeCompare(String(b))
+  const tasks = (Array.isArray(raw.tasks) ? raw.tasks : [])
+    .map((t) => ({
+      taskId: String(t?.taskId ?? t?.id ?? ''),
+      state: String(t?.state ?? t?.status ?? 'unknown'),
+      priority: t?.priority ?? null
+    }))
+    .filter((t) => t.taskId)
+    .sort((a, b) => byString(a.taskId, b.taskId))
+    .slice(0, 100)
+  const cases = (Array.isArray(raw.cases) ? raw.cases : [])
+    .map((c) => ({
+      caseId: String(c?.caseId ?? c?.case_id ?? c?.id ?? ''),
+      state: String(c?.state ?? c?.status ?? 'unknown')
+    }))
+    .filter((c) => c.caseId)
+    .sort((a, b) => byString(a.caseId, b.caseId))
+    .slice(0, 50)
+  return { killSwitch: raw.killSwitch ?? null, tasks, cases }
+}
+
+export function snapshotDigest(snapshot) {
+  return JSON.stringify(snapshot)
+}
+
+/** Diff two summarized snapshots into bounded change lists. */
+export function diffSnapshots(prev, next, { maxTaskEvents = 20, maxCaseEvents = 20 } = {}) {
+  const prevTasks = new Map((prev?.tasks || []).map((t) => [t.taskId, t]))
+  const prevCases = new Map((prev?.cases || []).map((c) => [c.caseId, c]))
+  const taskChanges = []
+  for (const t of next.tasks) {
+    const before = prevTasks.get(t.taskId)
+    if (!before || before.state !== t.state || before.priority !== t.priority) {
+      taskChanges.push({ taskId: t.taskId, state: t.state, priority: t.priority, previousState: before?.state ?? null })
+    }
+  }
+  const caseChanges = []
+  for (const c of next.cases) {
+    const before = prevCases.get(c.caseId)
+    if (!before || before.state !== c.state) {
+      caseChanges.push({ caseId: c.caseId, state: c.state, previousState: before?.state ?? null })
+    }
+  }
+  return {
+    statusChanged: !prev || prev.killSwitch !== next.killSwitch
+      || prev.tasks.length !== next.tasks.length || prev.cases.length !== next.cases.length,
+    taskChanges,
+    caseChanges,
+    truncated: taskChanges.length > maxTaskEvents || caseChanges.length > maxCaseEvents
+  }
+}
+
+/**
  * Create a lightweight, zero-dependency HTTP+JSON+SSE server for swarm-api
  * (OpenCode-style server + thin clients/SDKs).
+ *
+ * SSE (SWARM-NEXT-WISH-001 Phase A): bounded ring buffer with monotonic ids,
+ * Last-Event-ID replay, heartbeat comments, client/frame caps, and a bounded
+ * status poll that emits `task`/`case` changes plus `status` only when the
+ * snapshot digest changes. No new mutation endpoints.
  */
-export function createSwarmServer({ env = process.env, basePath = '/api/swarm' } = {}) {
-  const sseClients = new Set()
-  const emitEvent = (event, data) => {
-    const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
-    for (const res of sseClients) {
-      try { res.write(frame) } catch { sseClients.delete(res) }
+export function createSwarmServer({
+  env = process.env,
+  basePath = '/api/swarm',
+  sseCapacity = 200,
+  sseMaxClients = 20,
+  sseMaxFrameBytes = 16384,
+  sseHeartbeatMs = 15000,
+  ssePollMs = 15000,
+  statusPoller = null
+} = {}) {
+  const eventStream = createEventStream({
+    capacity: sseCapacity,
+    maxClients: sseMaxClients,
+    maxFrameBytes: sseMaxFrameBytes,
+    heartbeatMs: sseHeartbeatMs
+  })
+  eventStream.startHeartbeat()
+  const emitEvent = (event, data) => eventStream.emit(event, data)
+
+  let pollTimer = null
+  let pollInFlight = false
+  let lastSnapshot = null
+  let lastDigestValue = null
+
+  async function collectSnapshot() {
+    if (statusPoller) return statusPoller({ env })
+    const { tasks, cases } = await gatherLiveWork({ env })
+    return { killSwitch: resolveEnv(env).killSwitch, tasks, cases }
+  }
+
+  async function pollStatusNow() {
+    if (pollInFlight) return { ok: false, reason: 'in_flight' }
+    pollInFlight = true
+    try {
+      const snapshot = summarizeSnapshot(await collectSnapshot())
+      const digest = snapshotDigest(snapshot)
+      if (digest === lastDigestValue) return { ok: true, changed: false }
+      const changes = diffSnapshots(lastSnapshot, snapshot)
+      const generatedAt = new Date().toISOString()
+      for (const change of changes.taskChanges.slice(0, 20)) emitEvent('task', { ...change, generatedAt })
+      for (const change of changes.caseChanges.slice(0, 20)) emitEvent('case', { ...change, generatedAt })
+      emitEvent('status', {
+        killSwitch: snapshot.killSwitch,
+        counts: { tasks: snapshot.tasks.length, cases: snapshot.cases.length },
+        taskChanges: changes.taskChanges.length,
+        caseChanges: changes.caseChanges.length,
+        truncated: changes.truncated,
+        generatedAt
+      })
+      lastSnapshot = snapshot
+      lastDigestValue = digest
+      return { ok: true, changed: true }
+    } catch (e) {
+      return { ok: false, reason: 'poll_error', error: e?.message || String(e) }
+    } finally {
+      pollInFlight = false
     }
+  }
+
+  if (ssePollMs > 0) {
+    pollTimer = setInterval(() => { void pollStatusNow() }, Math.floor(ssePollMs))
+    pollTimer.unref?.()
   }
 
   const server = createServer(async (req, res) => {
@@ -144,15 +263,29 @@ export function createSwarmServer({ env = process.env, basePath = '/api/swarm' }
       }
 
       if (method === 'GET' && pathname === '/events') {
+        const parsed = parseLastEventId(req.headers['last-event-id'])
+        if (!parsed.ok) {
+          return sendJson(res, 400, err('events', 'invalid_last_event_id', 'Last-Event-ID must be a non-negative integer', { recoverable: true }))
+        }
+        if (!eventStream.canAccept()) {
+          return sendJson(res, 503, err('events', 'max_clients', 'SSE client limit reached', { recoverable: true }))
+        }
         res.writeHead(200, {
           ...CORS_HEADERS,
           'content-type': 'text/event-stream; charset=utf-8',
           'cache-control': 'no-cache',
-          connection: 'keep-alive'
+          connection: 'keep-alive',
+          'x-swarm-sse-version': '1'
         })
-        res.write(`event: connected\ndata: ${JSON.stringify({ killSwitch: resolved.killSwitch })}\n\n`)
-        sseClients.add(res)
-        req.on('close', () => sseClients.delete(res))
+        res.flushHeaders?.()
+        const sub = eventStream.subscribe(res, parsed.value)
+        if (!sub.ok) {
+          try { res.end() } catch { /* client already gone */ }
+          return
+        }
+        const stats = eventStream.stats()
+        res.write(`event: connected\ndata: ${JSON.stringify({ killSwitch: resolved.killSwitch, streamVersion: 1, bufferSize: stats.buffered, lastEventId: stats.lastId })}\n\n`)
+        req.on('close', () => eventStream.unsubscribe(res))
         return
       }
 
@@ -162,5 +295,11 @@ export function createSwarmServer({ env = process.env, basePath = '/api/swarm' }
     }
   })
 
-  return { server, emitEvent }
+  server.on('close', () => {
+    if (pollTimer) clearInterval(pollTimer)
+    pollTimer = null
+    eventStream.stop()
+  })
+
+  return { server, emitEvent, eventStream, pollStatusNow }
 }
