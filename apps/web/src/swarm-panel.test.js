@@ -269,25 +269,23 @@ describe('swarm-panel dashboard enhancements', () => {
     handle.destroy()
   })
 
-  it('toggles color theme and persists preference', async () => {
-    localStorage.removeItem('swarm-workbench-theme')
+  it('locks to the single dark theme and dispatches global filter reset', async () => {
     const client = makeClient()
     const container = document.createElement('div')
     const handle = await mountSwarmPanel(container, { client })
 
-    expect(document.documentElement.dataset.theme).toBe('dark')
-    const themeBtn = container.querySelector('[data-action="theme-toggle"]')
-    expect(themeBtn).toBeTruthy()
-    expect(themeBtn.textContent).toBe('Light')
+    // Single dark theme (v2): no theme toggle, no dataset.theme flipping.
+    expect(container.querySelector('[data-action="theme-toggle"]')).toBeNull()
 
-    themeBtn.onclick()
-    expect(document.documentElement.dataset.theme).toBe('light')
-    expect(localStorage.getItem('swarm-workbench-theme')).toBe('light')
-    expect(themeBtn.textContent).toBe('Dark')
-
-    themeBtn.onclick()
-    expect(document.documentElement.dataset.theme).toBe('dark')
-    expect(localStorage.getItem('swarm-workbench-theme')).toBe('dark')
+    let resetSeen = false
+    const onReset = () => { resetSeen = true }
+    window.addEventListener('swarm:reset-filters', onReset)
+    const resetBtn = container.querySelector('[data-action="reset-filters"]')
+    expect(resetBtn).toBeTruthy()
+    expect(resetBtn.textContent).toBe('Reset filters')
+    resetBtn.onclick()
+    window.removeEventListener('swarm:reset-filters', onReset)
+    expect(resetSeen).toBe(true)
 
     handle.destroy()
   })

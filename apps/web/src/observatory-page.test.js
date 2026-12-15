@@ -39,6 +39,32 @@ describe('observatory page', () => {
     expect(legacyBadges[0].textContent).toBe('LEGACY')
   })
 
+  it('filters alerts by severity and pools by search/cooldown-only', async () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    await mountObservatoryPage(container, { fetchImpl: okFetch(fixture) })
+
+    const severity = container.querySelector('#obs-severity-filter')
+    severity.value = 'critical'
+    severity.dispatchEvent(new Event('change'))
+    expect(container.querySelector('#view-agents')?.textContent || container.textContent).toContain('No alerts match')
+    severity.value = 'warn'
+    severity.dispatchEvent(new Event('change'))
+    expect(container.textContent).toContain('Consecutive failures: 2')
+
+    const cooldownOnly = container.querySelector('#obs-cooldown-only')
+    cooldownOnly.checked = true
+    cooldownOnly.dispatchEvent(new Event('change'))
+    const rows = container.querySelectorAll('tbody tr')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].textContent).toContain('old-pool')
+
+    window.dispatchEvent(new CustomEvent('swarm:reset-filters'))
+    expect(cooldownOnly.checked).toBe(false)
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(2)
+    container.remove()
+  })
+
   it('renders an actionable error state when the collector fails', async () => {
     const container = document.createElement('div')
     const fetchImpl = vi.fn(async () => ({ ok: false, status: 500, json: async () => ({ error: { message: 'boom' } }) }))

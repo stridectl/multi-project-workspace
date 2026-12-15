@@ -356,6 +356,20 @@ describe('development board', () => {
     expect(observatory.hidden).toBe(true)
   })
 
+  it('filters the model roster by status and resets via the global reset event', async () => {
+    await vi.waitFor(() => {
+      expect(document.querySelectorAll('.model-item')).toHaveLength(4)
+    })
+    const statusFilter = document.querySelector('#model-status-filter')
+    statusFilter.value = 'batch'
+    statusFilter.dispatchEvent(new Event('change'))
+    expect(document.querySelectorAll('.model-item')).toHaveLength(1)
+
+    window.dispatchEvent(new CustomEvent('swarm:reset-filters'))
+    expect(statusFilter.value).toBe('')
+    expect(document.querySelectorAll('.model-item')).toHaveLength(4)
+  })
+
   it('lists all four registered models', async () => {
     await vi.waitFor(() => {
       expect(document.querySelectorAll('.model-item')).toHaveLength(4)

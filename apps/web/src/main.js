@@ -65,6 +65,14 @@ app.innerHTML = `
           </div>
           <span id="model-roster-status" class="satellite-status" aria-live="polite">Loading…</span>
         </div>
+        <div class="filter-bar">
+          <input id="model-search" type="search" placeholder="Search models…" aria-label="Search models">
+          <select id="model-status-filter" aria-label="Filter models by status">
+            <option value="">All</option>
+            <option value="live">live</option>
+            <option value="batch">batch</option>
+          </select>
+        </div>
         <ul id="model-roster" class="model-list"></ul>
       </section>
     </div>
@@ -84,7 +92,7 @@ app.innerHTML = `
           <span>Task</span>
           <input name="title" maxlength="200" placeholder="e.g. Add password reset endpoint" required>
         </label>
-        <label>
+        <label class="field-project">
           <span>Project</span>
           <input name="project" list="project-options" maxlength="80" value="workspace" required>
           <datalist id="project-options"></datalist>
@@ -120,7 +128,7 @@ app.innerHTML = `
         </label>
         <label class="field-wide">
           <span>Acceptance criteria <small>(optional)</small></span>
-          <textarea name="acceptance_criteria" maxlength="2000" rows="2" placeholder="What must be true for this task to be done?"></textarea>
+          <textarea name="acceptance_criteria" maxlength="2000" rows="3" placeholder="What must be true for this task to be done?"></textarea>
         </label>
         <details class="task-planning field-wide">
           <summary>Objectives, requirements &amp; context <small>(optional)</small></summary>
@@ -237,6 +245,9 @@ app.innerHTML = `
         <span id="file-count" class="task-count" aria-live="polite"></span>
       </div>
       <button id="scan-files" class="secondary-button" type="button">Scan user files</button>
+      <div class="filter-bar">
+        <input id="file-search" type="search" placeholder="Filter user files…" aria-label="Filter user files">
+      </div>
       <p id="file-status" class="task-status" role="status" aria-live="polite"></p>
       <ul id="file-list" class="file-list"></ul>
     </section>
@@ -293,6 +304,9 @@ const taskCount = document.querySelector('#task-count')
 const projectOptions = document.querySelector('#project-options')
 const draftTaskButton = document.querySelector('#draft-task')
 const draftModel = document.querySelector('#draft-model')
+const modelSearch = document.querySelector('#model-search')
+const modelStatusFilter = document.querySelector('#model-status-filter')
+const fileSearch = document.querySelector('#file-search')
 const modelRoster = document.querySelector('#model-roster')
 const modelRosterStatus = document.querySelector('#model-roster-status')
 const telemetryStatus = document.querySelector('#telemetry-status')
@@ -303,6 +317,7 @@ let telemetryInFlight = false
 let telemetryPollTimer = null
 const openTelemetryDiffKeys = new Set()
 let tasks = []
+let allModels = []
 let files = []
 let folders = []
 let draftController = null
@@ -611,12 +626,25 @@ refreshTelemetryButton.addEventListener('click', () => {
 
 window.addEventListener('beforeunload', stopTelemetryPolling)
 
+function applyModelFilter() {
+  const query = (modelSearch?.value || '').trim().toLowerCase()
+  const state = modelStatusFilter?.value || ''
+  const filtered = allModels.filter((model) => {
+    const modelState = model.state || model.execution
+    if (state && modelState !== state) return false
+    if (!query) return true
+    return [model.label, model.provider, model.notes, model.id].filter(Boolean).join(' ').toLowerCase().includes(query)
+  })
+  renderModelRoster(filtered)
+}
+
 async function loadModels() {
   void loadTelemetry()
   startTelemetryPolling()
   try {
     const models = await request('/api/models')
-    renderModelRoster(models)
+    allModels = models
+    applyModelFilter()
     populateDraftModels(models)
     modelRosterStatus.textContent = `${models.length} registered`
     modelRosterStatus.classList.remove('is-error')
@@ -625,6 +653,19 @@ async function loadModels() {
     modelRosterStatus.classList.add('is-error')
   }
 }
+
+modelSearch?.addEventListener('input', applyModelFilter)
+modelStatusFilter?.addEventListener('change', applyModelFilter)
+fileSearch?.addEventListener('input', () => renderFiles())
+
+// Global reset from the Swarm Control bar (swarm-panel.js dispatches this).
+window.addEventListener('swarm:reset-filters', () => {
+  if (modelSearch) modelSearch.value = ''
+  if (modelStatusFilter) modelStatusFilter.value = ''
+  if (fileSearch) fileSearch.value = ''
+  applyModelFilter()
+  renderFiles()
+})
 
 function addField(form, labelText, name, { value = '', type = 'text', options, wide = false } = {}, container = form) {
   const label = document.createElement('label')
@@ -990,44 +1031,54 @@ async function loadTasks() {
   }
 }
 
+function renderFiles() {
+  const query = (fileSearch?.value || '').trim().toLowerCase()
+  const visible = query
+    ? files.filter((file) => [file.path, file.objective].filter(Boolean).join(' ').toLowerCase().includes(query))
+    : files
+  fileList.replaceChildren()
+  fileCount.textContent = `${files.length} tracked`
+  if (visible.length === 0) {
+    const empty = document.createElement('li')
+    empty.className = 'empty-state'
+    empty.textContent = files.length === 0
+      ? 'No tracked user files yet. Run Scan user files.'
+      : 'No user files match the current filter.'
+    fileList.append(empty)
+    return
+  }
+  for (const file of visible) {
+    const item = document.createElement('li')
+    item.className = 'file-item'
+    item.dataset.fileId = file.id
+
+    const path = document.createElement('span')
+    path.className = 'file-path'
+    path.textContent = file.path
+    item.append(path)
+
+    const edit = document.createElement('button')
+    edit.type = 'button'
+    edit.className = 'secondary-button'
+    edit.dataset.action = 'edit-file'
+    edit.textContent = 'Edit'
+    item.append(edit)
+
+    if (file.objective) {
+      const objective = document.createElement('p')
+      objective.className = 'file-objective'
+      objective.textContent = file.objective
+      item.append(objective)
+    }
+
+    fileList.append(item)
+  }
+}
+
 async function loadFiles() {
   try {
     files = await request('/api/files')
-    fileList.replaceChildren()
-    fileCount.textContent = `${files.length} tracked`
-    if (files.length === 0) {
-      const empty = document.createElement('li')
-      empty.className = 'empty-state'
-      empty.textContent = 'No tracked user files yet. Run Scan user files.'
-      fileList.append(empty)
-      return
-    }
-    for (const file of files) {
-      const item = document.createElement('li')
-      item.className = 'file-item'
-      item.dataset.fileId = file.id
-
-      const path = document.createElement('span')
-      path.className = 'file-path'
-      path.textContent = file.path
-      item.append(path)
-
-      const edit = document.createElement('button')
-      edit.type = 'button'
-      edit.className = 'secondary-button'
-      edit.dataset.action = 'edit-file'
-      edit.textContent = 'Edit'
-      item.append(edit)
-
-      if (file.objective) {
-        const objective = document.createElement('p')
-        objective.className = 'file-objective'
-        objective.textContent = file.objective
-        item.append(objective)
-      }
-
-      fileList.append(item)
-    }
+    renderFiles()
   } catch (error) {
     fileStatus.textContent = `Could not load user files: ${error.message}`
     fileStatus.classList.add('is-error')

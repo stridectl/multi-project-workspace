@@ -39,10 +39,36 @@ describe('agents page', () => {
     expect(text).toContain('dispatchable')
     expect(text).toContain('63%')
     expect(text).toContain('LEGACY')
-    expect(text).toContain('Recent ticks (1)')
+    expect(text).toContain('Recent Ticks (1)')
     expect(text).toContain('Rings')
-    const rows = container.querySelectorAll('tbody tr')
-    expect(rows[0].textContent).toContain('gemini-api')
+    const cards = container.querySelectorAll('.pool-card')
+    expect(cards).toHaveLength(2)
+    expect(cards[0].textContent).toContain('gemini-api')
+  })
+
+  it('filters pools by search/state/Hide LEGACY and resets globally', async () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    await mountAgentsPage(container, { fetchImpl: okFetch(fixture) })
+
+    const search = container.querySelector('#pool-search')
+    search.value = 'old'
+    search.dispatchEvent(new Event('input'))
+    expect(container.querySelectorAll('.pool-card')).toHaveLength(1)
+    expect(container.querySelector('.pool-card').textContent).toContain('old-pool')
+
+    search.value = ''
+    search.dispatchEvent(new Event('input'))
+    const hideLegacy = container.querySelector('#pool-hide-legacy')
+    hideLegacy.checked = true
+    hideLegacy.dispatchEvent(new Event('change'))
+    expect(container.querySelectorAll('.pool-card')).toHaveLength(1)
+    expect(container.querySelector('.pool-card').textContent).toContain('gemini-api')
+
+    window.dispatchEvent(new CustomEvent('swarm:reset-filters'))
+    expect(hideLegacy.checked).toBe(false)
+    expect(container.querySelectorAll('.pool-card')).toHaveLength(2)
+    container.remove()
   })
 
   it('renders an actionable error state when co-cli is unreachable', async () => {

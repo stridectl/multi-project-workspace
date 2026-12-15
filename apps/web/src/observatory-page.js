@@ -1,6 +1,8 @@
-// Observatory page (#455): fleet observability aggregation from
+// Observatory page (#455/#456): fleet observability aggregation from
 // /api/swarm/dashboard/state (port of entry dashboard /api/state).
 // LEGACY pool badges stay visible per workspace dashboard invariant.
+// Filters: alert severity, pool search, cooldown-only; global reset via
+// 'swarm:reset-filters' (panel bar).
 
 function el(tag, className, text) {
   const node = document.createElement(tag)
@@ -73,33 +75,79 @@ export async function mountObservatoryPage(container, { fetchImpl = globalThis.f
   )
   body.append(kpis)
 
-  if (alerts.length > 0) {
-    const alertSection = el('div', 'page-section')
-    alertSection.append(el('h3', null, 'Alerts'))
-    const list = el('ul', 'model-list')
-    for (const a of alerts) {
+  // --- Alert severity filter ---
+  const severity = el('select')
+  severity.id = 'obs-severity-filter'
+  severity.setAttribute('aria-label', 'Filter alerts by severity')
+  for (const [value, label] of [['', 'All severities'], ['critical', 'critical'], ['warn', 'warn'], ['info', 'info']]) {
+    const option = el('option', null, label)
+    option.value = value
+    severity.append(option)
+  }
+  const alertSection = el('div', 'page-section')
+  alertSection.append(el('h3', null, 'Alerts'))
+  const alertFilterBar = el('div', 'filter-bar')
+  alertFilterBar.append(severity)
+  const alertList = el('ul', 'model-list')
+  const alertEmpty = el('p', 'empty-state', 'No alerts match the current filters.')
+  alertEmpty.hidden = true
+  alertSection.append(alertFilterBar, alertList, alertEmpty)
+
+  function renderAlerts() {
+    const level = severity.value
+    const visible = alerts.filter((a) => !level || a.level === level)
+    alertList.replaceChildren()
+    for (const a of visible) {
       const item = el('li', 'model-item')
       const kind = a.level === 'critical' ? 'error' : a.level === 'warn' ? 'warn' : 'dim'
       item.append(badge(a.level || 'info', kind), el('span', null, a.text || ''))
-      list.append(item)
+      alertList.append(item)
     }
-    alertSection.append(list)
-    body.append(alertSection)
+    alertEmpty.hidden = visible.length > 0
+    alertSection.hidden = alerts.length === 0
   }
+  severity.addEventListener('change', renderAlerts)
 
-  if (pools.length > 0) {
-    const poolSection = el('div', 'page-section')
-    poolSection.append(el('h3', null, `Pools (${pools.length})`))
-    const wrap = el('div', 'table-wrap')
-    const table = el('table', 'data-table')
-    const thead = el('thead')
-    const headRow = el('tr')
-    for (const label of ['Pool', 'Outcomes ok/fail/timeout', 'Quota remaining', 'Cooldowns', 'Updated']) {
-      headRow.append(el('th', null, label))
-    }
-    thead.append(headRow)
-    const tbody = el('tbody')
-    for (const pool of pools) {
+  // --- Pool search + cooldown-only filter ---
+  const poolSearch = el('input')
+  poolSearch.type = 'search'
+  poolSearch.id = 'obs-pool-search'
+  poolSearch.placeholder = 'Search pools…'
+  poolSearch.setAttribute('aria-label', 'Search pools')
+  const cooldownOnly = el('input')
+  cooldownOnly.type = 'checkbox'
+  cooldownOnly.id = 'obs-cooldown-only'
+  const cooldownLabel = el('label', 'checkbox-field', 'Cooldown only')
+  cooldownLabel.prepend(cooldownOnly)
+  const poolFilterBar = el('div', 'filter-bar')
+  poolFilterBar.append(poolSearch, cooldownLabel)
+
+  const poolSection = el('div', 'page-section')
+  poolSection.append(el('h3', null, `Pools (${pools.length})`))
+  const poolWrap = el('div', 'table-wrap')
+  const table = el('table', 'data-table')
+  const thead = el('thead')
+  const headRow = el('tr')
+  for (const label of ['Pool', 'Outcomes ok/fail/timeout', 'Quota remaining', 'Cooldowns', 'Updated']) {
+    headRow.append(el('th', null, label))
+  }
+  thead.append(headRow)
+  const tbody = el('tbody')
+  const poolEmpty = el('p', 'empty-state', 'No pools match the current filters.')
+  poolEmpty.hidden = true
+  table.append(thead, tbody)
+  poolWrap.append(table)
+  poolSection.append(poolFilterBar, poolWrap, poolEmpty)
+
+  function renderPools() {
+    const query = poolSearch.value.trim().toLowerCase()
+    const visible = pools.filter((pool) => {
+      if (cooldownOnly.checked && (pool.cooldowns || []).length === 0) return false
+      if (!query) return true
+      return String(pool.pool || '').toLowerCase().includes(query)
+    })
+    tbody.replaceChildren()
+    for (const pool of visible) {
       const row = el('tr')
       const nameCell = el('td', 'mono', pool.pool || '—')
       if (pool.legacy === true) nameCell.append(' ', badge('LEGACY', 'legacy'))
@@ -111,11 +159,13 @@ export async function mountObservatoryPage(container, { fetchImpl = globalThis.f
       row.append(el('td', 'mono', pool.updatedAt || '—'))
       tbody.append(row)
     }
-    table.append(thead, tbody)
-    wrap.append(table)
-    poolSection.append(wrap)
-    body.append(poolSection)
+    poolEmpty.hidden = visible.length > 0
   }
+  poolSearch.addEventListener('input', renderPools)
+  cooldownOnly.addEventListener('change', renderPools)
+
+  if (alerts.length > 0) body.append(alertSection)
+  if (pools.length > 0) body.append(poolSection)
 
   const registryEntries = Object.entries(registries)
   if (registryEntries.length > 0) {
@@ -130,4 +180,16 @@ export async function mountObservatoryPage(container, { fetchImpl = globalThis.f
     regSection.append(list)
     body.append(regSection)
   }
+
+  window.addEventListener('swarm:reset-filters', () => {
+    if (!container.isConnected) return
+    severity.value = ''
+    poolSearch.value = ''
+    cooldownOnly.checked = false
+    renderAlerts()
+    renderPools()
+  })
+
+  renderAlerts()
+  renderPools()
 }
