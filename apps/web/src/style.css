@@ -1103,3 +1103,136 @@ button:hover {
   margin-top: 6px;
   font-size: 0.8rem;
 }
+
+/* Multi-page nav + Agents/Observatory pages (#455). */
+.page-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.page-nav [data-page] {
+  justify-self: auto;
+  background: transparent;
+  border: 1px solid var(--wb-border-strong);
+  color: var(--wb-text-2);
+}
+
+.page-nav [data-page].is-selected {
+  background: var(--wb-btn-bg);
+  border-color: transparent;
+  color: #fff;
+}
+
+.page-title {
+  margin: 4px 0 8px;
+  color: var(--wb-heading);
+}
+
+.page-section {
+  margin-top: 24px;
+}
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.kpi-card {
+  background: var(--wb-surface-2);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: var(--wb-radius-lg);
+  padding: 14px;
+  min-width: 0;
+}
+
+.kpi-label {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--wb-text-3);
+}
+
+.kpi-value {
+  font-family: var(--wb-font-headings);
+  font-size: 1.25rem;
+  color: var(--wb-heading);
+  overflow-wrap: anywhere;
+}
+
+.kpi-sub {
+  color: var(--wb-text-3);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.data-table th {
+  text-align: left;
+  color: var(--wb-text-3);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 8px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.25);
+  white-space: nowrap;
+}
+
+.data-table td {
+  padding: 8px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.15);
+  color: var(--wb-text-2);
+  vertical-align: top;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--wb-radius-full);
+  padding: 2px 8px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+}
+
+.badge-ok {
+  color: var(--wb-success-text);
+  background: rgba(34, 197, 94, 0.12);
+}
+
+.badge-warn {
+  color: var(--wb-warning-text);
+  background: rgba(250, 204, 21, 0.12);
+}
+
+.badge-error {
+  color: var(--wb-error-text);
+  background: rgba(248, 113, 113, 0.12);
+}
+
+.badge-dim {
+  color: var(--wb-text-3);
+  background: transparent;
+}
+
+/* LEGACY pool drift must stay visible (workspace invariant). */
+.badge-legacy {
+  background: var(--wb-warning-text);
+  border-color: transparent;
+  color: #fff;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}

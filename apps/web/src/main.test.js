@@ -329,6 +329,33 @@ describe('development board', () => {
     expect(foldersPanel.hidden).toBe(true)
   })
 
+  it('switches multi-page views via the page nav', async () => {
+    const workbench = document.querySelector('#view-workbench')
+    const agents = document.querySelector('#view-agents')
+    const observatory = document.querySelector('#view-observatory')
+    expect(workbench.hidden).toBe(false)
+    expect(agents.hidden).toBe(true)
+
+    document.querySelector('[data-page="agents"]').click()
+    expect(agents.hidden).toBe(false)
+    expect(workbench.hidden).toBe(true)
+    expect(document.querySelector('[data-page="agents"]').getAttribute('aria-current')).toBe('page')
+    await vi.waitFor(() => {
+      expect(agents.textContent).toContain('Agents')
+    })
+
+    document.querySelector('[data-page="observatory"]').click()
+    expect(observatory.hidden).toBe(false)
+    expect(agents.hidden).toBe(true)
+    await vi.waitFor(() => {
+      expect(observatory.textContent).toContain('Observatory')
+    })
+
+    document.querySelector('[data-page="workbench"]').click()
+    expect(workbench.hidden).toBe(false)
+    expect(observatory.hidden).toBe(true)
+  })
+
   it('lists all four registered models', async () => {
     await vi.waitFor(() => {
       expect(document.querySelectorAll('.model-item')).toHaveLength(4)

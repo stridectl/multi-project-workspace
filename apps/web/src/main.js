@@ -15,6 +15,8 @@ import {
   taskTypes,
   waitForRetry
 } from './lib.js'
+import { mountAgentsPage } from './agents-page.js'
+import { mountObservatoryPage } from './observatory-page.js'
 
 const app = document.querySelector('#app')
 
@@ -24,6 +26,13 @@ app.innerHTML = `
     <h1>${workspaceSummary.title}</h1>
     <p class="lead">A lightweight board for planning and tracking development work.</p>
 
+    <nav class="page-nav" aria-label="Pages">
+      <button type="button" data-page="workbench" aria-current="page" class="is-selected">Workbench</button>
+      <button type="button" data-page="agents" aria-current="false">Agents</button>
+      <button type="button" data-page="observatory" aria-current="false">Observatory</button>
+    </nav>
+
+    <div id="view-workbench">
     <div class="hero-band">
       <section class="telemetry-section" aria-labelledby="telemetry-heading">
         <div class="section-heading">
@@ -262,6 +271,9 @@ app.innerHTML = `
     </section>
     </aside>
     </div>
+    </div>
+    <div id="view-agents" hidden></div>
+    <div id="view-observatory" hidden></div>
   </main>
 `
 
@@ -307,6 +319,40 @@ function selectInspectorTab(name) {
   })
 }
 inspectorTabs.forEach((tab) => tab.addEventListener('click', () => selectInspectorTab(tab.dataset.tab)))
+
+// Multi-page views (#455): Workbench | Agents (co-cli proxy) | Observatory.
+const pageButtons = document.querySelectorAll('[data-page]')
+const viewWorkbench = document.querySelector('#view-workbench')
+const viewAgents = document.querySelector('#view-agents')
+const viewObservatory = document.querySelector('#view-observatory')
+const mountedPages = new Set()
+function selectPage(name, { push = true } = {}) {
+  const page = ['workbench', 'agents', 'observatory'].includes(name) ? name : 'workbench'
+  pageButtons.forEach((button) => {
+    const on = button.dataset.page === page
+    button.classList.toggle('is-selected', on)
+    if (on) button.setAttribute('aria-current', 'page')
+    else button.removeAttribute('aria-current')
+  })
+  viewWorkbench.hidden = page !== 'workbench'
+  viewAgents.hidden = page !== 'agents'
+  viewObservatory.hidden = page !== 'observatory'
+  if (push) {
+    const path = page === 'workbench' ? '/' : `/${page}`
+    if (window.location.pathname !== path) window.history.pushState(null, '', path)
+  }
+  if (page === 'agents' && !mountedPages.has('agents')) {
+    mountedPages.add('agents')
+    mountAgentsPage(viewAgents)
+  }
+  if (page === 'observatory' && !mountedPages.has('observatory')) {
+    mountedPages.add('observatory')
+    mountObservatoryPage(viewObservatory)
+  }
+}
+pageButtons.forEach((button) => button.addEventListener('click', () => selectPage(button.dataset.page)))
+window.addEventListener('popstate', () => selectPage(window.location.pathname.replace(/^\//, '') || 'workbench', { push: false }))
+selectPage(window.location.pathname.replace(/^\//, '') || 'workbench', { push: false })
 
 async function request(path, options) {
   const response = await fetch(path, options)
