@@ -18,6 +18,7 @@ import {
 import { mountAgentsPage } from './agents-page.js'
 import { mountObservatoryPage } from './observatory-page.js'
 import { mountSecretsPage } from './secrets-page.js'
+import { mountLogsPage } from './logs-page.js'
 
 const app = document.querySelector('#app')
 
@@ -32,6 +33,7 @@ app.innerHTML = `
       <button type="button" data-page="agents" aria-current="false">Agents</button>
       <button type="button" data-page="observatory" aria-current="false">Observatory</button>
       <button type="button" data-page="secrets" aria-current="false">Secrets</button>
+      <button type="button" data-page="logs" aria-current="false">Logs</button>
     </nav>
 
     <div id="view-workbench">
@@ -288,6 +290,7 @@ app.innerHTML = `
     <div id="view-agents" hidden></div>
     <div id="view-observatory" hidden></div>
     <div id="view-secrets" hidden></div>
+    <div id="view-logs" hidden></div>
 
     <div id="task-detail-drawer" class="task-drawer" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-task-title">
       <div id="drawer-backdrop" class="drawer-backdrop"></div>
@@ -362,9 +365,10 @@ const viewWorkbench = document.querySelector('#view-workbench')
 const viewAgents = document.querySelector('#view-agents')
 const viewObservatory = document.querySelector('#view-observatory')
 const viewSecrets = document.querySelector('#view-secrets')
+const viewLogs = document.querySelector('#view-logs')
 const mountedPages = new Set()
 function selectPage(name, { push = true } = {}) {
-  const page = ['workbench', 'agents', 'observatory', 'secrets'].includes(name) ? name : 'workbench'
+  const page = ['workbench', 'agents', 'observatory', 'secrets', 'logs'].includes(name) ? name : 'workbench'
   pageButtons.forEach((button) => {
     const on = button.dataset.page === page
     button.classList.toggle('is-selected', on)
@@ -375,6 +379,7 @@ function selectPage(name, { push = true } = {}) {
   viewAgents.hidden = page !== 'agents'
   viewObservatory.hidden = page !== 'observatory'
   viewSecrets.hidden = page !== 'secrets'
+  viewLogs.hidden = page !== 'logs'
   if (push) {
     const path = page === 'workbench' ? '/' : `/${page}`
     if (window.location.pathname !== path) window.history.pushState(null, '', path)
@@ -390,6 +395,10 @@ function selectPage(name, { push = true } = {}) {
   if (page === 'secrets' && !mountedPages.has('secrets')) {
     mountedPages.add('secrets')
     mountSecretsPage(viewSecrets)
+  }
+  if (page === 'logs' && !mountedPages.has('logs')) {
+    mountedPages.add('logs')
+    mountLogsPage(viewLogs)
   }
 }
 pageButtons.forEach((button) => button.addEventListener('click', () => selectPage(button.dataset.page)))
