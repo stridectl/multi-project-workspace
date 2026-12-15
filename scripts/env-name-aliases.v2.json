@@ -66,13 +66,13 @@
     "gemini-api": [],
     "github-copilot": [],
     "vercel-fx": [],
-    "kaggle-remote": [
+    "remote-gpu": [
+      "colab-remote",
+      "kaggle-remote",
+      "colab",
       "kaggle",
       "kaggle-ai-models",
       "kaggle-tpu"
-    ],
-    "colab-remote": [
-      "colab"
     ],
     "openrouter-direct": [],
     "groq-direct": [],
