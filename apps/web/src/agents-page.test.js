@@ -14,9 +14,9 @@ const fixture = {
         availability_reason: 'runner_ready'
       },
       {
-        pool: 'old-pool', tier: 'T2', available: false, dispatchable: false,
+        pool: 'vercel-aider', tier: 'T2', available: false, dispatchable: false,
         reliability: 0.4, remaining_ratio: 0.1, burn_deficit: 1.2,
-        effective_perf_per_quota: 3, reset_in_hours: 9, used_5h: 99, legacy: true
+        effective_perf_per_quota: 3, reset_in_hours: 9, used_5h: 99, legacy: true, aliases: ['aider']
       }
     ]
   },
@@ -39,6 +39,7 @@ describe('agents page', () => {
     expect(text).toContain('dispatchable')
     expect(text).toContain('63%')
     expect(text).toContain('LEGACY')
+    expect(text).toContain('alias aider')
     expect(text).toContain('Recent Ticks (1)')
     expect(text).toContain('Rings')
     const cards = container.querySelectorAll('.pool-card')
@@ -52,10 +53,10 @@ describe('agents page', () => {
     await mountAgentsPage(container, { fetchImpl: okFetch(fixture) })
 
     const search = container.querySelector('#pool-search')
-    search.value = 'old'
+    search.value = 'vercel'
     search.dispatchEvent(new Event('input'))
     expect(container.querySelectorAll('.pool-card')).toHaveLength(1)
-    expect(container.querySelector('.pool-card').textContent).toContain('old-pool')
+    expect(container.querySelector('.pool-card').textContent).toContain('vercel-aider')
 
     search.value = ''
     search.dispatchEvent(new Event('input'))

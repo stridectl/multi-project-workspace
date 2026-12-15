@@ -102,6 +102,44 @@ test('proxies /api/* to apps/api and /satellite/* (prefix stripped) to satellite
   }
 })
 
+test('co-cli agents/status is canonicalized at the gateway (aider ≡ vercel-aider, #462)', async () => {
+  const upstream = createServer((req, res) => {
+    const payload = JSON.stringify({
+      pools: {
+        kill_switch_active: false,
+        pools: [
+          { pool: 'aider', tier: 'T1-daily', available: true, dispatchable: true, reliability: 1, remaining_ratio: 1, burn_deficit: 0.87, used_5h: 0, reset_in_hours: 3.11 },
+          { pool: 'vercel-aider', tier: 'T1-daily', available: true, dispatchable: true, reliability: 1, remaining_ratio: 0.9, burn_deficit: 0.5, used_5h: 23, reset_in_hours: 2.5 }
+        ]
+      },
+      recent_ticks: [],
+      rings: []
+    })
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(payload)
+  })
+  const upstreamPort = await listen(upstream)
+  const stateRoot = mkdtempSync(join(tmpdir(), 'swarm-proxy-canon-'))
+  const { server } = createSwarmServer({
+    env: { ...process.env, SWARM_STATE_DIR: stateRoot },
+    ssePollMs: 0,
+    coCliProxyTarget: `http://127.0.0.1:${upstreamPort}`
+  })
+  await listen(server)
+  const base = `http://127.0.0.1:${server.address().port}`
+  try {
+    const body = await (await fetch(`${base}/co-cli/api/agents/status`)).json()
+    assert.equal(body.pools.pools.length, 1)
+    assert.equal(body.pools.pools[0].pool, 'vercel-aider')
+    assert.deepEqual(body.pools.pools[0].aliases, ['aider'])
+    assert.equal(body.pools.pools[0].used_5h, 23)
+  } finally {
+    await close(server)
+    await close(upstream)
+    rmSync(stateRoot, { recursive: true, force: true })
+  }
+})
+
 test('upstream unavailable degrades to 502 proxy_upstream_unavailable (main.js-shaped error)', async () => {
   const stateRoot = mkdtempSync(join(tmpdir(), 'swarm-proxy-down-'))
   const { server } = createSwarmServer({

@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { collectDashboardState } from '../src/dashboardState.mjs'
+import { canonicalizeAgentPools, collectDashboardState } from '../src/dashboardState.mjs'
 import { createSwarmServer } from '../src/server.mjs'
 
 const CONTRACT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'scripts', 'env-name-aliases.v2.json')
@@ -97,4 +97,22 @@ test('server exposes observatory aggregation at /api/swarm/dashboard/state', asy
     await new Promise((resolve) => server.close(resolve))
     rmSync(fx.root, { recursive: true, force: true })
   }
+})
+
+test('canonicalizeAgentPools merges aider into vercel-aider (#462)', () => {
+  const aliasMap = new Map([['aider', 'vercel-aider'], ['vercel', 'vercel-aider']])
+  const merged = canonicalizeAgentPools([
+    { pool: 'aider', tier: 'T1-daily', available: true, dispatchable: true, reliability: 1, remaining_ratio: 1, burn_deficit: 0.87, used_5h: 0, reset_in_hours: 3.11 },
+    { pool: 'vercel-aider', tier: 'T1-daily', available: true, dispatchable: true, reliability: 1, remaining_ratio: 0.9, burn_deficit: 0.5, used_5h: 23, reset_in_hours: 2.5 },
+    { pool: 'gemini-api', tier: 'T1-daily', available: true, dispatchable: true, used_5h: 4 }
+  ], aliasMap)
+  assert.equal(merged.length, 2)
+  const aider = merged.find((p) => p.pool === 'vercel-aider')
+  assert.deepEqual(aider.aliases, ['aider'])
+  assert.equal(aider.used_5h, 23)
+  assert.equal(aider.remaining_ratio, 0.9)
+  assert.equal(aider.burn_deficit, 0.87)
+  assert.equal(aider.reset_in_hours, 2.5)
+  assert.equal(aider.dispatchable, true)
+  assert.ok(merged.some((p) => p.pool === 'gemini-api' && !p.aliases))
 })

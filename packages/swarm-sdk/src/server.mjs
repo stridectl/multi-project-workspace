@@ -16,7 +16,7 @@ import {
   collectQueueActive,
   collectTimerInfo
 } from './swarmLive.mjs'
-import { collectDashboardState } from './dashboardState.mjs'
+import { canonicalizeAgentPools, collectDashboardState, loadPoolContract } from './dashboardState.mjs'
 import { importEnvFile, listEnvFiles, readEnvFile } from './envFiles.mjs'
 import { collectJournalLog, collectTickLog, JOURNAL_UNITS } from './logs.mjs'
 import { runPreflight } from '../../../scripts/swarm-preflight.mjs'
@@ -507,6 +507,10 @@ export function createSwarmServer({
         }
         if (proxyTarget) {
           const target = new URL(proxyTarget)
+          // Agents status (#462): canonicalize co-cli pool duplicates
+          // (aider ≡ vercel-aider per env-name-aliases contract) at the
+          // gateway so the Agents page shows one card per canonical pool.
+          const transformAgents = proxyTarget === coCliProxyTarget && upstreamPath.startsWith('/api/agents/status')
           const upstream = httpRequest({
             hostname: target.hostname,
             port: target.port,
@@ -514,6 +518,25 @@ export function createSwarmServer({
             method,
             headers: { ...req.headers, host: target.host }
           }, (upRes) => {
+            if (transformAgents) {
+              const chunks = []
+              upRes.on('data', (c) => chunks.push(c))
+              upRes.on('end', () => {
+                const raw = Buffer.concat(chunks).toString('utf8')
+                try {
+                  const data = JSON.parse(raw)
+                  if (Array.isArray(data?.pools?.pools)) {
+                    const { aliasMap } = loadPoolContract(env, resolved)
+                    data.pools.pools = canonicalizeAgentPools(data.pools.pools, aliasMap)
+                  }
+                  sendJson(res, upRes.statusCode || 200, data)
+                } catch {
+                  res.writeHead(upRes.statusCode || 502, { ...CORS_HEADERS, 'content-type': upRes.headers['content-type'] || 'application/json; charset=utf-8' })
+                  res.end(raw)
+                }
+              })
+              return
+            }
             const headers = { ...CORS_HEADERS, 'content-type': upRes.headers['content-type'] || 'application/json; charset=utf-8' }
             if (upRes.headers['cache-control']) headers['cache-control'] = upRes.headers['cache-control']
             res.writeHead(upRes.statusCode || 502, headers)

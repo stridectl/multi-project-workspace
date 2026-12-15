@@ -55,7 +55,7 @@ function listJson(dir) {
   }
 }
 
-function loadPoolContract(env, resolved) {
+export function loadPoolContract(env, resolved) {
   const contractFile = env.SWARM_ENV_CONTRACT_FILE || join(resolved.MPW_DIR, 'scripts', 'env-name-aliases.v2.json')
   const doc = readJson(contractFile)
   const aliasMap = new Map()
@@ -278,6 +278,39 @@ function collectRegistries(activeBase) {
     } catch {
       out[name] = 0
     }
+  }
+  return out
+}
+
+/**
+ * Canonicalize externally-emitted pool lists (co-cli agents/status) using
+ * the same single-source alias contract as the Observatory collector:
+ * alias entries (e.g. `aider`) merge into their canonical pool
+ * (`vercel-aider`) instead of surfacing as duplicate cards (#462).
+ */
+export function canonicalizeAgentPools(pools, aliasMap) {
+  const groups = new Map()
+  for (const pool of pools || []) {
+    const canonical = aliasMap?.get(pool.pool) || pool.pool
+    if (!groups.has(canonical)) groups.set(canonical, [])
+    groups.get(canonical).push(pool)
+  }
+  const out = []
+  for (const [canonical, group] of groups) {
+    const primary = group.find((p) => p.pool === canonical) || group[0]
+    const merged = { ...primary, pool: canonical }
+    const aliases = group.map((p) => p.pool).filter((name, i, arr) => name !== canonical && arr.indexOf(name) === i)
+    if (aliases.length > 0) merged.aliases = aliases
+    if (group.length > 1) {
+      merged.used_5h = group.reduce((sum, p) => sum + (typeof p.used_5h === 'number' ? p.used_5h : 0), 0)
+      merged.remaining_ratio = Math.min(...group.map((p) => (typeof p.remaining_ratio === 'number' ? p.remaining_ratio : 1)))
+      merged.burn_deficit = Math.max(...group.map((p) => (typeof p.burn_deficit === 'number' ? p.burn_deficit : 0)))
+      merged.dispatchable = group.some((p) => p.dispatchable === true)
+      merged.available = group.some((p) => p.available === true)
+      const resets = group.map((p) => p.reset_in_hours).filter((n) => typeof n === 'number')
+      if (resets.length > 0) merged.reset_in_hours = Math.min(...resets)
+    }
+    out.push(merged)
   }
   return out
 }

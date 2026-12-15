@@ -108,6 +108,9 @@ export async function mountAgentsPage(container, { fetchImpl = globalThis.fetch 
       const head = el('div', 'pool-card-head')
       const title = el('strong', null, pool.pool || '—')
       if (pool.legacy === true) title.append(' ', badge('LEGACY', 'legacy'))
+      if (Array.isArray(pool.aliases) && pool.aliases.length > 0) {
+        title.append(' ', badge(`alias ${pool.aliases.join(', ')}`, 'dim'))
+      }
       head.append(title)
       if (pool.dispatchable === true) head.append(badge('dispatchable', 'ok'))
       else if (pool.available === true) head.append(badge('available', 'warn'))
