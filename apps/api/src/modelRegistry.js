@@ -293,6 +293,8 @@ export function agyQuotaPoolForScope(scope) {
  * the model into a faster live endpoint instead; the CLI backend is skipped.
  */
 export const EXTERNAL_MODEL_DEFINITIONS = Object.freeze([
+  // Archived-not-deleted remote pair (#471, llama pattern #469): retained for
+  // explicit selection; autoSelect stays explicit env/URL opt-in only.
   {
     id: 'colab-3b',
     label: 'Qwen2.5-Coder 3B (Colab)',

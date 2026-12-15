@@ -72,7 +72,8 @@
       "kaggle-tpu"
     ],
     "colab-remote": [
-      "colab"
+      "colab",
+      "remote-gpu"
     ],
     "openrouter-direct": [],
     "groq-direct": [],
