@@ -53,7 +53,7 @@ test('#241 Layer 2: uses local llama.cpp when available, falls back to remote GP
     callLocalLlama: async () => { throw new Error('llama_offline') },
     callRemoteFallback: async () => ({ intent: 'Wire codex-exec pool', constraints: ['read-only'] })
   })
-  assert.equal(remoteFallback.layer, 'remote-gpu-fallback')
+  assert.equal(remoteFallback.layer, 'remote-fallback')
   assert.equal(remoteFallback.fallbackUsed, true)
   assert.equal(remoteFallback.intent, 'Wire codex-exec pool')
 

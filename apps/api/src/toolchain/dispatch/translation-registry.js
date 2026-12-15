@@ -209,7 +209,7 @@ export async function translatePrompt(prompt, {
   const localRes = await tryNormalizer(callLocalLlama, 'local-llama')
   if (localRes) return localRes
 
-  const remoteRes = await tryNormalizer(callRemoteFallback, 'remote-gpu-fallback')
+  const remoteRes = await tryNormalizer(callRemoteFallback, 'remote-fallback')
   if (remoteRes) return remoteRes
 
   return { ...base, fallbackUsed: true }

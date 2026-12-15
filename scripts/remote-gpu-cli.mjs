@@ -51,12 +51,12 @@ export function evaluateRemoteGpuTrigger({
   minPromptTokens = 1500,
   force = false
 } = {}) {
-  if (force) return { trigger: true, reason: 'explicit_force', recommendTier: 'T4-remote-gpu' }
+  if (force) return { trigger: true, reason: 'explicit_force', recommendTier: 'T4-remote' }
   if (Number(queuedTasks) >= Number(minBatchTasks)) {
-    return { trigger: true, reason: 'batch_threshold_met', recommendTier: 'T4-remote-gpu' }
+    return { trigger: true, reason: 'batch_threshold_met', recommendTier: 'T4-remote' }
   }
   if (Number(promptTokens) >= Number(minPromptTokens)) {
-    return { trigger: true, reason: 'large_prompt_threshold_met', recommendTier: 'T4-remote-gpu' }
+    return { trigger: true, reason: 'large_prompt_threshold_met', recommendTier: 'T4-remote' }
   }
   return {
     trigger: false,

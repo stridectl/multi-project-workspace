@@ -116,7 +116,7 @@ describe('evaluateRemoteGpuTrigger', () => {
   })
   test('force overrides everything', () => {
     assert.deepEqual(evaluateRemoteGpuTrigger({ force: true }),
-      { trigger: true, reason: 'explicit_force', recommendTier: 'T4-remote-gpu' })
+      { trigger: true, reason: 'explicit_force', recommendTier: 'T4-remote' })
   })
   test('batch threshold: exact boundary triggers, below does not', () => {
     assert.equal(evaluateRemoteGpuTrigger({ queuedTasks: 3 }).reason, 'batch_threshold_met')

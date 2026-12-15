@@ -61,7 +61,7 @@ test('translatePrompt end-to-end: local GGUF wins, graphn fallback on local fail
     callLocalLlama: buildLocalLlamaCaller({ run: () => { throw new Error('llama_offline') } }),
     callRemoteFallback: buildGraphnFallbackCaller({ run: () => '{"intent":"graphn won"}' })
   })
-  assert.equal(remote.layer, 'remote-gpu-fallback')
+  assert.equal(remote.layer, 'remote-fallback')
   assert.equal(remote.intent, 'graphn won')
   assert.equal(remote.fallbackUsed, true)
 
