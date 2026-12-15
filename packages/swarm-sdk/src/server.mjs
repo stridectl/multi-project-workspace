@@ -19,6 +19,7 @@ import {
 import { collectDashboardState } from './dashboardState.mjs'
 import { importEnvFile, listEnvFiles, readEnvFile } from './envFiles.mjs'
 import { collectJournalLog, collectTickLog, JOURNAL_UNITS } from './logs.mjs'
+import { runPreflight } from '../../../scripts/swarm-preflight.mjs'
 
 const CORS_HEADERS = {
   'access-control-allow-origin': '*',
@@ -175,7 +176,8 @@ export function createSwarmServer({
   webDistDir = null,
   apiProxyTarget = 'http://127.0.0.1:3001',
   satelliteProxyTarget = 'http://127.0.0.1:3002',
-  coCliProxyTarget = 'http://127.0.0.1:4097'
+  coCliProxyTarget = 'http://127.0.0.1:4097',
+  preflightRunner = null
 } = {}) {
   const eventStream = createEventStream({
     capacity: sseCapacity,
@@ -290,6 +292,21 @@ export function createSwarmServer({
       if (method === 'GET' && pathname === '/dashboard/state') {
         const snapshot = await collectDashboardState({ env })
         return sendJson(res, 200, ok('dashboardState', snapshot))
+      }
+
+      if (method === 'POST' && pathname === '/preflight') {
+        const body = await readJsonBody(req)
+        const query = typeof body.query === 'string' ? body.query.trim() : ''
+        if (!query || query.length > 500) {
+          return sendJson(res, 400, err('preflight', 'invalid_query', 'query must be a non-empty string up to 500 chars'))
+        }
+        try {
+          const runner = preflightRunner || runPreflight
+          const report = runner(query, { rootDir: resolved.SWARM_WORKSPACE_ROOT })
+          return sendJson(res, 200, ok('preflight', report))
+        } catch (e) {
+          return sendJson(res, 502, err('preflight', 'upstream_unavailable', `preflight failed: ${e.message || String(e)}`))
+        }
       }
 
       if (method === 'GET' && pathname === '/env-files') {

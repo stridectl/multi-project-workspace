@@ -1325,6 +1325,23 @@ export function createModelBudget({
     cooldowns.set(observedId, now() + value * 1000)
   }
 
+  // Operator reset for the Workbench drawer footer (#461): clears the
+  // in-memory 429/observed cooldowns for one model and deletes the
+  // persisted observed-cooldown bucket so a restart cannot resurrect it.
+  // Quota windows/usage are untouched — this only clears cooldown timers.
+  function clearCooldowns(id, scope) {
+    const observedId = resolveQuotaTarget(configs, id, scope).ledgerId
+    const cleared = []
+    for (const key of [...cooldowns.keys()]) {
+      if (key === observedId || key.startsWith(`${observedId}@`)) {
+        cooldowns.delete(key)
+        cleared.push(key)
+      }
+    }
+    try { deleteBucketPolicy(observedId, OBSERVED_COOLDOWN_POLICY) } catch { /* memory-only repository */ }
+    return cleared
+  }
+
   /**
    * Reserve one dispatch against a model before the call starts. The check and
    * the reservation happen together, so two concurrent workers cannot both
@@ -1580,6 +1597,7 @@ export function createModelBudget({
     release,
     headroom,
     cooldown,
+    clearCooldowns,
     observe429,
     syncPoolState,
     snapshot,

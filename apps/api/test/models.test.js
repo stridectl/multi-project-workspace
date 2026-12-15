@@ -1053,3 +1053,27 @@ test('createModelRegistry keeps gemini-api-paid dormant by default and enables e
   assert.equal(paid.cli.noKeyring, true)
   assert.deepEqual(paid.cli.probeArgs, ['whoami', '--no-keyring', '--user-project', 'prepay-gcp-1'])
 })
+
+test('POST /api/models/:id/reset-breaker clears cooldowns and 404s unknown models (#461)', async () => {
+  const modelBudget = createModelBudget({ env: {} })
+  modelBudget.cooldown('local-small', 3600)
+
+  await withApp({ modelBudget }, async (url) => {
+    const res = await fetch(`${url}/api/models/local-small/reset-breaker`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    })
+    assert.equal(res.status, 200)
+    const body = await res.json()
+    assert.equal(body.id, 'local-small')
+    assert.deepEqual(body.cleared, ['local-small'])
+
+    const missing = await fetch(`${url}/api/models/no-such-model/reset-breaker`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    })
+    assert.equal(missing.status, 404)
+  })
+})

@@ -906,3 +906,24 @@ test('syncAudit tracks calibration timestamp and flags elapsed synced reset or >
   assert.equal(staleByAge.syncAudit.needsSync, true)
   assert.equal(staleByAge.syncAudit.syncAgeSeconds, 25 * 3600)
 })
+
+test('clearCooldowns durably clears cooldown timers for one model only (#461)', () => {
+  const clock = clockAt('2026-01-15T10:00:00Z')
+  const budget = createModelBudget({
+    env: { KAGGLE_AI_MAX_REQUESTS_PER_DAY: '100', OPENCODE_AI_MAX_REQUESTS_PER_DAY: '100' },
+    now: clock.now
+  })
+
+  budget.cooldown('kaggle-3b', 3600)
+  budget.cooldown('opencode', 3600)
+  assert.equal(budget.check('kaggle-3b').ok, false)
+  assert.equal(budget.check('opencode').ok, false)
+
+  const cleared = budget.clearCooldowns('kaggle-3b')
+  assert.deepEqual(cleared, ['kaggle-3b'])
+  assert.equal(budget.check('kaggle-3b').ok, true)
+  // Sibling model cooldown untouched.
+  assert.equal(budget.check('opencode').ok, false)
+  // Second clear is a no-op.
+  assert.deepEqual(budget.clearCooldowns('kaggle-3b'), [])
+})

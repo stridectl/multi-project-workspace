@@ -35,6 +35,17 @@ export function createModelsRouter({
     }, model)))
   })
 
+  // Operator cooldown reset for the Workbench drawer footer (#461). Clears
+  // in-memory 429/observed cooldown timers for one model (plus the persisted
+  // observed-cooldown bucket); quota usage windows are untouched.
+  router.post('/api/models/:id/reset-breaker', (request, response) => {
+    const model = models.find((entry) => entry.id === request.params.id)
+    if (!model) return response.status(404).json({ error: 'Unknown model.' })
+    const scope = request.body?.scope || model.cli?.model
+    const cleared = modelBudget.clearCooldowns(model.id, scope)
+    return response.json({ id: model.id, cleared })
+  })
+
   // Provider headroom groups models that share a quota domain. The response is
   // derived from the same ledger as /api/models and never calls a provider.
   router.get('/api/models/providers', (_request, response) => {
