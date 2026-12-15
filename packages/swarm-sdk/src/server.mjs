@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
-import { existsSync, mkdirSync, writeFileSync, unlinkSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, unlinkSync } from 'node:fs'
+import { extname, join, resolve, sep } from 'node:path'
 import { resolveEnv, ok, err } from './env.mjs'
 import { buildOpenApiSpec } from './openapi.mjs'
 import { createEventStream, parseLastEventId } from './events.mjs'
@@ -31,6 +31,54 @@ function sendJson(res, statusCode, payload) {
     'content-length': Buffer.byteLength(body)
   })
   res.end(body)
+}
+
+const STATIC_CONTENT_TYPES = Object.freeze({
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.map': 'application/json; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8'
+})
+
+/**
+ * Resolve a dashboard-panel static request inside distDir (#342 hosting).
+ * Returns { filePath, contentType } or null when the path escapes distDir
+ * or no file/fallback exists. Extensionless paths fall back to index.html
+ * (SPA shell); paths with an extension 404 when missing.
+ */
+export function resolveStaticFile(distDir, rawPathname) {
+  let decoded
+  try {
+    decoded = decodeURIComponent(rawPathname)
+  } catch {
+    return null
+  }
+  const root = resolve(distDir)
+  const rel = decoded.replace(/^\/+/, '')
+  const candidate = rel ? resolve(root, rel) : join(root, 'index.html')
+  if (candidate !== root && !candidate.startsWith(root + sep)) return null
+  const serve = (filePath) => ({
+    filePath,
+    contentType: STATIC_CONTENT_TYPES[extname(filePath).toLowerCase()] || 'application/octet-stream'
+  })
+  try {
+    if (existsSync(candidate) && statSync(candidate).isFile()) return serve(candidate)
+  } catch {
+    return null
+  }
+  if (!extname(rel)) {
+    const index = join(root, 'index.html')
+    if (existsSync(index)) return serve(index)
+  }
+  return null
 }
 
 function readJsonBody(req) {
@@ -120,7 +168,8 @@ export function createSwarmServer({
   sseHeartbeatMs = 15000,
   ssePollMs = 15000,
   statusPoller = null,
-  quotaNow = null
+  quotaNow = null,
+  webDistDir = null
 } = {}) {
   const eventStream = createEventStream({
     capacity: sseCapacity,
@@ -178,6 +227,7 @@ export function createSwarmServer({
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1')
+    const isApiPath = url.pathname === basePath || url.pathname.startsWith(basePath + '/')
     const pathname = url.pathname.startsWith(basePath)
       ? (url.pathname.slice(basePath.length) || '/')
       : url.pathname
@@ -357,6 +407,28 @@ export function createSwarmServer({
         const stats = eventStream.stats()
         res.write(`event: connected\ndata: ${JSON.stringify({ killSwitch: resolved.killSwitch, streamVersion: 1, bufferSize: stats.buffered, lastEventId: stats.lastId })}\n\n`)
         req.on('close', () => eventStream.unsubscribe(res))
+        return
+      }
+
+      // #342 hosting: serve the built apps/web panel outside /api/swarm.
+      if ((method === 'GET' || method === 'HEAD') && !isApiPath) {
+        const distDir = webDistDir ?? join(resolved.MPW_DIR, 'apps', 'web', 'dist')
+        if (!existsSync(distDir)) {
+          return sendJson(res, 404, err('api', 'web_dist_missing', `Web panel dist not found at ${distDir}; build it with: npm run build --workspace apps/web`, { recoverable: true }))
+        }
+        const file = resolveStaticFile(distDir, url.pathname)
+        if (!file) {
+          return sendJson(res, 404, err('api', 'not_found', `No route for ${method} ${url.pathname}`))
+        }
+        const body = readFileSync(file.filePath)
+        const isHashedAsset = url.pathname.startsWith('/assets/')
+        res.writeHead(200, {
+          ...CORS_HEADERS,
+          'content-type': file.contentType,
+          'content-length': body.length,
+          'cache-control': isHashedAsset ? 'public, max-age=31536000, immutable' : 'no-cache'
+        })
+        res.end(method === 'HEAD' ? undefined : body)
         return
       }
 
