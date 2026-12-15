@@ -494,6 +494,23 @@ describe('development board', () => {
     expect(logPre.textContent).toContain('created')
     expect(historyRoot.querySelector('#drawer-pool-override')).not.toBeNull()
 
+    // Footer actions: breaker reset needs an override; preflight logs its verdict.
+    const override = historyRoot.querySelector('#drawer-pool-override')
+    const footerBtn = (label) => [...historyRoot.querySelectorAll('.drawer-footer button')].find((b) => b.textContent === label)
+    footerBtn('Reset breaker').click()
+    await vi.waitFor(() => {
+      expect(logPre.textContent).toContain('select a pool override')
+    })
+    override.value = override.options[1].value
+    footerBtn('Reset breaker').click()
+    await vi.waitFor(() => {
+      expect(logPre.textContent).toContain('reset-breaker')
+    })
+    footerBtn('Re-run preflight').click()
+    await vi.waitFor(() => {
+      expect(logPre.textContent).toContain('preflight')
+    })
+
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     expect(drawer.hidden).toBe(true)
   })

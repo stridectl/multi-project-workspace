@@ -1648,18 +1648,43 @@ function openTaskHistoryDrawer(task, detail) {
   resetBreakerBtn.type = 'button'
   resetBreakerBtn.className = 'secondary-button'
   resetBreakerBtn.textContent = 'Reset breaker'
-  resetBreakerBtn.onclick = () => {
+  resetBreakerBtn.onclick = async () => {
     selectDtab('logs')
-    appendLog(`reset-breaker requested (pool: ${overrideName()}) — not wired: no backend breaker-reset endpoint yet`)
+    const modelId = overrideSelect.value
+    if (!modelId) {
+      appendLog('reset-breaker: select a pool override first')
+      return
+    }
+    try {
+      const result = await request(`/api/models/${encodeURIComponent(modelId)}/reset-breaker`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({})
+      })
+      appendLog(`reset-breaker: cleared ${result.cleared?.length ?? 0} cooldown(s) for ${modelId}`)
+    } catch (error) {
+      appendLog(`reset-breaker failed: ${error.message}`)
+    }
   }
 
   const preflightBtn = document.createElement('button')
   preflightBtn.type = 'button'
   preflightBtn.className = 'secondary-button'
   preflightBtn.textContent = 'Re-run preflight'
-  preflightBtn.onclick = () => {
+  preflightBtn.onclick = async () => {
     selectDtab('logs')
-    appendLog('re-run preflight requested — not wired: swarm preflight is CLI-only, no HTTP endpoint yet')
+    try {
+      const report = await request('/api/swarm/preflight', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: detail.title || task.title || '' })
+      })
+      const codeCount = report.existingCodeMatches?.length ?? 0
+      const historyCount = report.promptHistory?.matches?.length ?? 0
+      appendLog(`preflight: ${report.recommendation || 'unknown'} — ${codeCount} code matches, ${historyCount} history matches ($0 tokens)`)
+    } catch (error) {
+      appendLog(`preflight failed: ${error.message}`)
+    }
   }
 
   const retryBtn = document.createElement('button')
