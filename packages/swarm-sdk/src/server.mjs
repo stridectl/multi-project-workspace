@@ -1,4 +1,4 @@
-import { createServer } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, unlinkSync } from 'node:fs'
 import { extname, join, resolve, sep } from 'node:path'
 import { resolveEnv, ok, err } from './env.mjs'
@@ -169,7 +169,9 @@ export function createSwarmServer({
   ssePollMs = 15000,
   statusPoller = null,
   quotaNow = null,
-  webDistDir = null
+  webDistDir = null,
+  apiProxyTarget = 'http://127.0.0.1:3001',
+  satelliteProxyTarget = 'http://127.0.0.1:3002'
 } = {}) {
   const eventStream = createEventStream({
     capacity: sseCapacity,
@@ -408,6 +410,48 @@ export function createSwarmServer({
         res.write(`event: connected\ndata: ${JSON.stringify({ killSwitch: resolved.killSwitch, streamVersion: 1, bufferSize: stats.buffered, lastEventId: stats.lastId })}\n\n`)
         req.on('close', () => eventStream.unsubscribe(res))
         return
+      }
+
+      // Workbench backend proxy (#453): apps/web main.js uses relative
+      // /api/* and /satellite/* fetches that relied on the vite dev proxy.
+      // Mirror vite.config.js semantics on the live :4100 host so the
+      // statically served panel page can load tasks/models/files/etc.
+      // /api/swarm/* stays local (isApiPath) and is never proxied.
+      if (!isApiPath) {
+        let proxyTarget = null
+        let upstreamPath = null
+        if (apiProxyTarget && url.pathname.startsWith('/api/')) {
+          proxyTarget = apiProxyTarget
+          upstreamPath = url.pathname + url.search
+        } else if (satelliteProxyTarget && (url.pathname === '/satellite' || url.pathname.startsWith('/satellite/'))) {
+          proxyTarget = satelliteProxyTarget
+          upstreamPath = (url.pathname.slice('/satellite'.length) || '/') + url.search
+        }
+        if (proxyTarget) {
+          const target = new URL(proxyTarget)
+          const upstream = httpRequest({
+            hostname: target.hostname,
+            port: target.port,
+            path: upstreamPath,
+            method,
+            headers: { ...req.headers, host: target.host }
+          }, (upRes) => {
+            const headers = { ...CORS_HEADERS, 'content-type': upRes.headers['content-type'] || 'application/json; charset=utf-8' }
+            if (upRes.headers['cache-control']) headers['cache-control'] = upRes.headers['cache-control']
+            res.writeHead(upRes.statusCode || 502, headers)
+            upRes.pipe(res)
+          })
+          upstream.on('error', (e) => {
+            if (!res.headersSent) {
+              sendJson(res, 502, { error: `proxy_upstream_unavailable: ${proxyTarget} (${e.code || e.message})` })
+            } else {
+              res.destroy()
+            }
+          })
+          upstream.setTimeout(30000, () => upstream.destroy(new Error('proxy_timeout')))
+          req.pipe(upstream)
+          return
+        }
       }
 
       // #342 hosting: serve the built apps/web panel outside /api/swarm.
