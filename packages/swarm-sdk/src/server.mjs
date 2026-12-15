@@ -9,6 +9,13 @@ import { projectSchedule, gatherLiveWork } from '../../../scripts/swarm-schedule
 import { collectWorktreesAndSessions } from './worktrees.mjs'
 import { collectMergeReadiness } from './merge-readiness.mjs'
 import { collectQuotaHeadroom, collectQuotaBurnRate, collectPoolCooldowns, parseBurnRateParams } from './quotaHeadroom.mjs'
+import {
+  applyQueueVerdict,
+  collectDropboxHealth,
+  collectLastTick,
+  collectQueueActive,
+  collectTimerInfo
+} from './swarmLive.mjs'
 
 const CORS_HEADERS = {
   'access-control-allow-origin': '*',
@@ -228,6 +235,48 @@ export function createSwarmServer({
         const { tasks, cases } = await gatherLiveWork({ env })
         const plan = projectSchedule({ tasks, cases })
         return sendJson(res, 200, ok('schedule', plan))
+      }
+
+      // #342 dashboard telemetry: ported from apps/api swarmLive routes so the
+      // live :4100 server backs the web panel (last-tick, timer, dropbox, queue).
+      if (method === 'GET' && pathname === '/status/last-tick') {
+        return sendJson(res, 200, ok('lastTick', collectLastTick({ env })))
+      }
+
+      if (method === 'GET' && pathname === '/schedule/timer') {
+        return sendJson(res, 200, ok('timer', collectTimerInfo({ env })))
+      }
+
+      if (method === 'GET' && pathname === '/health/dropbox') {
+        return sendJson(res, 200, ok('dropboxHealth', collectDropboxHealth({ env })))
+      }
+
+      if (method === 'GET' && pathname === '/queue/active') {
+        return sendJson(res, 200, ok('queueActive', collectQueueActive({ env })))
+      }
+
+      const verdictMatch = pathname.match(/^\/queue\/([^/]+)\/verdict$/)
+      if (method === 'POST' && verdictMatch) {
+        let taskId = verdictMatch[1]
+        try { taskId = decodeURIComponent(taskId) } catch { /* keep raw segment */ }
+        const body = await readJsonBody(req)
+        try {
+          const result = applyQueueVerdict({
+            env,
+            taskId,
+            verdict: body.verdict,
+            reason: body.reason ?? '',
+            expectedRevision: body.expectedRevision,
+            apply: body.apply !== false
+          })
+          return sendJson(res, 200, ok('verdict', {
+            task: result.task,
+            verdict: result.verdict,
+            applied: result.applied
+          }))
+        } catch (e) {
+          return sendJson(res, 400, err('verdict', 'verdict_failed', e?.message || String(e), { recoverable: true }))
+        }
       }
 
       if (method === 'GET' && pathname === '/quota/headroom') {

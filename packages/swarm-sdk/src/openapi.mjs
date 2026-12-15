@@ -57,6 +57,36 @@ export function buildOpenApiSpec({ serverUrl = 'http://127.0.0.1:4100/api/swarm'
           responses: jsonOk('Pool cooldowns and failure history')
         }
       },
+      '/status/last-tick': { get: { operationId: 'getLastTickStatus', summary: 'Last overnight tick status line (last-tick-status.txt) (#342)', responses: jsonOk('Last tick status') } },
+      '/schedule/timer': { get: { operationId: 'getTimerInfo', summary: 'swarm-overnight.timer state and next run (ISO nextRun) (#342)', responses: jsonOk('Timer info') } },
+      '/health/dropbox': { get: { operationId: 'getDropboxHealth', summary: 'dropbox.service health (#342)', responses: jsonOk('Dropbox health') } },
+      '/queue/active': { get: { operationId: 'getQueueActive', summary: 'Active queue tasks with job badges and plan SHA-256 (#342)', responses: jsonOk('Active queue') } },
+      '/queue/{taskId}/verdict': {
+        post: {
+          operationId: 'postQueueVerdict',
+          summary: 'Governed plan-review verdict (ACCEPT/REJECT/PARK) with CAS expectedRevision (#342)',
+          parameters: [{ name: 'taskId', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: {
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    verdict: { type: 'string', enum: ['ACCEPT', 'REJECT', 'PARK'] },
+                    reason: { type: 'string' },
+                    expectedRevision: { type: 'integer', minimum: 1 },
+                    apply: { type: 'boolean', default: true, description: 'false for dry-run preview' }
+                  }
+                }
+              }
+            }
+          },
+          responses: {
+            ...jsonOk('Verdict result'),
+            400: { description: 'Invalid verdict, missing task, or revision conflict', content: { 'application/json': { schema: envelopeRef } } }
+          }
+        }
+      },
       '/workflows': { get: { operationId: 'listWorkflows', summary: 'List registered portable workflows', responses: jsonOk('Workflow list') } },
       '/workflows/{id}/run': {
         post: {

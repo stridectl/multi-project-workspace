@@ -37,6 +37,30 @@ function readLastTickStatus(paths) {
   }
 }
 
+const TZ_OFFSET_MINUTES = Object.freeze({
+  UTC: 0, GMT: 0, IST: 330,
+  CET: 60, CEST: 120, EET: 120, EEST: 180,
+  EST: -300, EDT: -240, CST: -360, CDT: -300,
+  MST: -420, MDT: -360, PST: -480, PDT: -420
+})
+
+// systemd emits NextElapseUSecRealtime as epoch usec or human-local
+// ("Tue 2026-12-15 16:15:00 IST"); Date.parse rejects the latter (#342).
+function parseSystemdTimestamp(value) {
+  if (typeof value !== 'string' || !value.trim()) return null
+  const trimmed = value.trim()
+  if (/^\d+$/.test(trimmed)) {
+    const usec = parseInt(trimmed, 10)
+    return usec > 0 ? new Date(Math.round(usec / 1000)).toISOString() : null
+  }
+  const m = trimmed.match(/^[A-Za-z]{3} (\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) ([A-Za-z]+)$/)
+  if (!m) return null
+  const offset = TZ_OFFSET_MINUTES[m[7].toUpperCase()]
+  if (offset === undefined) return null
+  const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])) - offset * 60000
+  return new Date(ms).toISOString()
+}
+
 async function getTimerInfo() {
   try {
     const { execFileSync } = await import('node:child_process')
@@ -52,16 +76,11 @@ async function getTimerInfo() {
     const timerEnabled = ['enabled', 'enabled-runtime', 'linked', 'linked-runtime', 'static'].includes(result.UnitFileState)
     const nextTrigger = result.NextElapseUSecRealtime || null
     // #342: expose nextRun as the canonical field the UI reads; nextTrigger kept for
-    // backward compatibility. Convert from systemd microseconds (epoch) to ISO-8601
-    // when the value is a non-zero integer string.
-    let nextRun = null
-    const usec = parseInt(nextTrigger, 10)
-    if (!Number.isNaN(usec) && usec > 0) {
-      nextRun = new Date(Math.round(usec / 1000)).toISOString()
-    }
+    // backward compatibility. Handles epoch-usec and human-local systemd formats.
+    const nextRun = parseSystemdTimestamp(nextTrigger)
     return { timerState, timerEnabled, nextTrigger, nextRun }
   } catch {
-    return { timerState: 'unknown', timerEnabled: false, nextTrigger: null }
+    return { timerState: 'unknown', timerEnabled: false, nextTrigger: null, nextRun: null }
   }
 }
 
