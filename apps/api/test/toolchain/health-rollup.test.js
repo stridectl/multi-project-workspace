@@ -113,7 +113,7 @@ test('checkpoint ledger aggregates delivery metrics and gate-provenance rate', (
   const root = fixtureRoot()
   try {
     writeJsonl(join(root, 'repo-checkpoints', 'checkpoint-ledger.jsonl'), [
-      { commitSha: 'a', pushed: true, filesCount: 2, quotaTurnsSaved: 2, verdictArtifactPath: '/x.json' },
+      { commitSha: 'a', pushed: true, filesCount: 2, estimatedQuotaTurnsSaved: 2, verdictArtifactPath: '/x.json' },
       { commitSha: 'b', pushed: true, backupsCount: 5, quotaTurnsSaved: 3, hallucinationsCaught: 1 },
       { commitSha: 'c', pushed: false, filesCount: 1 }
     ])

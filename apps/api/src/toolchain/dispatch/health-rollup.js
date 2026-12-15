@@ -96,7 +96,7 @@ export function computeHealthRollup({
   const demotions = registryTransitions.filter((event) => demotionTransitions.has(`${event.fromKind}>${event.toKind}`)).length
   const commitsPushed = checkpoints.rows.filter((r) => r && (r.pushed === true || r.commitSha)).length
   const filesProtected = checkpoints.rows.reduce((sum, r) => sum + (Number(r?.filesCount) || Number(r?.backupsCount) || 0), 0)
-  const quotaTurnsSaved = checkpoints.rows.reduce((sum, r) => sum + (Number(r?.quotaTurnsSaved) || 0), 0)
+  const quotaTurnsSaved = checkpoints.rows.reduce((sum, r) => sum + (Number(r?.estimatedQuotaTurnsSaved) || Number(r?.quotaTurnsSaved) || 0), 0)
   const hallucinationsCaught = checkpoints.rows.reduce((sum, r) => sum + (Number(r?.hallucinationsCaught) || 0), 0)
   const singleFileUndos = events.filter((e) => String(e?.action || '') === 'undone_single_file').length
   const withProvenance = checkpoints.rows.filter((r) => r?.verdictArtifactPath || r?.gateSource).length
