@@ -162,8 +162,8 @@ test('parseCommandOverride preserves quoted paths and handles escapes', () => {
 test('buildSiblingCommand wires cline, vibe and codex with measured headless argv (#205)', () => {
   // Shapes verified live on 2026-11-24 (sibling-validation matrix + targeted probes):
   //   cline  -> --cwd <dir> --json --plan           (read-only) / --yolo (write windows)
-  //   vibe   -> --workdir <dir> --output json --agent ask -p   (read-only) / --trust (write)
-  //   codex  -> exec --sandbox read-only [-m <model>]          (never bare `codex <prompt>`)
+  //   vibe   -> --workdir <dir> --output json --agent ask -p   (read-only) / --trust --auto-approve (write)
+  //   codex  -> exec --sandbox read-only|workspace-write [-m <model>] (never bare exec)
   const cwd = '/tmp/relay-wiring'
   const cline = buildSiblingCommand('cline', { prompt: 'hello', cwd })
   assert.equal(cline.command, 'cline')
@@ -175,7 +175,7 @@ test('buildSiblingCommand wires cline, vibe and codex with measured headless arg
   assert.equal(vibe.command, 'vibe')
   assert.deepEqual(vibe.args, ['--workdir', cwd, '--output', 'json', '--agent', 'ask', '-p', 'hello'])
   const vibeWrite = buildSiblingCommand('vibe', { prompt: 'hello', cwd, readOnly: false })
-  assert.deepEqual(vibeWrite.args, ['--workdir', cwd, '--output', 'json', '--trust', '-p', 'hello'])
+  assert.deepEqual(vibeWrite.args, ['--workdir', cwd, '--output', 'json', '--trust', '--auto-approve', '-p', 'hello'])
 
   const codex = buildSiblingCommand('codex', { prompt: 'hello' })
   assert.equal(codex.command, 'codex')
@@ -183,7 +183,7 @@ test('buildSiblingCommand wires cline, vibe and codex with measured headless arg
   const codexModeled = buildSiblingCommand('codex', { prompt: 'hello', model: 'gpt-5-codex' })
   assert.deepEqual(codexModeled.args, ['exec', '--sandbox', 'read-only', '-m', 'gpt-5-codex', 'hello'])
   const codexWrite = buildSiblingCommand('codex', { prompt: 'hello', readOnly: false })
-  assert.deepEqual(codexWrite.args, ['exec', 'hello'])
+  assert.deepEqual(codexWrite.args, ['exec', '--sandbox', 'workspace-write', 'hello'])
 
   // llm7 stays unwired: swarm-direct rejects the provider, so the bare fallback is wrong there.
   const unknown = buildSiblingCommand('llm7', { prompt: 'hello' })
@@ -325,7 +325,7 @@ test('model map parsing and per-sibling --model wiring', () => {
   assert.throws(() => parseModelMap('hermes'), /model_map_pair_invalid/)
 
   const withModel = buildSiblingCommand('hermes', { prompt: 'hi', model: 'm/x' })
-  assert.deepEqual(withModel.args, ['--model', 'm/x', '-z', 'hi'])
+  assert.deepEqual(withModel.args, ['-m', 'm/x', '-z', 'hi'])
   const agyWithModel = buildSiblingCommand('agy', { prompt: 'hi', model: 'm/y' })
   assert.deepEqual(agyWithModel.args, ['--model', 'm/y', '-p', 'hi'])
   const geminiWithModel = buildSiblingCommand('gemini-api', { prompt: 'hi', model: 'm/z' })

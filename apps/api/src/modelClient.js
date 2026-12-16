@@ -1035,7 +1035,9 @@ export function createModelClient({
     const cachedSessionId = opencodeSessions.get(sessionKey) || model.cli?.session || ''
 
     const runOpencodeOnce = async (sessionId) => {
-      const args = ['run', prompt, '--format', 'json']
+      // --standalone is mandatory: without it `opencode run` attaches to a
+      // background/Desktop service instead of an isolated headless process.
+      const args = ['run', '--standalone', prompt, '--format', 'json']
       if (model.cli?.model) args.push('--model', model.cli.model)
       if (model.cli?.agent) args.push('--agent', model.cli.agent)
       if (sessionId) args.push('--session', sessionId)

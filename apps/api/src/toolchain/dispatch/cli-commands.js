@@ -46,7 +46,7 @@ export const CLI_COMMAND_SPECS = Object.freeze({
   copilot: {
     bin: 'copilot',
     helpArgs: ['--help'],
-    requiredFlags: ['-p', '--resume']
+    requiredFlags: ['-p', '--model', '--resume']
   }
 })
 
@@ -164,9 +164,13 @@ export function buildCliCommand({
       argv = ['--standalone', 'run', '--agent', resolvedAgent.agent, '--model', modelSpec, ...(effectiveResume ? ['--session', sessionId] : []), effectivePrompt]
       break
     }
-    case 'cline':
-      argv = ['--cwd', cwd, '--json', '--yolo', '--model', model, ...(provider ? ['--provider', provider] : []), ...(effectiveResume ? ['--id', sessionId] : []), effectivePrompt]
+    case 'cline': {
+      // Safe default is --plan (read-only); --yolo only for explicit write roles.
+      const normRole = String(role || '').trim().toLowerCase()
+      const clineWrite = normRole === 'build' || normRole.startsWith('builder') || normRole.startsWith('worker')
+      argv = ['--cwd', cwd, '--json', ...(clineWrite ? ['--yolo'] : ['--plan']), '--model', model, ...(provider ? ['--provider', provider] : []), ...(effectiveResume ? ['--id', sessionId] : []), effectivePrompt]
       break
+    }
     case 'vibe':
       // `--model` applies to new sessions only; a resumed session keeps its pinned model.
       argv = ['--workdir', cwd, '--output', 'json', ...(effectiveResume ? ['--resume', sessionId] : ['--model', model]), '-p', effectivePrompt]
@@ -182,7 +186,7 @@ export function buildCliCommand({
       argv = ['run', '--format', 'json', '--model', model, ...(effectiveResume ? ['--session', sessionId] : []), effectivePrompt]
       break
     case 'copilot':
-      argv = [...(effectiveResume ? [`--resume=${sessionId}`] : []), '-p', effectivePrompt]
+      argv = [...(effectiveResume ? [`--resume=${sessionId}`] : []), '--model', model, '-p', effectivePrompt]
       break
     default:
       return fail(`cli_flags_unverified:${cli}`)
@@ -190,12 +194,30 @@ export function buildCliCommand({
   return { ok: true, bin: resolveCliBinary(cli, env), argv, prompt: effectivePrompt, ...(compaction ? { compaction } : {}) }
 }
 
+/** Alias groups: several CLIs spell the same concept with a short flag
+ * (verified per-CLI in --help): model -m|--model, session -s|--session,
+ * prompt/print -p|--prompt|--print. Dual-accept in help verification. */
+const REQUIRED_FLAG_ALIASES = Object.freeze({
+  '--model': ['-m'],
+  '--session': ['-s'],
+  '--prompt': ['-p'],
+  '--print': ['-p']
+})
+
+function helpHasFlag(text, flag) {
+  if (text.includes(flag)) return true
+  for (const alias of REQUIRED_FLAG_ALIASES[flag] || []) {
+    if (new RegExp(`(^|[\\s,])${alias.replace(/-/g, '\\-')}(\\s|=|:|$)`).test(text)) return true
+  }
+  return false
+}
+
 /** Fail-closed check of a CLI's own `--help` output for every required flag. */
 export function verifyHelpOutput(cli, helpText) {
   const spec = CLI_COMMAND_SPECS[cli]
   if (!spec) return { ok: false, missing: [], reason: `cli_flags_unverified:${cli}` }
   const text = String(helpText || '')
-  const missing = spec.requiredFlags.filter((f) => !text.includes(f))
+  const missing = spec.requiredFlags.filter((f) => !helpHasFlag(text, f))
   return missing.length
     ? { ok: false, missing, reason: `cli_flags_unverified:${cli}:${missing.join(',')}` }
     : { ok: true, missing: [] }

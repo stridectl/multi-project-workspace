@@ -804,7 +804,8 @@ export function parseCommandOverride(str) {
  * must ask for plan/ask/read-only explicitly. `model` is appended only for CLIs
  * that accept it (and codex spells it `-m`).
  */
-const MODEL_FLAG = Object.freeze({ __default: '--model', codex: '-m' })
+// hermes top-level help lists only `-m` (not `--model`); codex spells `-m` too.
+const MODEL_FLAG = Object.freeze({ __default: '--model', codex: '-m', hermes: '-m' })
 
 // Reality-grounded intra-pool model fallback exceptions: most opencode pools share
 // a single pool-level quota, so same-pool retries fail together. Only verified
@@ -935,8 +936,12 @@ export function buildSiblingCommand(sibling, { prompt, model = null, cwd = null,
   else if (sibling === 'gemini-api') base = ['gemini-api', 'generate']
   else if (sibling === 'agy') base = ['agy', '-p']
   else if (sibling === 'cline') base = ['cline', '--cwd', workdir, '--json', ...(readOnly ? ['--plan'] : ['--yolo'])]
-  else if (sibling === 'vibe') base = ['vibe', '--workdir', workdir, '--output', 'json', ...(readOnly ? ['--agent', 'ask'] : ['--trust']), '-p']
-  else if (sibling === 'codex') base = ['codex', 'exec', ...(readOnly ? ['--sandbox', 'read-only'] : [])]
+  // vibe write: relay siblings run inside isolated worktrees (external sandbox
+  // evidence), so --auto-approve is emitted alongside --trust (workdir trust
+  // alone does not approve tools). codex write: never bare exec — that would
+  // inherit the machine `danger-full-access` default; pin workspace-write.
+  else if (sibling === 'vibe') base = ['vibe', '--workdir', workdir, '--output', 'json', ...(readOnly ? ['--agent', 'ask'] : ['--trust', '--auto-approve']), '-p']
+  else if (sibling === 'codex') base = ['codex', 'exec', ...(readOnly ? ['--sandbox', 'read-only'] : ['--sandbox', 'workspace-write'])]
   else base = [sibling]
 
   if (base[0] === 'opencode') {
