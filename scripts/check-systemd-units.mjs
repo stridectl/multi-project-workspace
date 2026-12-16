@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Warn-only drift check: entry/systemd/*.{service,timer} (repo source of
- * truth) vs ~/.config/systemd/user/ (installed). Missing or differing units
- * are reported; exit code stays 0 (drift is a warning, not a gate failure,
- * until a drift-free baseline is enforced).
+ * Self-check gate: entry/systemd/*.{service,timer} (repo source of truth)
+ * vs ~/.config/systemd/user/ (installed). Missing or differing units fail
+ * the check (exit 1) so installed-unit drift cannot accumulate silently.
+ * Baseline is drift-free as of 2026-12-16 (MM-NAMING-SYSTEM program).
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -38,5 +38,5 @@ for (const name of readdirSync(repoSystemdDir).sort()) {
 }
 console.log(drift === 0
   ? '[ok] check-systemd-units: repo and installed units match'
-  : `[warn] check-systemd-units: ${drift} drifted/missing unit(s)`)
-process.exit(0)
+  : `[fail] check-systemd-units: ${drift} drifted/missing unit(s) — sync entry/systemd with ~/.config/systemd/user/`)
+process.exit(drift === 0 ? 0 : 1)
