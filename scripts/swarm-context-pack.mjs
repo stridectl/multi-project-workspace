@@ -23,6 +23,7 @@ function safeGit(repoDir, args) {
 }
 
 export const POOL_MAX_CHARS = Object.freeze({
+  'groq-opencode': 6000,
   'console-groq': 6000,
   'opencode-console-groq': 6000
 })

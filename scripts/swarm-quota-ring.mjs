@@ -32,43 +32,43 @@ export const PIPELINE_JOBS = Object.freeze([
 
 /** Default quota pool per relay sibling CLI. */
 export const DEFAULT_SIBLING_POOL = Object.freeze({
-  hermes: 'nous-hermes-free',
-  'ai-ask-cloudflare': 'cloudflare-workers-ai',
-  'direct-vercel': 'vercel-ai-gateway',
+  hermes: 'nous-hermes',
+  'ai-ask-cloudflare': 'cloudflare-direct',
+  'direct-vercel': 'vercel-direct',
   'direct-graphn': 'graphn-ai',
-  'gemini-api': 'gemini-api-key',
-  'ai-ask-gemini': 'gemini-api-key',
-  'ai-ask-openrouter': 'opencode-console-openrouter',
-  'ai-ask-groq': 'opencode-console-groq',
-  'ai-ask-nvidia': 'opencode-console-nvidia',
-  opencode: 'opencode-console-opencode',
+  'gemini-api': 'gemini-api',
+  'ai-ask-gemini': 'gemini-api',
+  'ai-ask-openrouter': 'openrouter-opencode',
+  'ai-ask-groq': 'groq-opencode',
+  'ai-ask-nvidia': 'nvidia-opencode',
+  opencode: 'opencode-opencode',
   'opencode-google': 'opencode-console-google',
-  'opencode-nvidia': 'opencode-console-nvidia',
-  'opencode-openrouter': 'opencode-console-openrouter',
-  'opencode-groq': 'opencode-console-groq',
+  'opencode-nvidia': 'nvidia-opencode',
+  'opencode-openrouter': 'openrouter-opencode',
+  'opencode-groq': 'groq-opencode',
   'opencode-vercel': 'opencode-vercel-ai-gateway',
-  agy: 'agy-gemini',
+  agy: 'gemini-agy',
   // #317 audit: these roster siblings had no default-pool mapping, so relay
   // windows on them recorded pool:null and escaped quota accounting entirely.
-  'agy-argon': 'agy-gemini', // consolidated into agy-gemini 2026-11-29
-  'agy-claude-gpt': 'agy-claude-gpt',
-  colab: 'colab-free',
-  kaggle: 'kaggle-free',
+  'agy-argon': 'gemini-agy', // consolidated into gemini-agy 2026-11-29
+  'agy-claude-gpt': 'claude-agy',
+  colab: 'colab-remote',
+  kaggle: 'kaggle-remote',
   copilot: 'github-copilot',
   local: 'local-llama-cpp',
   guest: 'github-copilot',
   cline: 'cline-free',
   vibe: 'mistral-vibe',
-  codex: 'codex-exec'
+  codex: 'openai-codex'
 })
 
 /** All 6 OpenCode quota pools (in rotation order). */
 export const OPENCODE_POOLS = Object.freeze([
-  'opencode-console-opencode',
+  'opencode-opencode',
   'opencode-console-google',
-  'opencode-console-nvidia',
-  'opencode-console-openrouter',
-  'opencode-console-groq',
+  'nvidia-opencode',
+  'openrouter-opencode',
+  'groq-opencode',
   'opencode-vercel-ai-gateway'
 ])
 
@@ -78,31 +78,31 @@ export const OPENCODE_POOLS = Object.freeze([
  */
 export const POOL_POLICY = Object.freeze({
   'github-copilot': { limitKnown: true },
-  'agy-gemini': { limitKnown: true },
-  'agy-claude-gpt': { limitKnown: true },
-  'cloudflare-workers-ai': { limitKnown: false },
-  'vercel-ai-gateway': { limitKnown: false },
+  'gemini-agy': { limitKnown: true },
+  'claude-agy': { limitKnown: true },
+  'cloudflare-direct': { limitKnown: false },
+  'vercel-direct': { limitKnown: false },
   'graphn-ai': { limitKnown: false },
-  'gemini-api-key': { limitKnown: true },
-  // opencode-console-opencode is the OpenCode daily free pool (100/day, UTC reset).
-  'opencode-console-opencode': { limitKnown: true },
+  'gemini-api': { limitKnown: true },
+  // opencode-opencode is the OpenCode daily free pool (100/day, UTC reset).
+  'opencode-opencode': { limitKnown: true },
   'opencode-console-google': { limitKnown: true },
-  'opencode-console-nvidia': { limitKnown: false },
-  'opencode-console-openrouter': { limitKnown: false },
-  'opencode-console-groq': { limitKnown: false },
+  'nvidia-opencode': { limitKnown: false },
+  'openrouter-opencode': { limitKnown: false },
+  'groq-opencode': { limitKnown: false },
   'opencode-vercel-ai-gateway': { limitKnown: false },
-  'nous-hermes-free': { limitKnown: false },
+  'nous-hermes': { limitKnown: false },
   'local-llama-cpp': { limitKnown: false },
   // Added in #205 after live headless validation (sibling-validation matrix, 2026-11-24):
   // each CLI's own provider quota is not surfaced by our tooling, so no artificial cap.
   'cline-free': { limitKnown: false },
   'mistral-vibe': { limitKnown: true },
-  'codex-exec': { limitKnown: false },
+  'openai-codex': { limitKnown: false },
   // #317 audit: remote-GPU roster pools had no policy entry at all — every
   // loadPoolBudgets projection silently omitted them. Cost is bounded by the
   // cold-start rule (minBatchTasks/minPromptTokens), not a call cap.
-  'colab-free': { limitKnown: false },
-  'kaggle-free': { limitKnown: false }
+  'colab-remote': { limitKnown: false },
+  'kaggle-remote': { limitKnown: false }
 })
 
 /**
@@ -152,14 +152,14 @@ export function readLiveSqliteQuota({ databasePath = null, env = process.env } =
     }
     const mapTargetToPool = (target) => {
       const t = String(target || '')
-      if (t.includes('claude')) return 'agy-claude-gpt'
-      if (t.includes('argon')) return 'agy-gemini'
-      if (t.startsWith('agy@') || t === 'agy') return 'agy-gemini'
-      if (t.startsWith('gemini-api')) return 'gemini-api-key'
+      if (t.includes('claude')) return 'claude-agy'
+      if (t.includes('argon')) return 'gemini-agy'
+      if (t.startsWith('agy@') || t === 'agy') return 'gemini-agy'
+      if (t.startsWith('gemini-api')) return 'gemini-api'
       if (t.includes('console-google')) return 'opencode-console-google'
-      if (t.startsWith('opencode')) return 'opencode-console-opencode'
-      if (t.startsWith('colab')) return 'colab-free'
-      if (t.startsWith('kaggle')) return 'kaggle-free'
+      if (t.startsWith('opencode')) return 'opencode-opencode'
+      if (t.startsWith('colab')) return 'colab-remote'
+      if (t.startsWith('kaggle')) return 'kaggle-remote'
       return null
     }
 
@@ -176,7 +176,7 @@ export function readLiveSqliteQuota({ databasePath = null, env = process.env } =
       const modelStates = geminiModels.map((entry) => normalizeProviderWindows(entry))
       const availableModels = modelStates.filter((entry) => entry.remainingPct > 0)
       if (availableModels.length) {
-        quota['gemini-api-key'] = {
+        quota['gemini-api'] = {
           ...availableModels.sort((a, b) => b.remainingPct - a.remainingPct)[0],
           remainingPct: Math.max(...availableModels.map((entry) => entry.remainingPct)),
           sessionRemainingPct: 100,
@@ -184,7 +184,7 @@ export function readLiveSqliteQuota({ databasePath = null, env = process.env } =
         }
       } else {
         const resets = modelStates.map((entry) => entry.resetAt).filter(Boolean).sort((a, b) => Date.parse(a) - Date.parse(b))
-        quota['gemini-api-key'] = {
+        quota['gemini-api'] = {
           remainingPct: 0, weeklyRemainingPct: 100, sessionRemainingPct: 100,
           resetAt: resets[0] || null, cooldownUntil: null
         }
@@ -273,33 +273,33 @@ export function loadPoolBudgets({
 
 /** SWARM-BACKOFF-RING-001: unified all-entity roster with per-role capabilities. */
 export const ENTITY_ROSTER = Object.freeze({
-  hermes: { pool: 'nous-hermes-free', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
-  'ai-ask-cloudflare': { pool: 'cloudflare-workers-ai', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
-  'direct-vercel': { pool: 'vercel-ai-gateway', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
+  hermes: { pool: 'nous-hermes', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
+  'ai-ask-cloudflare': { pool: 'cloudflare-direct', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
+  'direct-vercel': { pool: 'vercel-direct', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
   'direct-graphn': { pool: 'graphn-ai', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
-  'gemini-api': { pool: 'gemini-api-key', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
-  'ai-ask-gemini': { pool: 'gemini-api-key', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true, fallbackOnly: true },
-  'ai-ask-openrouter': { pool: 'opencode-console-openrouter', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true, fallbackOnly: true },
-  'ai-ask-groq': { pool: 'opencode-console-groq', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true, fallbackOnly: true },
-  'ai-ask-nvidia': { pool: 'opencode-console-nvidia', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true, fallbackOnly: true },
+  'gemini-api': { pool: 'gemini-api', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
+  'ai-ask-gemini': { pool: 'gemini-api', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true, fallbackOnly: true },
+  'ai-ask-openrouter': { pool: 'openrouter-opencode', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true, fallbackOnly: true },
+  'ai-ask-groq': { pool: 'groq-opencode', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true, fallbackOnly: true },
+  'ai-ask-nvidia': { pool: 'nvidia-opencode', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true, fallbackOnly: true },
   cline: { pool: 'cline-free', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
   vibe: { pool: 'mistral-vibe', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
-  codex: { pool: 'codex-exec', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
-  opencode: { pool: 'opencode-console-opencode', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
+  codex: { pool: 'openai-codex', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
+  opencode: { pool: 'opencode-opencode', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
   // #317 audit: this sibling's dedicated rotation pool (was vercel-ai-gateway,
   // aliasing it with direct-vercel and hiding its separate quota).
   'opencode-vercel': { pool: 'opencode-vercel-ai-gateway', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
   'opencode-google': { pool: 'opencode-console-google', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
-  'opencode-nvidia': { pool: 'opencode-console-nvidia', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
-  'opencode-openrouter': { pool: 'opencode-console-openrouter', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
-  'opencode-groq': { pool: 'opencode-console-groq', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
-  agy: { pool: 'agy-gemini', roles: ['discover', 'case-solve', 'review'], canEdit: false },
-  'agy-argon': { pool: 'agy-gemini', roles: ['discover', 'case-solve', 'review'], canEdit: false },
-  'agy-claude-gpt': { pool: 'agy-claude-gpt', roles: ['discover', 'case-solve', 'review'], canEdit: false },
+  'opencode-nvidia': { pool: 'nvidia-opencode', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
+  'opencode-openrouter': { pool: 'openrouter-opencode', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
+  'opencode-groq': { pool: 'groq-opencode', roles: ['discover', 'case-solve', 'build', 'review', 'publish'], canEdit: true },
+  agy: { pool: 'gemini-agy', roles: ['discover', 'case-solve', 'review'], canEdit: false },
+  'agy-argon': { pool: 'gemini-agy', roles: ['discover', 'case-solve', 'review'], canEdit: false },
+  'agy-claude-gpt': { pool: 'claude-agy', roles: ['discover', 'case-solve', 'review'], canEdit: false },
   copilot: { pool: 'github-copilot', roles: ['discover', 'case-solve', 'review'], canEdit: false },
   local: { pool: 'local-llama-cpp', roles: ['discover', 'case-solve', 'review'], canEdit: false },
-  colab: { pool: 'colab-free', roles: ['discover', 'case-solve', 'review'], canEdit: false },
-  kaggle: { pool: 'kaggle-free', roles: ['discover', 'case-solve', 'review'], canEdit: false },
+  colab: { pool: 'colab-remote', roles: ['discover', 'case-solve', 'review'], canEdit: false },
+  kaggle: { pool: 'kaggle-remote', roles: ['discover', 'case-solve', 'review'], canEdit: false },
 })
 
 export const ALL_ENTITIES = Object.freeze(Object.keys(ENTITY_ROSTER))

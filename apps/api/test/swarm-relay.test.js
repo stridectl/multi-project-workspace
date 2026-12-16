@@ -114,16 +114,16 @@ test('buildSiblingCommand uses one explicit opencode model flag for fallback mod
 
 test('opencodeFallbackModelsForPool only retries verified model-level quota exceptions', () => {
   assert.deepEqual(
-    opencodeFallbackModelsForPool('opencode-console-opencode', 'opencode/deepseek-v4.1-flash-free'),
+    opencodeFallbackModelsForPool('opencode-opencode', 'opencode/deepseek-v4.1-flash-free'),
     ['opencode/big-pickle', 'opencode/beam-free']
   )
   assert.deepEqual(
-    opencodeFallbackModelsForPool('opencode-console-opencode', 'opencode/big-pickle'),
+    opencodeFallbackModelsForPool('opencode-opencode', 'opencode/big-pickle'),
     ['opencode/beam-free']
   )
   // Other models/pools share pool-level quota, so no speculative same-pool retries:
-  assert.deepEqual(opencodeFallbackModelsForPool('opencode-console-opencode', 'opencode/beam-free'), [])
-  assert.deepEqual(opencodeFallbackModelsForPool('opencode-console-groq', 'console-groq/openai/gpt-oss-120b'), [])
+  assert.deepEqual(opencodeFallbackModelsForPool('opencode-opencode', 'opencode/beam-free'), [])
+  assert.deepEqual(opencodeFallbackModelsForPool('groq-opencode', 'console-groq/openai/gpt-oss-120b'), [])
   assert.deepEqual(opencodeFallbackModelsForPool('opencode-vercel-ai-gateway', 'console-vercel-ai-gateway/nvidia/nemotron-3.5-lightning-free'), [])
   assert.deepEqual(opencodeFallbackModelsForPool('unregistered-pool', null), [])
   assert.deepEqual(opencodeFallbackModelsForPool('constructor', null), [])
@@ -307,7 +307,7 @@ test('relay rounds and assignments: round wraps at K and carries model/pool', ()
   assert.equal(plan.rounds, 2)
   assert.equal(plan.modelMap.hermes, 'm/hermes')
   assert.equal(plan.assignments[0].model, 'm/hermes')
-  assert.equal(plan.assignments[0].pool, 'nous-hermes-free')
+  assert.equal(plan.assignments[0].pool, 'nous-hermes')
 
   const first = buildAssignment({ list: plan.siblings, index: 0, dir: plan.reportDir, planMode: 'discover', softSec: 300, models: plan.modelMap })
   assert.equal(first.round, 1)
@@ -335,14 +335,14 @@ test('model map parsing and per-sibling --model wiring', () => {
 })
 
 test('agyFallbackModelsForPool returns later models in the same weekly pool and supports capability map', () => {
-  assert.deepEqual(agyFallbackModelsForPool('agy-gemini', 'gemini-4-neon-medium'), [
+  assert.deepEqual(agyFallbackModelsForPool('gemini-agy', 'gemini-4-neon-medium'), [
     'gemini-4-hydrogen-medium',
     'gemini-4-carbon-medium',
     'gemini-4-neon-high',
     'gemini-4-hydrogen-high'
   ])
-  assert.deepEqual(agyFallbackModelsForPool('agy-gemini', 'gemini-4-hydrogen-high'), [])
-  assert.deepEqual(agyFallbackModelsForPool('agy-claude-gpt', 'claude-sonnet-5-5-medium'), [
+  assert.deepEqual(agyFallbackModelsForPool('gemini-agy', 'gemini-4-hydrogen-high'), [])
+  assert.deepEqual(agyFallbackModelsForPool('claude-agy', 'claude-sonnet-5-5-medium'), [
     'claude-opus-5-5-medium',
     'claude-sonnet-5-5-high'
   ])
@@ -350,8 +350,8 @@ test('agyFallbackModelsForPool returns later models in the same weekly pool and 
   assert.equal(supportsNextFreeModelFallback('agy'), true)
   assert.equal(supportsNextFreeModelFallback('ai-ask-cloudflare'), false)
   assert.equal(supportsNextFreeModelFallback('local'), false)
-  assert.deepEqual(nextFreeModelsForSibling('agy', 'agy-gemini', 'gemini-4-neon-medium').slice(0, 1), ['gemini-4-hydrogen-medium'])
-  assert.deepEqual(nextFreeModelsForSibling('ai-ask-cloudflare', 'cloudflare-workers-ai', 'x'), [])
+  assert.deepEqual(nextFreeModelsForSibling('agy', 'gemini-agy', 'gemini-4-neon-medium').slice(0, 1), ['gemini-4-hydrogen-medium'])
+  assert.deepEqual(nextFreeModelsForSibling('ai-ask-cloudflare', 'cloudflare-direct', 'x'), [])
   assert.equal(NEXT_FREE_MODEL_FALLBACK_SUPPORTED.copilot, false)
 })
 
@@ -376,7 +376,7 @@ test('ring ledger round-trips through protectedWriteFile and resolves parent slo
     state = advanceRingState(state, {
       window: 1, sibling: 'hermes', siblingSlot: 'sibling1',
       promotedToParentSlot: 'parent1', demotedFromParentSlot: null, parentSlot: null
-    }, { model: 'm/1', pool: 'nous-hermes-free', findingsPath: '/tmp/w1-hermes-findings.json' }, { nowIso: '2026-11-23T10:01:00.000Z' })
+    }, { model: 'm/1', pool: 'nous-hermes', findingsPath: '/tmp/w1-hermes-findings.json' }, { nowIso: '2026-11-23T10:01:00.000Z' })
     writeRingState(dir, state)
     const loaded = readRingState(dir)
     assert.equal(loaded.schema, 'ring-state/v1')
@@ -389,7 +389,7 @@ test('ring ledger round-trips through protectedWriteFile and resolves parent slo
     const wrapped = advanceRingState(loaded, {
       window: 5, sibling: 'hermes', siblingSlot: 'sibling1',
       promotedToParentSlot: 'parent1', demotedFromParentSlot: 'parent1', parentSlot: 'parent4'
-    }, { model: 'm/2', pool: 'nous-hermes-free', findingsPath: '/tmp/w5-hermes-findings.json' }, { nowIso: '2026-11-23T10:25:00.000Z' })
+    }, { model: 'm/2', pool: 'nous-hermes', findingsPath: '/tmp/w5-hermes-findings.json' }, { nowIso: '2026-11-23T10:25:00.000Z' })
     assert.equal(wrapped.round, 2)
     assert.equal(wrapped.slots.sibling1.role, 'sibling')
     assert.equal(wrapped.slots.sibling1.parentSlot, 'parent4')
@@ -518,7 +518,7 @@ test('swarm ask fails closed with exit 1 on missing value or unknown parent-slot
   // quotaAdmitted tracks 5h caps / weekly exhaustion, so it varies with live quota.
   const qsOut = execFileSync(process.execPath, [relayScript, 'quota-status'], { encoding: 'utf8' })
   assert.match(qsOut, /^swarm relay quota-status/m)
-  for (const pool of ['agy-gemini', 'agy-claude-gpt']) {
+  for (const pool of ['gemini-agy', 'claude-agy']) {
     const line = qsOut.split(/\r?\n/).find((l) => l.trim().startsWith(`${pool}:`))
     assert.ok(line, `${pool} must be listed`)
     assert.ok(line.includes('eligible=true') || line.includes('eligible=false'))
@@ -549,7 +549,7 @@ test('swarm-relay --quota-aware --write-plan persists a 0600 schedule artifact i
     assert.equal(onDisk.plan.assignments.length, 60)
     // No cadence-reserved Copilot windows: guest is availability-first.
     assert.ok(onDisk.plan.assignments.some((a) => a.pool === 'github-copilot'))
-    assert.ok(onDisk.plan.assignments.some((a) => a.pool === 'agy-gemini'))
+    assert.ok(onDisk.plan.assignments.some((a) => a.pool === 'gemini-agy'))
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
@@ -781,8 +781,8 @@ test('Phase 3 horizon math: rolling pool reset pulls the deadline earlier; drift
     assert.equal(computeHorizonDeadlineMs({ relayStartMs: start, ledgerPath: ledger }), start + fiveHours)
 
     // Uncapped $0 pools must not define a reset boundary...
-    const capped = new Set(['github-copilot', 'agy-gemini'])
-    writeFileSync(ledger, `${JSON.stringify({ quotaPool: 'nous-hermes-free', atMs: start - 60 * 60 * 1000 })}\n`)
+    const capped = new Set(['github-copilot', 'gemini-agy'])
+    writeFileSync(ledger, `${JSON.stringify({ quotaPool: 'nous-hermes', atMs: start - 60 * 60 * 1000 })}\n`)
     assert.equal(computeHorizonDeadlineMs({ relayStartMs: start, ledgerPath: ledger, cappedPools: capped }), start + fiveHours)
     // ...but capped pools (copilot / agy) do.
     writeFileSync(ledger, `${JSON.stringify({ quotaPool: 'github-copilot', atMs: start - 60 * 60 * 1000 })}\n`)
@@ -1062,7 +1062,7 @@ test('execute: gemini-api primary failure retries exactly one rotated alternate 
     // Ledger: one row per real CLI call, cumulative telemetry on each row.
     const ledger = readLedgerRows(home)
     assert.equal(ledger.length, 2)
-    assert.equal(ledger[0].quotaPool, 'gemini-api-key')
+    assert.equal(ledger[0].quotaPool, 'gemini-api')
     assert.equal(ledger[0].status, 'exit_1')
     assert.equal(ledger[0].primaryModel, 'gemini-3.8-flash')
     assert.equal(ledger[0].answeredModel, null)
@@ -1128,13 +1128,13 @@ test('execute: gemini-api primary + alternate failure ends the pool turn without
 
     const ledger = readLedgerRows(home)
     assert.equal(ledger.length, 3)
-    assert.equal(ledger[0].quotaPool, 'gemini-api-key')
+    assert.equal(ledger[0].quotaPool, 'gemini-api')
     assert.equal(ledger[0].status, 'exit_1')
-    assert.equal(ledger[1].quotaPool, 'gemini-api-key')
+    assert.equal(ledger[1].quotaPool, 'gemini-api')
     assert.equal(ledger[1].status, 'exit_1')
     assert.equal(ledger[1].primaryModel, 'gemini-3.8-flash')
     assert.equal(ledger[1].answeredModel, null)
-    assert.equal(ledger.some((row) => row.quotaPool === 'nous-hermes-free'), true)
+    assert.equal(ledger.some((row) => row.quotaPool === 'nous-hermes'), true)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -1198,11 +1198,11 @@ test('execute: available AGY participates in round-robin while gemini-api model 
     const quota = join(root, 'quota.json')
     writeFileSync(quota, JSON.stringify({
       pools: {
-        'agy-gemini': { weeklyRemainingPct: 60 },
-        'nous-hermes-free': { weeklyRemainingPct: 100 },
-        'gemini-api-key': { weeklyRemainingPct: 100 }
+        'gemini-agy': { weeklyRemainingPct: 60 },
+        'nous-hermes': { weeklyRemainingPct: 100 },
+        'gemini-api': { weeklyRemainingPct: 100 }
       },
-      conservePools: ['agy-gemini']
+      conservePools: ['gemini-agy']
     }))
     const env = {
       SWARM_RELAY_GEMINI_API_BIN: `${process.execPath} ${geminiBin}`,
@@ -1570,9 +1570,9 @@ test('execute: AGY same-pool retries require model-scoped failures at every hop 
       const quota = join(scenarioRoot, 'quota.json')
       writeFileSync(quota, JSON.stringify({
         pools: {
-          'agy-gemini': { weeklyRemainingPct: 75 },
+          'gemini-agy': { weeklyRemainingPct: 75 },
           // Disable cross-pool Lane 3 fallback so this test isolates same-pool retries.
-          'agy-claude-gpt': { weeklyRemainingPct: 0 }
+          'claude-agy': { weeklyRemainingPct: 0 }
         },
         conservePools: []
       }))
@@ -1621,7 +1621,7 @@ test('execute: AGY same-pool retries require model-scoped failures at every hop 
       assert.equal(rejected.out.windows[0].attemptedModels.length, 1)
       assert.equal(rejected.out.windows[0].attemptedModels[0].failureClass, expectedClass)
       assert.ok(rejected.out.windows[0].attemptedModels[0].stderrTail)
-      assert.equal(rejected.ledger.filter((row) => row.quotaPool === 'agy-gemini').length, 1)
+      assert.equal(rejected.ledger.filter((row) => row.quotaPool === 'gemini-agy').length, 1)
     }
 
     const alternateHardFailure = runScenario('eligible_first_alternate_hard_failure')

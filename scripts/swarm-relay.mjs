@@ -816,7 +816,7 @@ export const OPENCODE_MODEL_EXCEPTIONS = Object.freeze({
   // pool: a model can exhaust earlier than its siblings. When deepseek and
   // big-pickle are both exhausted, beam-free still serves; big-pickle alone
   // falls back to beam-free.
-  'opencode-console-opencode': Object.freeze({
+  'opencode-opencode': Object.freeze({
     'opencode/deepseek-v4.1-flash-free': Object.freeze(['opencode/big-pickle', 'opencode/beam-free']),
     'opencode/big-pickle': Object.freeze(['opencode/beam-free'])
   })
@@ -824,25 +824,24 @@ export const OPENCODE_MODEL_EXCEPTIONS = Object.freeze({
 
 // Backward-compatible alias exporting the verified exception roster per pool.
 export const OPENCODE_POOL_FALLBACK_MODELS = Object.freeze({
-  'opencode-console-opencode': Object.freeze([
+  'opencode-opencode': Object.freeze([
     'opencode/deepseek-v4.1-flash-free',
     'opencode/big-pickle',
     'opencode/beam-free'
   ]),
-  'opencode-console-openrouter': Object.freeze([]),
-  'opencode-console-nvidia': Object.freeze([]),
-  'opencode-console-groq': Object.freeze([]),
-  'opencode-vercel-ai-gateway': Object.freeze([]),
-  'opencode-console-vercel': Object.freeze([])
+  'openrouter-opencode': Object.freeze([]),
+  'nvidia-opencode': Object.freeze([]),
+  'groq-opencode': Object.freeze([]),
+  'opencode-vercel-ai-gateway': Object.freeze([])
 })
 
 // All 6 opencode pools have distinct daily quotas and share the same opencode CLI,
 // so the same resumeSessionId can be reused across pools before failing over to hermes/ai-ask-cloudflare.
 export const OPENCODE_POOL_PRIMARY_MODELS = Object.freeze({
-  'opencode-console-opencode': 'opencode/deepseek-v4.1-flash-free',
-  'opencode-console-groq': 'console-groq/openai/gpt-oss-120b',
-  'opencode-console-nvidia': 'console-nvidia/deepseek-ai/deepseek-v4.1-flash',
-  'opencode-console-openrouter': 'console-openrouter/openrouter/free',
+  'opencode-opencode': 'opencode/deepseek-v4.1-flash-free',
+  'groq-opencode': 'console-groq/openai/gpt-oss-120b',
+  'nvidia-opencode': 'console-nvidia/deepseek-ai/deepseek-v4.1-flash',
+  'openrouter-opencode': 'console-openrouter/openrouter/free',
   'opencode-console-google': 'console-google/gemini-3.8-flash',
   'opencode-vercel-ai-gateway': 'console-vercel-ai-gateway/nvidia/nemotron-3.5-lightning-free'
 })
@@ -861,9 +860,9 @@ export function opencodeFallbackModelsForPool(pool, primaryModel) {
  * than its siblings. Returns [] when the pool/primary is unknown.
  */
 export function agyFallbackModelsForPool(pool, primaryModel) {
-  const models = pool === 'agy-gemini'
+  const models = pool === 'gemini-agy'
     ? AGY_POOLS.gemini
-    : pool === 'agy-claude-gpt'
+    : pool === 'claude-agy'
       ? AGY_POOLS['claude-gpt']
       : null
   if (!Array.isArray(models) || !primaryModel) return []

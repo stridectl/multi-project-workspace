@@ -15,19 +15,19 @@ test('buildRelayQuotaSummary counts all provider-available pools without CONSERV
     ok: true,
     source: 'sqlite',
     quota: {
-      'nous-hermes-free': { weeklyRemainingPct: 100 },
-      'gemini-api-key': { weeklyRemainingPct: 42 },
-      'cloudflare-workers-ai': { weeklyRemainingPct: 100 },
-      'agy-gemini': { weeklyRemainingPct: 13 }
+      'nous-hermes': { weeklyRemainingPct: 100 },
+      'gemini-api': { weeklyRemainingPct: 42 },
+      'cloudflare-direct': { weeklyRemainingPct: 100 },
+      'gemini-agy': { weeklyRemainingPct: 13 }
     },
-    conservePools: ['agy-gemini']
+    conservePools: ['gemini-agy']
   }
   const budgets = loadPoolBudgets({ quota: statusInfo.quota, conservePools: statusInfo.conservePools })
   const summary = buildRelayQuotaSummary({
     stateDir: '/nonexistent-state',
     statusInfo,
     budgets,
-    countCalls: (pool) => (pool === 'gemini-api-key' ? 5 : pool === 'nous-hermes-free' ? 9 : 0)
+    countCalls: (pool) => (pool === 'gemini-api' ? 5 : pool === 'nous-hermes' ? 9 : 0)
   })
 
   assert.equal(summary.schema, 'relay-quota-summary/v1')
@@ -36,7 +36,7 @@ test('buildRelayQuotaSummary counts all provider-available pools without CONSERV
   // Monthly/weekly labels and ahead-of-pace conservation no longer exclude pools.
   // #205 registered cline-free / mistral-vibe / codex-exec (+3), #240 added 5 OpenCode console/vercel pools (+5),
   // graphn lane added 'graphn-ai' (+1) -> 19 pools, 16 eligible.
-  // #317 audit added 'colab-free'/'kaggle-free' policy entries (+2) -> 21 pools, 18 eligible.
+  // #317 audit added 'colab-remote'/'kaggle-remote' policy entries (+2) -> 21 pools, 18 eligible.
   // agy-argon consolidated into agy-gemini (2026-11-29) -> 20 pools, 18 eligible.
   assert.equal(summary.total, 20)
   assert.equal(summary.eligibleCount, 20)
@@ -57,14 +57,14 @@ test('buildRelayQuotaSummary ignores legacy conserve flags and synthetic caps', 
   const budgets = loadPoolBudgets({ quota: {}, conservePools: [] })
   // Mirror loadPoolBudgets' own cap arithmetic so the injected count agrees.
   for (const b of Object.values(budgets)) {
-    if (b.pool === 'agy-gemini') b.callsInWindow = 4
+    if (b.pool === 'gemini-agy') b.callsInWindow = 4
   }
   const summary = buildRelayQuotaSummary({
     stateDir: '/nonexistent-state',
     statusInfo,
     budgets,
     allowConserve: true,
-    countCalls: (pool) => (pool === 'agy-gemini' ? 4 : 0)
+    countCalls: (pool) => (pool === 'gemini-agy' ? 4 : 0)
   })
 
   assert.equal(summary.allowConserve, false)
@@ -72,8 +72,8 @@ test('buildRelayQuotaSummary ignores legacy conserve flags and synthetic caps', 
   // agy-gemini has a real 4/5h cap -> reasonCode cap5h; uncapped $0 pools stay admitted.
   // Note loadPoolBudgets already computes admitted=true for a conserve pool whose weekly
   // quota is intact, so eligibility (not admission) is what excludes it by default.
-  const gemini = summary.pools.find((p) => p.pool === 'agy-gemini')
-  const hermes = summary.pools.find((p) => p.pool === 'nous-hermes-free')
+  const gemini = summary.pools.find((p) => p.pool === 'gemini-agy')
+  const hermes = summary.pools.find((p) => p.pool === 'nous-hermes')
   assert.equal(gemini.reasonCode, 'admitted')
   assert.equal(gemini.eligible, true)
   assert.equal(gemini.cap, null)
@@ -87,12 +87,12 @@ test('formatRelayQuotaDoctor renders the summary line and lane lines, or an hone
     ok: true,
     headline: 'relay_quota: 2/10 available pools (3 observed calls/5h; round-robin allocation)',
     top: [
-      { pool: 'gemini-api-key', eligible: true, quotaAdmitted: true, remainingPct: 42, resetAt: null }
+      { pool: 'gemini-api', eligible: true, quotaAdmitted: true, remainingPct: 42, resetAt: null }
     ]
   }
   assert.deepEqual(formatRelayQuotaDoctor(summary), [
     'relay_quota: 2/10 available pools (3 observed calls/5h; round-robin allocation)',
-    '  gemini-api-key: eligible=true available=true remaining=42% reset=unknown'
+    '  gemini-api: eligible=true available=true remaining=42% reset=unknown'
   ])
   assert.deepEqual(formatRelayQuotaDoctor({ ...summary, top: [] }), [
     'relay_quota: 2/10 available pools (3 observed calls/5h; round-robin allocation)',

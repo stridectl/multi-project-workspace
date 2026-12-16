@@ -27,34 +27,32 @@ const GPT_OSS_PATTERN = /gpt-oss-(20b|120b|safeguard-20b)$/
  * and the sibling tokens in swarm-measure SIBLING_TOKENS. A pool absent here
  * (or with profile.cacheable === false) is treated as cacheUnknown.
  */
-export const POOL_CACHE_PROFILES = Object.freeze({
-  'console-groq': Object.freeze({
-    provider: 'groq',
-    cacheable: true,
-    ttlMs: TWO_HOURS_MS,
-    sliding: true,
-    discount: 0.5,
-    cacheableModelPattern: GPT_OSS_PATTERN
-  }),
-  'opencode-console-groq': Object.freeze({
-    provider: 'groq',
-    cacheable: true,
-    ttlMs: TWO_HOURS_MS,
-    sliding: true,
-    discount: 0.5,
-    cacheableModelPattern: GPT_OSS_PATTERN
-  }),
-  // Cloudflare Workers AI: no published prompt-cache contract (verified 2026-11-28) —
-  // explicitly NOT cacheable rather than unknown.
-  'cloudflare-workers-ai': Object.freeze({
-    provider: 'cloudflare',
-    cacheable: false,
-    reason: 'pool_no_published_cache_contract'
-  })
+const GROQ_CACHE_PROFILE = Object.freeze({
+  provider: 'groq',
+  cacheable: true,
+  ttlMs: TWO_HOURS_MS,
+  sliding: true,
+  discount: 0.5,
+  cacheableModelPattern: GPT_OSS_PATTERN
 })
-// Pools left out of the map (nous-hermes-free, vercel-ai-gateway, graphn-ai,
-// gemini-api-key, opencode-console-{google,nvidia,openrouter}, agy-*, github-copilot,
-// mistral-vibe, codex-exec, local-llama-cpp, cline-free) have no published cache
+// Cloudflare Workers AI: no published prompt-cache contract (verified 2026-11-28) —
+// explicitly NOT cacheable rather than unknown.
+const CLOUDFLARE_CACHE_PROFILE = Object.freeze({
+  provider: 'cloudflare',
+  cacheable: false,
+  reason: 'pool_no_published_cache_contract'
+})
+export const POOL_CACHE_PROFILES = Object.freeze({
+  'groq-opencode': GROQ_CACHE_PROFILE,
+  'console-groq': GROQ_CACHE_PROFILE,
+  'opencode-console-groq': GROQ_CACHE_PROFILE,
+  'cloudflare-direct': CLOUDFLARE_CACHE_PROFILE,
+  'cloudflare-workers-ai': CLOUDFLARE_CACHE_PROFILE
+})
+// Pools left out of the map (nous-hermes, vercel-direct, vercel-aider, graphn-ai,
+// gemini-api, opencode-console-google, nvidia-opencode, openrouter-opencode,
+// gemini-agy/claude-agy, github-copilot, mistral-vibe, openai-codex,
+// local-llama-cpp, cline-free) have no published cache
 // contract on this deployment: cacheAdvisory reports cacheUnknown=true. Never
 // schedule for cache savings on a cacheUnknown pool; measure first (task #313
 // harvests opencode tokens.cache; swarm-direct surfaces provider usage).

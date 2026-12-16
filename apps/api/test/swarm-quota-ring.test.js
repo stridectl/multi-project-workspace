@@ -15,27 +15,27 @@ import {
 
 test('loadPoolBudgets admits all available pools and excludes only provider-exhausted pools', () => {
   const budgets = loadPoolBudgets({
-    countCalls: (pool) => (pool === 'agy-gemini' ? 4 : 0),
-    quota: { 'agy-claude-gpt': { weeklyRemainingPct: 0 } },
+    countCalls: (pool) => (pool === 'gemini-agy' ? 4 : 0),
+    quota: { 'claude-agy': { weeklyRemainingPct: 0 } },
     conservePools: []
   })
-  assert.equal(budgets['agy-gemini'].cap, null)
-  assert.equal(budgets['agy-gemini'].admitted, true)
-  assert.equal(budgets['agy-gemini'].eligible, true)
+  assert.equal(budgets['gemini-agy'].cap, null)
+  assert.equal(budgets['gemini-agy'].admitted, true)
+  assert.equal(budgets['gemini-agy'].eligible, true)
 
-  assert.equal(budgets['agy-claude-gpt'].admitted, false)
-  assert.equal(budgets['agy-claude-gpt'].reason, 'provider_quota_exhausted')
+  assert.equal(budgets['claude-agy'].admitted, false)
+  assert.equal(budgets['claude-agy'].reason, 'provider_quota_exhausted')
 
-  assert.equal(budgets['nous-hermes-free'].admitted, true)
+  assert.equal(budgets['nous-hermes'].admitted, true)
   // Cloudflare's provider daily limit is not surfaced by our tooling: no artificial cap.
-  assert.equal(budgets['cloudflare-workers-ai'].limitKnown, false)
-  assert.equal(budgets['cloudflare-workers-ai'].cap, null)
-  assert.equal(budgets['cloudflare-workers-ai'].admitted, true)
+  assert.equal(budgets['cloudflare-direct'].limitKnown, false)
+  assert.equal(budgets['cloudflare-direct'].cap, null)
+  assert.equal(budgets['cloudflare-direct'].admitted, true)
 })
 
 test('selectSlot substitutes the next admitted sibling when the preferred one is excluded', () => {
   const ring = ['hermes', 'ai-ask-cloudflare', 'gemini-api', 'opencode']
-  const weekly = loadPoolBudgets({ countCalls: () => 0, quota: { 'nous-hermes-free': { weeklyRemainingPct: 0 } } })
+  const weekly = loadPoolBudgets({ countCalls: () => 0, quota: { 'nous-hermes': { weeklyRemainingPct: 0 } } })
   const picked = selectSlot({ ring, windowIndex: 0, budgets: weekly })
   assert.equal(picked.admitted, true)
   assert.equal(picked.sibling, 'ai-ask-cloudflare')
@@ -44,26 +44,26 @@ test('selectSlot substitutes the next admitted sibling when the preferred one is
 
   const capped = selectSlot({
     ring, windowIndex: 0,
-    budgets: loadPoolBudgets({ countCalls: (pool) => (pool === 'nous-hermes-free' ? 99 : 0) })
+    budgets: loadPoolBudgets({ countCalls: (pool) => (pool === 'nous-hermes' ? 99 : 0) })
   })
   // nous-hermes-free has no 5h cap, so the roster sibling is used as-is.
   assert.equal(capped.sibling, 'hermes')
   assert.equal(capped.substitutedFor, null)
 
-  assert.equal(poolForSibling('ai-ask-cloudflare'), 'cloudflare-workers-ai')
-  assert.equal(poolForSibling('gemini-api'), 'gemini-api-key')
-  assert.equal(poolForSibling('ai-ask-openrouter'), 'opencode-console-openrouter')
-  assert.equal(poolForSibling('ai-ask-groq'), 'opencode-console-groq')
-  assert.equal(poolForSibling('ai-ask-nvidia'), 'opencode-console-nvidia')
-  assert.equal(poolForSibling('opencode'), 'opencode-console-opencode')
-  assert.equal(poolForSibling('agy'), 'agy-gemini')
+  assert.equal(poolForSibling('ai-ask-cloudflare'), 'cloudflare-direct')
+  assert.equal(poolForSibling('gemini-api'), 'gemini-api')
+  assert.equal(poolForSibling('ai-ask-openrouter'), 'openrouter-opencode')
+  assert.equal(poolForSibling('ai-ask-groq'), 'groq-opencode')
+  assert.equal(poolForSibling('ai-ask-nvidia'), 'nvidia-opencode')
+  assert.equal(poolForSibling('opencode'), 'opencode-opencode')
+  assert.equal(poolForSibling('agy'), 'gemini-agy')
   assert.equal(poolForSibling('copilot'), 'github-copilot')
 })
 
 test('selectSlot admits any available pool regardless of former CONSERVE classification', () => {
   const ring = ['hermes', 'agy']
-  const budgets = loadPoolBudgets({ countCalls: () => 0, conservePools: ['agy-gemini'] })
-  assert.equal(budgets['agy-gemini'].conserve, false)
+  const budgets = loadPoolBudgets({ countCalls: () => 0, conservePools: ['gemini-agy'] })
+  assert.equal(budgets['gemini-agy'].conserve, false)
 
   const admitted = selectSlot({ ring, windowIndex: 1, budgets })
   assert.equal(admitted.sibling, 'agy')
@@ -75,13 +75,13 @@ test('selectSlot round-robins by distinct pool and skips duplicate sibling alias
   const ring = ['agy', 'agy-argon', 'gemini-api', 'hermes']
   const budgets = loadPoolBudgets({ countCalls: () => 0 })
   const first = selectSlot({ ring, windowIndex: 0, budgets })
-  assert.equal(first.pool, 'agy-gemini')
+  assert.equal(first.pool, 'gemini-agy')
   const second = selectSlot({ ring, windowIndex: 0, budgets, lastPool: first.pool })
-  assert.equal(second.pool, 'gemini-api-key')
+  assert.equal(second.pool, 'gemini-api')
   const third = selectSlot({ ring, windowIndex: 0, budgets, lastPool: second.pool })
-  assert.equal(third.pool, 'nous-hermes-free')
+  assert.equal(third.pool, 'nous-hermes')
   const fourth = selectSlot({ ring, windowIndex: 0, budgets, lastPool: third.pool })
-  assert.equal(fourth.pool, 'agy-gemini')
+  assert.equal(fourth.pool, 'gemini-agy')
 })
 
 test('selectSlot tries a healthy alias when an earlier alias in the same pool is in backoff', () => {
@@ -93,7 +93,7 @@ test('selectSlot tries a healthy alias when an earlier alias in the same pool is
     backoff: { agy: { backoffCount: 1, nextEligibleAtMs: nowMs + 60_000 } }
   })
   assert.equal(choice.sibling, 'agy-argon')
-  assert.equal(choice.pool, 'agy-gemini')
+  assert.equal(choice.pool, 'gemini-agy')
   assert.equal(choice.admitted, true)
 })
 
@@ -108,18 +108,18 @@ test('guest fallback tries a healthy alias when the first alias for its pool is 
   budgets['github-copilot'] = { ...budgets['github-copilot'], admitted: false }
   const choice = selectSlot({ ring, budgets, backoff, nowMs })
   assert.equal(choice.sibling, 'agy-argon')
-  assert.equal(choice.pool, 'agy-gemini')
+  assert.equal(choice.pool, 'gemini-agy')
   assert.equal(choice.admitted, true)
 })
 
 test('a recovered provider pool rejoins the next availability-first turn', () => {
   const ring = ['hermes', 'agy', 'gemini-api']
-  const exhausted = loadPoolBudgets({ quota: { 'agy-gemini': { weeklyRemainingPct: 0 } } })
+  const exhausted = loadPoolBudgets({ quota: { 'gemini-agy': { weeklyRemainingPct: 0 } } })
   const first = selectSlot({ ring, windowIndex: 0, budgets: exhausted })
-  assert.equal(first.pool, 'nous-hermes-free')
-  const recovered = loadPoolBudgets({ quota: { 'agy-gemini': { weeklyRemainingPct: 70 } } })
+  assert.equal(first.pool, 'nous-hermes')
+  const recovered = loadPoolBudgets({ quota: { 'gemini-agy': { weeklyRemainingPct: 70 } } })
   const next = selectSlot({ ring, windowIndex: 1, budgets: recovered, lastPool: first.pool })
-  assert.equal(next.pool, 'agy-gemini')
+  assert.equal(next.pool, 'gemini-agy')
   assert.equal(next.admitted, true)
 })
 
@@ -127,8 +127,8 @@ test('selectSlot returns an explicit deferred verdict when no pool is admitted',
   const ring = ['agy']
   const budgets = loadPoolBudgets({
     countCalls: () => 0,
-    quota: { 'agy-gemini': { weeklyRemainingPct: 0 } },
-    conservePools: ['agy-gemini']
+    quota: { 'gemini-agy': { weeklyRemainingPct: 0 } },
+    conservePools: ['gemini-agy']
   })
   const verdict = selectSlot({ ring, windowIndex: 0, budgets, allowConserve: true })
   assert.equal(verdict.admitted, false)
@@ -151,7 +151,7 @@ test('resolveRing applies the tier1-ring preset and rejects unknown presets', ()
   const plan = buildRelayPlan({ preset: 'tier1-ring', windows: 4, reportDir: '/tmp/relay-preset' })
   assert.equal(plan.siblings.length, 4)
   assert.equal(plan.windows, 4)
-  assert.equal(plan.assignments[3].pool, 'opencode-console-opencode')
+  assert.equal(plan.assignments[3].pool, 'opencode-opencode')
 })
 
 test('k5-pipeline-ring rotates stages and admits guest pools through ordinary round-robin turns', () => {
@@ -166,10 +166,10 @@ test('k5-pipeline-ring rotates stages and admits guest pools through ordinary ro
   assert.deepEqual(
     plan.assignments.slice(0, 5).map((a) => ({ job: a.job, sibling: a.sibling, pool: a.pool })),
     [
-      { job: 'discover', sibling: 'hermes', pool: 'nous-hermes-free' },
-      { job: 'case-solve', sibling: 'ai-ask-cloudflare', pool: 'cloudflare-workers-ai' },
+      { job: 'discover', sibling: 'hermes', pool: 'nous-hermes' },
+      { job: 'case-solve', sibling: 'ai-ask-cloudflare', pool: 'cloudflare-direct' },
       { job: 'build', sibling: 'cline', pool: 'cline-free' },
-      { job: 'review', sibling: 'direct-vercel', pool: 'vercel-ai-gateway' },
+      { job: 'review', sibling: 'direct-vercel', pool: 'vercel-direct' },
       { job: 'publish', sibling: 'copilot', pool: 'github-copilot' }
     ]
   )
@@ -179,7 +179,7 @@ test('k5-pipeline-ring rotates stages and admits guest pools through ordinary ro
   assert.equal(w30.round, 6)
   assert.equal(w30.job, 'publish')
   assert.equal(w30.sibling, 'agy')
-  assert.equal(w30.pool, 'agy-gemini')
+  assert.equal(w30.pool, 'gemini-agy')
 
   // Verify runtime selectSlot guest admission on Round 1 vs Round 6
   const budgets = loadPoolBudgets({ countCalls: () => 0 })
@@ -190,7 +190,7 @@ test('k5-pipeline-ring rotates stages and admits guest pools through ordinary ro
 
   const r6Guest = selectSlot({ ring: plan.siblings, windowIndex: 29, round: 6, budgets })
   assert.equal(r6Guest.sibling, 'agy')
-  assert.equal(r6Guest.pool, 'agy-gemini')
+  assert.equal(r6Guest.pool, 'gemini-agy')
 
   // A legacy Copilot call count is not a synthetic pool cap.
   const r6Capped = selectSlot({
@@ -219,22 +219,22 @@ test('readLiveSqliteQuota loads provider remaining percentages and reset timing 
   const live = readLiveSqliteQuota()
   assert.equal(live.ok, true)
   assert.equal(live.source, 'sqlite')
-  assert.ok(typeof live.quota['agy-gemini']?.weeklyRemainingPct === 'number')
-  assert.ok(typeof live.quota['agy-claude-gpt']?.weeklyRemainingPct === 'number')
+  assert.ok(typeof live.quota['gemini-agy']?.weeklyRemainingPct === 'number')
+  assert.ok(typeof live.quota['claude-agy']?.weeklyRemainingPct === 'number')
   assert.deepEqual(live.conservePools, [])
   // Deterministic budgets: live weekly percentages drift as quota refreshes.
   const budgets = loadPoolBudgets({
     countCalls: () => 0,
     quota: {
-      'agy-claude-gpt': { weeklyRemainingPct: 0 },
-      'agy-gemini': { weeklyRemainingPct: 16.65 }
+      'claude-agy': { weeklyRemainingPct: 0 },
+      'gemini-agy': { weeklyRemainingPct: 16.65 }
     },
     conservePools: live.conservePools
   })
-  assert.equal(budgets['agy-claude-gpt'].weeklyRemainingPct, 0)
-  assert.equal(budgets['agy-claude-gpt'].admitted, false)
-  assert.equal(budgets['agy-claude-gpt'].reason, 'provider_quota_exhausted')
-  assert.equal(budgets['agy-gemini'].conserve, false)
+  assert.equal(budgets['claude-agy'].weeklyRemainingPct, 0)
+  assert.equal(budgets['claude-agy'].admitted, false)
+  assert.equal(budgets['claude-agy'].reason, 'provider_quota_exhausted')
+  assert.equal(budgets['gemini-agy'].conserve, false)
 })
 
 test('#240: all 6 OpenCode pools (incl. opencode-vercel-ai-gateway) and codex-exec are registered in POOL_POLICY and DEFAULT_SIBLING_POOL', () => {
@@ -244,10 +244,10 @@ test('#240: all 6 OpenCode pools (incl. opencode-vercel-ai-gateway) and codex-ex
     assert.ok(POOL_POLICY[pool], `missing POOL_POLICY entry for ${pool}`)
   }
   assert.equal(poolForSibling('opencode-vercel'), 'opencode-vercel-ai-gateway')
-  assert.equal(poolForSibling('codex'), 'codex-exec')
-  assert.ok(POOL_POLICY['codex-exec'])
+  assert.equal(poolForSibling('codex'), 'openai-codex')
+  assert.ok(POOL_POLICY['openai-codex'])
   const budgets = loadPoolBudgets({ countCalls: () => 0 })
-  for (const pool of [...OPENCODE_POOLS, 'codex-exec']) {
+  for (const pool of [...OPENCODE_POOLS, 'openai-codex']) {
     assert.equal(budgets[pool].eligible, true, `expected ${pool} eligible`)
   }
 })
@@ -304,10 +304,10 @@ test('cline/vibe/codex pools are registered and admitted deterministically (#205
   // recordPoolCall attribute their 5h calls (sibling-validation matrix, 2026-11-24).
   assert.equal(poolForSibling('cline'), 'cline-free')
   assert.equal(poolForSibling('vibe'), 'mistral-vibe')
-  assert.equal(poolForSibling('codex'), 'codex-exec')
+  assert.equal(poolForSibling('codex'), 'openai-codex')
 
   const budgets = loadPoolBudgets({ countCalls: () => 0, quota: {}, conservePools: [] })
-  for (const pool of ['cline-free', 'mistral-vibe', 'codex-exec']) {
+  for (const pool of ['cline-free', 'mistral-vibe', 'openai-codex']) {
     assert.ok(budgets[pool], `missing budget row for ${pool}`)
     assert.equal(budgets[pool].eligible, true)
     assert.equal(budgets[pool].conserve, false)
@@ -327,10 +327,10 @@ test('round-robin availability admission stays deterministic while gemini-api mo
   const ring = ['hermes', 'gemini-api', 'agy']
   const budgets = loadPoolBudgets({
     countCalls: (pool) => (pool === 'github-copilot' ? 1 : 0),
-    quota: { 'agy-claude-gpt': { weeklyRemainingPct: 0 }, 'gemini-api-key': { weeklyRemainingPct: 100 } },
-    conservePools: ['agy-gemini']
+    quota: { 'claude-agy': { weeklyRemainingPct: 0 }, 'gemini-api': { weeklyRemainingPct: 100 } },
+    conservePools: ['gemini-agy']
   })
-  assert.equal(budgets['agy-gemini'].conserve, false)
+  assert.equal(budgets['gemini-agy'].conserve, false)
   assert.equal(budgets['github-copilot'].cap, null)
 
   // Relay composition: admission first, then rotation for whichever gemini-api window
@@ -368,7 +368,7 @@ test('SWARM-BACKOFF-RING-001 unified roster and build capability filtering', () 
   // #317 audit: opencode-vercel has its own dedicated rotation pool (was
   // aliased to the shared direct-vercel gateway, hiding its separate quota).
   assert.equal(ENTITY_ROSTER['opencode-vercel'].pool, 'opencode-vercel-ai-gateway')
-  assert.equal(ENTITY_ROSTER['direct-vercel'].pool, 'vercel-ai-gateway')
+  assert.equal(ENTITY_ROSTER['direct-vercel'].pool, 'vercel-direct')
   assert.equal(new Set(FILE_EDITING_ENTITIES).has('cline'), true)
   assert.equal(new Set(FILE_EDITING_ENTITIES).has('agy'), false)
   const ring = ['hermes', 'agy', 'gemini-api', 'cline']
@@ -419,18 +419,18 @@ test('direct-graphn is a registered roster entity with its own uncapped graphn-a
 // Provider window metadata is no longer used as a scheduler tier.
 // instead of assuming daily/weekly semantics. Guards against silent drift.
 test('ai-ask provider routes are fallback-only and retain distinct OpenRouter, Groq and NVIDIA pools', () => {
-  assert.equal(ENTITY_ROSTER['ai-ask-openrouter'].pool, 'opencode-console-openrouter')
-  assert.equal(ENTITY_ROSTER['ai-ask-groq'].pool, 'opencode-console-groq')
-  assert.equal(ENTITY_ROSTER['ai-ask-nvidia'].pool, 'opencode-console-nvidia')
+  assert.equal(ENTITY_ROSTER['ai-ask-openrouter'].pool, 'openrouter-opencode')
+  assert.equal(ENTITY_ROSTER['ai-ask-groq'].pool, 'groq-opencode')
+  assert.equal(ENTITY_ROSTER['ai-ask-nvidia'].pool, 'nvidia-opencode')
   assert.ok(['ai-ask-openrouter', 'ai-ask-groq', 'ai-ask-nvidia'].every((name) => ENTITY_ROSTER[name].fallbackOnly))
   const candidates = guestFallbackCandidates({ list: ['hermes', 'ai-ask-cloudflare', 'gemini-api'], round: 1 })
   for (const name of ['ai-ask-openrouter', 'ai-ask-groq', 'ai-ask-nvidia', 'ai-ask-gemini']) assert.ok(candidates.includes(name))
   const primaryOnly = selectSlot({ ring: ['ai-ask-openrouter', 'ai-ask-cloudflare'], budgets: loadPoolBudgets({ countCalls: () => 0 }) })
   assert.equal(primaryOnly.sibling, 'ai-ask-cloudflare', 'fallback-only lane must not preempt a primary roster lane')
-  assert.equal(ENTITY_ROSTER['ai-ask-cloudflare'].pool, 'cloudflare-workers-ai')
-  assert.equal(ENTITY_ROSTER['ai-ask-gemini'].pool, 'gemini-api-key')
+  assert.equal(ENTITY_ROSTER['ai-ask-cloudflare'].pool, 'cloudflare-direct')
+  assert.equal(ENTITY_ROSTER['ai-ask-gemini'].pool, 'gemini-api')
   assert.equal(ENTITY_ROSTER['ai-ask-gemini'].fallbackOnly, true)
-  assert.equal(ENTITY_ROSTER['gemini-api'].pool, 'gemini-api-key')
+  assert.equal(ENTITY_ROSTER['gemini-api'].pool, 'gemini-api')
   assert.deepEqual(resolveRing(null, 'tier1-ring'), ['hermes', 'ai-ask-cloudflare', 'gemini-api', 'opencode'])
 })
 
@@ -446,19 +446,19 @@ test('pool registry is internally consistent: roster <-> DEFAULT_SIBLING_POOL <-
 })
 
 test('former monthly/weekly labels do not create scheduler tiers or artificial caps', () => {
-  assert.equal(POOL_POLICY['opencode-console-opencode'].quotaWindow, undefined)
+  assert.equal(POOL_POLICY['opencode-opencode'].quotaWindow, undefined)
   assert.equal('cap5h' in POOL_POLICY['github-copilot'], false)
-  assert.equal('cap5h' in POOL_POLICY['agy-gemini'], false)
-  assert.equal('cap5h' in POOL_POLICY['agy-claude-gpt'], false)
+  assert.equal('cap5h' in POOL_POLICY['gemini-agy'], false)
+  assert.equal('cap5h' in POOL_POLICY['claude-agy'], false)
   // budgets projection still admits them by default (no invented numeric cap)
   const budgets = loadPoolBudgets({})
-  assert.equal(budgets['opencode-console-opencode'].admitted, true)
+  assert.equal(budgets['opencode-opencode'].admitted, true)
   assert.equal(budgets['mistral-vibe'].admitted, true)
-  assert.equal(budgets['codex-exec'].admitted, true)
+  assert.equal(budgets['openai-codex'].admitted, true)
 })
 
 
 
 test('agy-argon sibling is consolidated into the agy-gemini pool', () => {
-  assert.equal(poolForSibling('agy-argon'), 'agy-gemini')
+  assert.equal(poolForSibling('agy-argon'), 'gemini-agy')
 })
