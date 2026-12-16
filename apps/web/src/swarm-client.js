@@ -3,7 +3,16 @@
  * Zero direct DB or shell access — all state flows through swarm-api.
  */
 
-export const DEFAULT_SWARM_API_URL = 'http://127.0.0.1:4100/api/swarm'
+const DIRECT_SWARM_API_URL = 'http://127.0.0.1:4100/api/swarm'
+
+// Same-origin in Vite dev via the /swarm proxy (vite.config.js); static builds
+// have no proxy and keep the direct origin. VITE_SWARM_API_URL overrides both.
+export function defaultSwarmApiUrl(env = import.meta.env) {
+  if (env?.VITE_SWARM_API_URL) return String(env.VITE_SWARM_API_URL)
+  return env?.DEV ? '/swarm' : DIRECT_SWARM_API_URL
+}
+
+export const DEFAULT_SWARM_API_URL = defaultSwarmApiUrl()
 
 export function normalizeSwarmApiUrl(rawUrl) {
   let u = String(rawUrl || DEFAULT_SWARM_API_URL).trim().replace(/\/+$/, '')

@@ -45,7 +45,7 @@ it names 4097, 5174 and 4100 but not the dashboard trio (5173/3001/3002).
 | ID | Severity | Finding | Recommendation |
 |---|---|---|---|
 | F1 | medium | Five hardcoded `http://127.0.0.1:4097` origins in the desktop bundle (`LicenseAgreement.tsx:14,28`, `lib/swarm.ts:1`, `lib/backend.ts:1`, `lib/config.ts:17`); only one is behind a helper. | Route all through `lib/config.ts`; allow `VITE_COCLI_BACKEND_URL` for non-default ports. |
-| F2 | medium | Two origin policies in one dashboard: `/api` is proxied, swarm is called cross-origin on 4100. CORS and firewall rules differ per path. | Either proxy `/swarm` in Vite or document 4100 as a first-class direct origin. |
+| F2 | medium | Two origin policies in one dashboard: `/api` is proxied, swarm is called cross-origin on 4100. CORS and firewall rules differ per path. | **Resolved 2026-12-16:** `/swarm` is proxied to 4100 in `vite.config.js`; `defaultSwarmApiUrl()` uses `/swarm` in dev, keeps the direct origin for static builds, and `VITE_SWARM_API_URL` overrides both. |
 | F3 | low | Door map is split across `co-cli-launch --help`, `co-cli/AGENTS.md`, `apps/web/vite.config.js` and unit files; dashboard ports are absent from the help text. | One `door-map` section in the workspace README; help text references it. |
 | F4 | low | `co-cli-launch` stops the backend with `pkill -f backend/co_backend.py` (broad pattern) and `co.py` reuses an already-running backend without checking its config. | Match the exact pid/lock (`co.lock`) instead of a global pkill pattern. |
 | F5 | low | Bare `co-cli` (GUI) cannot be probed with `--help`; it hangs headless. Documented, but only in co-cli docs. | Keep the warning in the door map; never add a CLI surface to the GUI binary. |

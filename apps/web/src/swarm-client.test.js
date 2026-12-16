@@ -1,11 +1,25 @@
 import { describe, it, expect, vi } from 'vitest'
-import { createSwarmGuiClient, normalizeSwarmApiUrl } from './swarm-client.js'
+import { createSwarmGuiClient, defaultSwarmApiUrl, normalizeSwarmApiUrl } from './swarm-client.js'
+import viteConfig from '../vite.config.js'
 import { mountSwarmPanel } from './swarm-panel.js'
 
 describe('swarm-gui client & panel', () => {
   it('normalizes origin-only and full API URLs', () => {
     expect(normalizeSwarmApiUrl('http://127.0.0.1:4100')).toBe('http://127.0.0.1:4100/api/swarm')
     expect(normalizeSwarmApiUrl('http://127.0.0.1:4100/api/swarm/')).toBe('http://127.0.0.1:4100/api/swarm')
+  })
+
+  it('uses one origin policy: /swarm proxy in dev, direct origin for static builds', () => {
+    expect(defaultSwarmApiUrl({ DEV: true })).toBe('/swarm')
+    expect(defaultSwarmApiUrl({})).toBe('http://127.0.0.1:4100/api/swarm')
+    expect(defaultSwarmApiUrl({ DEV: true, VITE_SWARM_API_URL: 'http://example/api/swarm' }))
+      .toBe('http://example/api/swarm')
+  })
+
+  it('vite proxies /swarm to swarm-api', () => {
+    const proxy = viteConfig.server.proxy['/swarm']
+    expect(proxy.target).toContain('4100')
+    expect(proxy.rewrite('/swarm/status')).toBe('/api/swarm/status')
   })
 
   it('mounts panel and renders status, workflows, and kill-switch from swarm-api', async () => {
