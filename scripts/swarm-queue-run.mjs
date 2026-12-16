@@ -28,7 +28,7 @@ import {
   shouldHarvestTimeoutArtifact
 } from '../apps/api/src/toolchain/dispatch/job-queue.js'
 import { formatPlanPrompt, formatBuildPrompt, persistPlanArtifact } from '../apps/api/src/toolchain/dispatch/overnight-supervisor.js'
-import { scoreTask } from '../apps/api/src/toolchain/dispatch/task-prioritizer.js'
+import { scoreTask, pinnedQuotaPoolOf } from '../apps/api/src/toolchain/dispatch/task-prioritizer.js'
 import { createLeaseStore } from '../apps/api/src/toolchain/dispatch/lease-store.js'
 import { acquireOrchestratorLock, releaseOrchestratorLock, orchestratorLockPath, readOrchestratorLock } from './swarm-orchestrator-lock.mjs'
 import { classifyFailure, classifyFailureTail } from './swarm-relay.mjs'
@@ -523,8 +523,8 @@ async function main() {
   const tasks = readQueue(queueDir)
   const lastUsedByPool = {}
   for (const t of tasks) {
-    if (t.pinned?.compositeKey) {
-      const pool = t.pinned.compositeKey.split(':')[0]
+    const pool = pinnedQuotaPoolOf(t)
+    if (pool) {
       lastUsedByPool[pool] = Math.max(lastUsedByPool[pool] || 0, t.queue?.revision || 0)
     }
   }

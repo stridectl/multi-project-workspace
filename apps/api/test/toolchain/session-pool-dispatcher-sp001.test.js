@@ -102,16 +102,16 @@ const T0 = '2026-11-20T14:30:00Z'
 const obs = (quotaPool, extra = {}) => ({ quotaPool, observedAt: T0, ...extra })
 const ses = (sessionId, extra = {}) => ({ ...base, role: 'worker', sessionId, cacheState: 'warm_observed', ...extra })
 
-test('SP-002 backward compat: omitted quotaPool defaults to provider, then cli, then unknown', () => {
+test('SP-002 omitted quotaPool is unknown: provider/cli axes never derive a pool', () => {
   const plan = resolveDispatchTarget({ sessions: [ses('a')], request, now })
-  assert.equal(plan.selectedSession.quotaPool, 'google')
+  assert.equal(plan.selectedSession.quotaPool, 'unknown')
   assert.equal(plan.dispatchMode, 'fallback')
   assert.deepEqual(plan.quotaAssessment.map((q) => q.health), ['unknown'])
   assertInventorySchema(plan, schema, 'compat plan')
   const noProvider = resolveDispatchTarget({
     sessions: [], request: { role: 'worker', cli: 'agy', model: 'm' }, now
   })
-  assert.equal(noProvider.selectedSession.quotaPool, 'agy')
+  assert.equal(noProvider.selectedSession.quotaPool, 'unknown')
   assert.equal(noProvider.cliArtifactBoundary.mergeNativeArtifacts, false)
 })
 

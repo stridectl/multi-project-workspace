@@ -38,9 +38,9 @@ test('selectParallelBatch enforces maxLocalCpu=1, distinct pools, and writer wor
   const tasks = [
     { taskId: 'l1', priority: 'P0', costTier: 'local', state: 'queued', jobs: [{ id: 'j1', type: 'plan', status: 'pending' }] },
     { taskId: 'l2', priority: 'P0', costTier: 'local', state: 'queued', jobs: [{ id: 'j1', type: 'plan', status: 'pending' }] },
-    { taskId: 'b1', priority: 'P1', costTier: 'daily', pinned: { compositeKey: 'pool-a:cli:m' }, state: 'queued', jobs: [{ id: 'j1', type: 'build', status: 'pending' }] },
-    { taskId: 'b2', priority: 'P1', costTier: 'daily', pinned: { compositeKey: 'pool-b:cli:m' }, state: 'queued', jobs: [{ id: 'j1', type: 'build', status: 'pending' }] },
-    { taskId: 'r1', priority: 'P2', costTier: 'daily', pinned: { compositeKey: 'pool-c:cli:m' }, state: 'queued', jobs: [{ id: 'j1', type: 'review', status: 'pending' }] }
+    { taskId: 'b1', priority: 'P1', costTier: 'daily', pinned: { quotaPool: 'pool-a' }, state: 'queued', jobs: [{ id: 'j1', type: 'build', status: 'pending' }] },
+    { taskId: 'b2', priority: 'P1', costTier: 'daily', pinned: { quotaPool: 'pool-b' }, state: 'queued', jobs: [{ id: 'j1', type: 'build', status: 'pending' }] },
+    { taskId: 'r1', priority: 'P2', costTier: 'daily', pinned: { quotaPool: 'pool-c' }, state: 'queued', jobs: [{ id: 'j1', type: 'review', status: 'pending' }] }
   ]
   const batch = selectParallelBatch(tasks, { maxParallel: 3, maxLocalCpu: 1 })
   // Picks l1 (skips l2 due to maxLocalCpu=1), picks b1 (skips b2 due to same default-checkout writer), picks r1
@@ -49,11 +49,11 @@ test('selectParallelBatch enforces maxLocalCpu=1, distinct pools, and writer wor
 
 test('selectParallelBatch blocks write-write and read-write file conflicts while allowing concurrent reads', () => {
   const tasks = [
-    { taskId: 'w1', priority: 'P0', costTier: 'daily', pinned: { compositeKey: 'p1:c:m' }, worktree: 'wt1', writeFiles: ['a.js'], jobs: [{ id: 'j1', type: 'build', status: 'pending' }] },
-    { taskId: 'w2-same-file', priority: 'P0', costTier: 'daily', pinned: { compositeKey: 'p2:c:m' }, worktree: 'wt2', writeFiles: ['a.js'], jobs: [{ id: 'j1', type: 'build', status: 'pending' }] },
-    { taskId: 'r-dirty', priority: 'P1', costTier: 'daily', pinned: { compositeKey: 'p3:c:m' }, readFiles: ['a.js'], jobs: [{ id: 'j1', type: 'review', status: 'pending' }] },
-    { taskId: 'r-clean1', priority: 'P2', costTier: 'daily', pinned: { compositeKey: 'p4:c:m' }, readFiles: ['b.js'], jobs: [{ id: 'j1', type: 'review', status: 'pending' }] },
-    { taskId: 'r-clean2', priority: 'P2', costTier: 'daily', pinned: { compositeKey: 'p5:c:m' }, readFiles: ['b.js'], jobs: [{ id: 'j1', type: 'review', status: 'pending' }] }
+    { taskId: 'w1', priority: 'P0', costTier: 'daily', pinned: { quotaPool: 'p1' }, worktree: 'wt1', writeFiles: ['a.js'], jobs: [{ id: 'j1', type: 'build', status: 'pending' }] },
+    { taskId: 'w2-same-file', priority: 'P0', costTier: 'daily', pinned: { quotaPool: 'p2' }, worktree: 'wt2', writeFiles: ['a.js'], jobs: [{ id: 'j1', type: 'build', status: 'pending' }] },
+    { taskId: 'r-dirty', priority: 'P1', costTier: 'daily', pinned: { quotaPool: 'p3' }, readFiles: ['a.js'], jobs: [{ id: 'j1', type: 'review', status: 'pending' }] },
+    { taskId: 'r-clean1', priority: 'P2', costTier: 'daily', pinned: { quotaPool: 'p4' }, readFiles: ['b.js'], jobs: [{ id: 'j1', type: 'review', status: 'pending' }] },
+    { taskId: 'r-clean2', priority: 'P2', costTier: 'daily', pinned: { quotaPool: 'p5' }, readFiles: ['b.js'], jobs: [{ id: 'j1', type: 'review', status: 'pending' }] }
   ]
   const batch = selectParallelBatch(tasks, { maxParallel: 4 })
   assert.deepStrictEqual(batch.map((t) => t.taskId), ['w1', 'r-clean1', 'r-clean2'])

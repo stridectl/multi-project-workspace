@@ -21,9 +21,13 @@ function cacheStateOf(session) {
   return session.cacheState || session.observed?.cacheState || 'unknown'
 }
 
-/** Effective quota pool: explicit quotaPool, else provider, else cli, else 'unknown'. */
+/**
+ * Effective quota pool: explicit quotaPool only, else the caller's explicit
+ * cliFallback mapping, else 'unknown'. Provider/cli fields are separate axes
+ * and must never be derived into a pool identity (MM-NAMING-SYSTEM).
+ */
 export function quotaPoolOf(entity, cliFallback = null) {
-  return norm(entity?.quotaPool) ?? norm(entity?.provider) ?? norm(entity?.cli) ?? norm(cliFallback) ?? 'unknown'
+  return norm(entity?.quotaPool) ?? norm(cliFallback) ?? 'unknown'
 }
 
 function rolesOf(session) {

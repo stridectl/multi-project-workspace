@@ -193,6 +193,22 @@ describe('env contract versioning (v1/v2 migration)', () => {
     assert.deepEqual(selected.diagnostics, [{ type: 'version_unavailable', requested: 'v3', available: 'v2' }]);
   });
 
+  test('poolAliases reject duplicate, self, and canonical-colliding aliases', () => {
+    const base = v2Contract();
+    assert.throws(
+      () => validateEnvContract({ ...base, poolAliases: { 'pool-a': ['shared'], 'pool-b': ['shared'] } }),
+      /pool_alias_collision:shared:pool-a:pool-b/
+    );
+    assert.throws(
+      () => validateEnvContract({ ...base, poolAliases: { 'pool-a': ['pool-a'] } }),
+      /pool_self_alias:pool-a/
+    );
+    assert.throws(
+      () => validateEnvContract({ ...base, poolAliases: { 'pool-a': ['pool-b'], 'pool-b': [] } }),
+      /pool_canonical_alias_collision:pool-b:pool-a/
+    );
+  });
+
   test('selectEnvContractVersion defaults to v2 after reconciliation', () => {
     assert.deepEqual(selectEnvContractVersion({ env: {} }), {
       active: 'v2', available: 'v2', pinned: false, diagnostics: []

@@ -23,6 +23,19 @@ export const COST_TIER_BONUS = Object.freeze({
   remote: -5
 })
 
+/**
+ * Explicit quota pool pinned to a task, or null. Never derived from
+ * compositeKey: that field is an entity/lease identity whose format differs
+ * per producer (`task:<id>`, `case:<id>`, `<cli>:<sessionId>`), so its
+ * prefix is not a pool (MM-NAMING-SYSTEM: no cross-axis fallback derivation).
+ */
+export function pinnedQuotaPoolOf(task) {
+  const pinned = typeof task?.pinned?.quotaPool === 'string' ? task.pinned.quotaPool.trim() : ''
+  if (pinned) return pinned
+  const own = typeof task?.quotaPool === 'string' ? task.quotaPool.trim() : ''
+  return own || null
+}
+
 export function scoreTask(task) {
   const priorityKey = String(task?.priority || 'P2').toUpperCase()
   const base = PRIORITY_WEIGHTS[priorityKey] ?? PRIORITY_WEIGHTS.P2
@@ -36,7 +49,7 @@ export function scoreTask(task) {
 
 export function rankTasks(tasks, { lastUsedByPool = {} } = {}) {
   const lru = (t) => {
-    const pool = t?.pinned?.compositeKey?.split(':')[0] ?? t?.taskId ?? ''
+    const pool = pinnedQuotaPoolOf(t) ?? t?.costTier ?? t?.taskId ?? ''
     return lastUsedByPool[pool] ?? 0
   }
   return tasks.slice().sort((a, b) => {
@@ -65,7 +78,7 @@ export function selectParallelBatch(tasks, { maxParallel = 2, maxLocalCpu = 1, l
 
   for (const t of ranked) {
     if (batch.length >= maxParallel) break
-    const pool = t?.pinned?.compositeKey?.split(':')[0] ?? t?.costTier ?? t?.taskId
+    const pool = pinnedQuotaPoolOf(t) ?? t?.costTier ?? t?.taskId
     if (usedPools.has(pool)) continue
 
     const isLocal = pool === 'local-llama-cpp' || t?.costTier === 'local'

@@ -164,12 +164,24 @@ export function validateEnvContract(contract) {
       if (!pa || typeof pa !== 'object' || Array.isArray(pa)) {
         issues.push('pool_aliases_not_object')
       } else {
+        const ownedPoolAliases = new Map()
         for (const [canonical, legacyNames] of Object.entries(pa)) {
           if (!poolName.test(canonical)) issues.push(`invalid_pool_alias_canonical:${canonical}`)
           if (!Array.isArray(legacyNames)) {
             issues.push(`pool_aliases_not_array:${canonical}`)
-          } else if (legacyNames.some((name) => !poolName.test(name))) {
-            issues.push(`invalid_pool_alias_name:${canonical}`)
+          } else {
+            for (const name of legacyNames) {
+              if (!poolName.test(name)) issues.push(`invalid_pool_alias_name:${canonical}`)
+              if (name === canonical) issues.push(`pool_self_alias:${canonical}`)
+              const previous = ownedPoolAliases.get(name)
+              if (previous) issues.push(`pool_alias_collision:${name}:${previous}:${canonical}`)
+              ownedPoolAliases.set(name, canonical)
+            }
+          }
+        }
+        for (const [alias, canonical] of ownedPoolAliases) {
+          if (Object.hasOwn(pa, alias) && alias !== canonical) {
+            issues.push(`pool_canonical_alias_collision:${alias}:${canonical}`)
           }
         }
       }

@@ -22,6 +22,7 @@ import {
 } from '../../../../../scripts/swarm-state-dual-resolver.mjs'
 import { appendLifecycleTransition } from './lifecycle-audit.js'
 import { protectedWriteFile } from './mutation-guard.js'
+import { pinnedQuotaPoolOf } from './task-prioritizer.js'
 
 export const FIVE_HOURS_MS = 5 * 60 * 60 * 1000
 
@@ -289,7 +290,8 @@ function isPoolAvailable(pool, registry, nowMs) {
 
 /**
  * Resolve the quota pool for a queued task.
- * - Honors explicit `task.pinned.quotaPool` (or `task.pinned.compositeKey` prefix).
+ * - Honors explicit `task.pinned.quotaPool` / `task.quotaPool` only; compositeKey
+ *   is an entity/lease identity, never a pool (see pinnedQuotaPoolOf).
  * - Validates registration, tier policy, and availability; never silently falls back on a pin.
  * - For unpinned tasks, round-robins across all healthy, non-excluded, non-billingGuard
  *   registered pools permitted by `task.costTier` (excluding `local-llama-cpp` by default).
@@ -302,9 +304,7 @@ export function resolveTaskQuotaPool(task, {
   rotationIndex = 0,
   lastPool = null
 } = {}) {
-  const pinnedQuotaPool = typeof task?.pinned?.quotaPool === 'string' ? task.pinned.quotaPool.trim() : ''
-  const pinnedCompositePool = typeof task?.pinned?.compositeKey === 'string' ? task.pinned.compositeKey.split(':')[0].trim() : ''
-  const requestedPool = pinnedQuotaPool || pinnedCompositePool || null
+  const requestedPool = pinnedQuotaPoolOf(task)
 
   if (!requestedPool) {
     const excluded = new Set(Array.isArray(excludePools) ? excludePools : [])
