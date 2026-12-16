@@ -10,6 +10,9 @@ import { loadAuthorityState, evaluateAuthorization } from '../apps/api/src/toolc
 
 export const READINESS_SCHEMA = 'swarm.readiness/v1'
 export const DEFAULT_MAX_OBSERVATION_AGE_MS = 6 * 60 * 60 * 1000
+// poolUsagePolicy v2026-12-11.1: pool-usage (quota) evidence must be <=5h old, tier-independent.
+export const POOL_USAGE_POLICY_VERSION = '2026-12-11.1'
+export const DEFAULT_POOL_USAGE_MAX_AGE_MS = 5 * 60 * 60 * 1000
 const AGY_USAGE_LABELS = Object.freeze({ 'agy-gemini': 'gemini models', 'agy-claude-gpt': 'claude and gpt models' })
 const parseJson = p => { try { return JSON.parse(readFileSync(p, 'utf8')) } catch { return null } }
 const time = v => { const n = Date.parse(v || ''); return Number.isFinite(n) ? n : null }
@@ -238,7 +241,7 @@ function evaluateProviderObservation({ scope, target, leaseStoreObservations, se
   }
 }
 
-export function collectSwarmReadiness({ task, rootDir = process.cwd(), env = process.env, registryPath = null, stateDir = null, leaseStoreObservations = null, allowProviderBootstrap = false, nowMs = Date.now(), maxAgeMs = DEFAULT_MAX_OBSERVATION_AGE_MS, maxFutureSkewMs = 0 } = {}) {
+export function collectSwarmReadiness({ task, rootDir = process.cwd(), env = process.env, registryPath = null, stateDir = null, leaseStoreObservations = null, allowProviderBootstrap = false, nowMs = Date.now(), maxAgeMs = DEFAULT_MAX_OBSERVATION_AGE_MS, poolUsageMaxAgeMs = DEFAULT_POOL_USAGE_MAX_AGE_MS, maxFutureSkewMs = 0 } = {}) {
   const paths = statePaths(env)
   const registrySourcePath = registryPath || paths.sessionsRegistryPath
   const registry = parseJson(registrySourcePath)
@@ -320,7 +323,7 @@ export function collectSwarmReadiness({ task, rootDir = process.cwd(), env = pro
   const quotaAt = time(quotaObs?.observedAt)
   const quotaAgeMs = quotaAt === null ? null : nowMs - quotaAt
   const quotaPolicyRestrictive = quotaObs?.policy === 'conserve' || quotaObs?.exhausted === true
-  const quotaOk = Boolean(quotaObs && quotaAgeMs !== null && quotaAgeMs >= 0 && quotaAgeMs <= maxAgeMs && !quotaPolicyRestrictive)
+  const quotaOk = Boolean(quotaObs && quotaAgeMs !== null && quotaAgeMs >= 0 && quotaAgeMs <= poolUsageMaxAgeMs && !quotaPolicyRestrictive)
   const quotaDetail = quotaOk
     ? 'Fresh quota observation for ' + pool
     : !quotaObs
@@ -331,7 +334,7 @@ export function collectSwarmReadiness({ task, rootDir = process.cwd(), env = pro
           ? 'Quota observation timestamp is in the future for ' + (pool || 'unassigned pool')
           : quotaPolicyRestrictive
             ? 'Quota observation is restrictive for ' + pool + ': policy=' + (quotaObs.policy || 'unknown') + '; exhausted=' + String(quotaObs.exhausted === true)
-            : 'Quota observation stale: pool=' + pool + '; observedAt=' + new Date(quotaAt).toISOString() + '; ageMs=' + quotaAgeMs + '; maxAgeMs=' + maxAgeMs
+            : 'Quota observation stale: pool=' + pool + '; observedAt=' + new Date(quotaAt).toISOString() + '; ageMs=' + quotaAgeMs + '; maxAgeMs=' + poolUsageMaxAgeMs + '; poolUsagePolicy=' + POOL_USAGE_POLICY_VERSION
   const liveAgyQuota = cli === 'agy' ? auth.liveQuota : null
   const quota = liveAgyQuota
     ? {
@@ -384,7 +387,9 @@ export function collectSwarmReadiness({ task, rootDir = process.cwd(), env = pro
       ageMs: quotaAgeMs,
       policy: quotaObs?.policy || null,
       exhausted: quotaObs?.exhausted === true,
-      state: quotaOk ? 'fresh_healthy' : !quotaObs ? 'missing' : quotaAgeMs < 0 ? 'future_timestamp' : quotaAgeMs > maxAgeMs ? 'stale' : quotaPolicyRestrictive ? 'restrictive' : 'unknown'
+      maxAgeMs: poolUsageMaxAgeMs,
+      poolUsagePolicy: POOL_USAGE_POLICY_VERSION,
+      state: quotaOk ? 'fresh_healthy' : !quotaObs ? 'missing' : quotaAgeMs < 0 ? 'future_timestamp' : quotaAgeMs > poolUsageMaxAgeMs ? 'stale' : quotaPolicyRestrictive ? 'restrictive' : 'unknown'
     }
   }
   const loaded = loadAuthorityState({ env })
