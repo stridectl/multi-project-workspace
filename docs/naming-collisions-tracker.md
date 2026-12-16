@@ -146,3 +146,26 @@ Generic-word overlaps (`tier`/`quota`/`session`/`sandbox`/`archive` across
 p2p/co-cli/scratchpad) are subsystem-native and sanctioned — no migration.
 
 Entry poll remains frozen until Boundary-4 flip verified (Phase 0 above).
+
+## CLI audit (2026-12-16, user-requested; live PATH census + 3 auditors)
+
+### Toolchain manifest vs reality (.swarm-policy/toolchain, snapshot 2026-12-12)
+
+Source of truth today is `toolchain-manifest-corrected.json` (47 tools,
+verifier default `verify-tools.py:14`); baseline `toolchain-manifest.json`
+(45 tools) differs only by filename + caveat wording, same
+`manifest_version 1.0.0` — **C1 duality HIGH**. Current scripts cannot
+reproduce the corrected manifest (C2: `co-cli-launch` entries not derivable
+from probe lists; `build-manifest.py` discards `local_bin_entries`).
+
+| Finding | Evidence | Fix (dual-read sequence) |
+|---|---|---|
+| `opencode` (core cli) absent from manifest + probes; `~/.opencode/bin` in only 1 of 4 PATH profiles → false missing | corrected passim; `inventory-tools.sh:10`; `path-profiles.json:94` | Add `opencode,opencode2,kiro-cli,ai-ask,co-cli-launch,vibe-acp,vibe-app-server,path-prepend.sh,env.fish` probes dual-cycle; capture under `interactive_login` profile or source `~/.bashrc` |
+| No `cli` axis field in manifest or schema; tool name ≠ cli value would corrupt pool identity (`colab/kaggle→noname:cli:remote-execution`, `gemini-api→noname:cli:api-sdk`, 3 hermes wrappers→`hermes`) | schema `toolchain-manifest.schema.json:13,22`; v4 bindings | Additive optional `cli:` per tool from v4 `poolBindings`; old readers ignore unknown fields |
+| Version drift: `vibe` 3.2.2→3.2.3, `@openai/codex` 0.177.0→0.177.4, `@openai/codex-linux-x64` lags its own package, host uv 0.13.14→0.13.15; 13 live tools unprobed (`codex,pi,hermes*,agy,copilot,fx*,git,llama*`) | corrected tool entries; live census | Regenerate (`.bak-naming-*` first) + `--version` probes; verifier report-only version compare for path tools as additive step |
+| Retired `co-cli.sh` still probed (silent skip); `env.fish`/`path-prepend.sh` post-snapshot renames unrecorded | `inventory-tools.sh:10`, `inspect-wrappers.sh:10,30` | Dual-probe one cycle, then remove `co-cli.sh` probes after verify green |
+| Duplicate version surfaces ×3 (`tools[]` / `npm_global_packages` / `uv_distributions` / `host{}`), unconstrained tool-name grammar, split verdicts (`codex` presence-only vs pkg version) | corrected:31-82,134-600; schema:8,13 | Schema tightening LAST as separate cycle (bump const + `$id`); no code consumer reads baseline filename — retirement safe once corrected-only reads evidenced |
+| Two divergent inventories: TC manifest (only `verify-tools.py` reads it) vs mpw live discovery (`ai-cli-discovery.js` probes 15 incl missing claude/cline) | `verify-tools.py:14`; `apps/api/src/routes/tools.js:20-37` | TC stays host-inventory; mpw doctor remains live-scan authority; cross-link in docs, do not merge |
+
+Executor-CLI invocation audit and workspace-CLI surface audit still
+outstanding; their rows append here when they land.
