@@ -53,3 +53,26 @@ DEFERRED (larger cycle scoped) · OPEN.
 | Agents hardcoded state paths beyond migrated constants | orch_cli/registry_view own resolvers already honor DIR/ROOT; remaining sites are function-local defaults covered by pool_state resolver. |
 | Systemd installed-vs-repo diff in CI | Warn-only check added (check-systemd-units); failing gate needs a drift-free baseline decision first. |
 | Branch-prose convention | `<repo>:<branch>` in handoffs/docs by convention; same-SHA alias pruning needs explicit go-ahead per cluster. |
+
+## Forward plan (pre-registered 2026-12-16, board #473)
+
+No further naming implementation until its phase below is activated. Per-phase
+gate (all phases): board task in_progress -> isolated worktree (swarm worker,
+disjoint allowlist, no worker push) -> center diff review vs allowlist ->
+repo gate (mpw `CI=true ./workspace self-check` exit 0 before push; agents
+unittest discover + pytest evergreen; stridectl `npm test` + typecheck;
+curl-bridge `node scripts/test-all.mjs`) -> FF-merge + push -> tracker row
+updated + board done with SHA. Persisted-key/state migrations require a
+`.bak-naming-*` backup and dual-read or reader-canonicalization first.
+Entry poll (`swarm-tick-notify`) is frozen until Boundary-4 flip is verified.
+
+| Phase | Scope | Repos | Key risk / gate |
+|---|---|---|---|
+| 0. Flip verification | 17:37 flip outcome, first execute ticks, self-heal checks (scheduler-state script entry gone, snapshot keys canonical) | entry, mpw | Automation outcome; abort report-only path stays intact |
+| 1. Final discovery sweep (read-only) | Un-audited classes: JSON/SQLite field names (`quotaPool`/`pool`/`pool_id`, `status`/`state`), CLI flags/subcommands parity, log/event prefixes, state-tree directory naming, duplicate `/api/swarm/*` doors (4100 vs 4097), model-string parsing divergences (stridectl adapters) | all | Deliverable is a collision table only; no code |
+| 2. Queue filename namespacing | Kind-disjoint queue filenames: inventory live files by kind, choose subdirs vs enforced prefixes, dual-read migration with backup, reader sweep (readQueue, discover sync, queue-run, dashboards) | mpw + live state | Off-peak; rollback = backups; equivalence = same task set before/after |
+| 3. Provider env-key semantics | Per-consumer decision table (mpw keyring strip stays; stridectl keystore names stay BYOK; bridge GEMINI_MODEL alias read); code only where read-side aliasing is safe | mpw, stridectl, curl-bridge, co-cli | No persisted-key renames; contract aliases already declared |
+| 4. Systemd completeness | Promote installed swarm-overnight/health units + drop-ins into entry/systemd; retire/reconcile mpw docs/systemd drafts | entry, mpw | check-systemd-units covers every installed swarm unit |
+| 5. Field/flag convergence | From Phase 1 findings: canonical field names at producers (pool, status), dual-read at consumers, CLI flag parity (`--pool`/`--quota-pool`/`--gateway`) | all | One schema/format at a time; goldens updated deliberately |
+| 6. Conventions & prune | `<repo>:<branch>` prose convention in AGENTS.md; same-SHA alias branch prune per cluster with explicit list; new-dispatch worktree home frozen to `<repo>/.worktrees/` | workspace docs | Branch deletion needs per-cluster go-ahead; no remote deletes |
+| 7. Close-out | Full gates all repos; tracker rows all DONE/DISPOSITIONED; MM-NAMING-AXES marked superseded-by-SYSTEM; #466 closure proposal | workspace | Lifecycle-closure six gates evidenced per phase above |
