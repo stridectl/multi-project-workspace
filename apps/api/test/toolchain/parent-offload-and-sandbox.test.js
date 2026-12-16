@@ -32,7 +32,7 @@ test('#242: parent-mediated $0 offload gateway mediates translate, pack, summari
     assert.equal(tr.shadowCallsBlocked, true)
     assert.equal(tr.mediatedBy.parentSlot, 'parent2')
     assert.equal(tr.mediatedBy.parentCli, 'ai-ask-cloudflare')
-    assert.match(tr.result.normalized, /opencode-vercel-ai-gateway/)
+    assert.match(tr.result.normalized, /vercel-aider/)
 
     const packed = await handleParentOffload({ action: 'pack', payload: { files: [sampleFile], maxChars: 500 }, ringState })
     assert.equal(packed.ok, true)
@@ -113,7 +113,7 @@ test('#244: CLI wiring — swarm-ask --offload translate and swarm-case-solve so
   assert.equal(parsed.ok, true)
   assert.equal(parsed.action, 'translate')
   assert.equal(parsed.shadowCallsBlocked, true)
-  assert.match(parsed.result.normalized, /opencode-vercel-ai-gateway/)
+  assert.match(parsed.result.normalized, /vercel-aider/)
   assert.deepEqual(parsed.result.taskIds, ['#244'])
 
   const kase = createWorkItem({

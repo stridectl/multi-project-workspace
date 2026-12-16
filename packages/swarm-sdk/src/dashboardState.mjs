@@ -319,6 +319,19 @@ export function canonicalizeAgentPools(pools, aliasMap, canonicalPools = null) {
   return out
 }
 
+/**
+ * Canonicalize recent_ticks pool labels (rename only; ticks are events,
+ * not merged) so historic ledger rows render under canonical pool names.
+ */
+export function canonicalizeAgentTicks(ticks, aliasMap) {
+  if (!Array.isArray(ticks)) return ticks
+  return ticks.map((t) => {
+    if (!t || typeof t.pool !== 'string') return t
+    const canonical = aliasMap?.get(t.pool) || t.pool
+    return canonical === t.pool ? t : { ...t, pool: canonical }
+  })
+}
+
 export async function collectDashboardState({ env = process.env, runScaleGate } = {}) {
   const paths = statePaths(env)
   const resolved = resolveEnv(env)

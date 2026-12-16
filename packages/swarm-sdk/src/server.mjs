@@ -16,7 +16,7 @@ import {
   collectQueueActive,
   collectTimerInfo
 } from './swarmLive.mjs'
-import { canonicalizeAgentPools, collectDashboardState, loadPoolContract } from './dashboardState.mjs'
+import { canonicalizeAgentPools, canonicalizeAgentTicks, collectDashboardState, loadPoolContract } from './dashboardState.mjs'
 import { importEnvFile, listEnvFiles, readEnvFile } from './envFiles.mjs'
 import { collectJournalLog, collectTickLog, JOURNAL_UNITS } from './logs.mjs'
 import { runPreflight } from '../../../scripts/swarm-preflight.mjs'
@@ -528,6 +528,9 @@ export function createSwarmServer({
                   if (Array.isArray(data?.pools?.pools)) {
                     const { aliasMap, canonicalPools } = loadPoolContract(env, resolved)
                     data.pools.pools = canonicalizeAgentPools(data.pools.pools, aliasMap, canonicalPools)
+                    if (Array.isArray(data.recent_ticks)) {
+                      data.recent_ticks = canonicalizeAgentTicks(data.recent_ticks, aliasMap)
+                    }
                   }
                   sendJson(res, upRes.statusCode || 200, data)
                 } catch {

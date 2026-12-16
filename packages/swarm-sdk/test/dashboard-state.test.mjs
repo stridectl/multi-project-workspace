@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { canonicalizeAgentPools, collectDashboardState } from '../src/dashboardState.mjs'
+import { canonicalizeAgentPools, canonicalizeAgentTicks, collectDashboardState } from '../src/dashboardState.mjs'
 import { createSwarmServer } from '../src/server.mjs'
 
 const CONTRACT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'scripts', 'env-name-aliases.v2.json')
@@ -128,4 +128,17 @@ test('canonicalizeAgentPools flags unknown names legacy when canonical set known
   assert.equal(merged.find((p) => p.pool === 'vercel-aider').legacy, undefined)
   assert.equal(merged.find((p) => p.pool === 'gateway:colab').legacy, true)
   assert.equal(merged.find((p) => p.pool === 'opencode-console-groq').legacy, true)
+})
+
+test('canonicalizeAgentTicks renames alias pools, preserves other fields', () => {
+  const aliasMap = new Map([['aider', 'vercel-aider'], ['opencode', 'opencode-opencode']])
+  const ticks = [
+    { pool: 'aider', job: 'implement', tier: 'T1-daily' },
+    { pool: 'opencode-opencode', job: 'plan', tier: 'T1-daily' },
+    { pool: 'gateway:colab', job: 'discover' },
+    { job: 'review' },
+  ]
+  const out = canonicalizeAgentTicks(ticks, aliasMap)
+  assert.deepEqual(out.map((t) => t.pool), ['vercel-aider', 'opencode-opencode', 'gateway:colab', undefined])
+  assert.equal(out[0].job, 'implement')
 })

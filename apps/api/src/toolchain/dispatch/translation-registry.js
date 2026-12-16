@@ -58,6 +58,41 @@ export const DEFAULT_ALIASES = Object.freeze({
   })
 })
 
+let _poolTargetMap = null
+
+// Single-source normalization (MM-NAMING-SYSTEM): translation targets resolve
+// through the env contract aliasMap (plus its derived opencode-console-*
+// inverse) so emitted targetPools are canonical contract ids. Targets with
+// no contract equivalent (e.g. codex-exec) pass through legacy, visibly.
+function poolTargetMap() {
+  if (_poolTargetMap) return _poolTargetMap
+  const map = new Map()
+  try {
+    const doc = JSON.parse(readFileSync(new URL('../../../../../scripts/env-name-aliases.v2.json', import.meta.url), 'utf8'))
+    for (const [canonical, aliases] of Object.entries(doc.poolAliases || {})) {
+      map.set(canonical, canonical)
+      for (const alias of aliases || []) map.set(alias, canonical)
+      if (canonical.endsWith('-opencode')) {
+        map.set(`opencode-console-${canonical.slice(0, -'-opencode'.length)}`, canonical)
+      }
+    }
+  } catch {
+    // Contract unavailable: targets pass through unnormalized.
+  }
+  _poolTargetMap = map
+  return map
+}
+
+function canonicalPoolTarget(value) {
+  const map = poolTargetMap()
+  if (map.has(value)) return map.get(value)
+  if (typeof value === 'string' && value.startsWith('opencode-')) {
+    const stripped = value.slice('opencode-'.length)
+    if (map.has(stripped)) return map.get(stripped)
+  }
+  return value
+}
+
 export function resolveTranslationRegistryPath(env = process.env) {
   return statePaths(env).translationRegistryPath
 }
@@ -76,7 +111,10 @@ export function loadTranslationRegistry({ registryPath = null, env = process.env
   return {
     schema: TRANSLATION_REGISTRY_SCHEMA,
     path,
-    pools: { ...DEFAULT_ALIASES.pools, ...(persisted?.pools || {}) },
+    pools: Object.fromEntries(
+      Object.entries({ ...DEFAULT_ALIASES.pools, ...(persisted?.pools || {}) })
+        .map(([alias, target]) => [alias, canonicalPoolTarget(target)])
+    ),
     siblings: { ...DEFAULT_ALIASES.siblings, ...(persisted?.siblings || {}) },
     terms: { ...DEFAULT_ALIASES.terms, ...(persisted?.terms || {}) },
     phases: { ...DEFAULT_ALIASES.phases, ...(persisted?.phases || {}) }

@@ -17,7 +17,7 @@ test('#241 Layer 1: deterministic dictionary resolves pool/typo aliases and extr
     saveTranslationAlias('pools', 'my-custom-pool', 'opencode-console-groq', { registryPath })
 
     const loaded = loadTranslationRegistry({ registryPath })
-    assert.equal(loaded.pools['my-custom-pool'], 'opencode-console-groq')
+    assert.equal(loaded.pools['my-custom-pool'], 'groq-opencode')
 
     const res = translatePromptDeterministic(
       'fix swarm orgestration for opencode-versal-ai-gateway and my-custom-pool on #240 and #241',
@@ -25,11 +25,11 @@ test('#241 Layer 1: deterministic dictionary resolves pool/typo aliases and extr
     )
     assert.equal(res.layer, 'deterministic')
     assert.match(res.normalized, /orchestration/)
-    assert.match(res.normalized, /opencode-vercel-ai-gateway/)
-    assert.match(res.normalized, /opencode-console-groq/)
+    assert.match(res.normalized, /vercel-aider/)
+    assert.match(res.normalized, /groq-opencode/)
     assert.deepEqual(res.taskIds, ['#240', '#241'])
-    assert.ok(res.targetPools.includes('opencode-vercel-ai-gateway'))
-    assert.ok(res.targetPools.includes('opencode-console-groq'))
+    assert.ok(res.targetPools.includes('vercel-aider'))
+    assert.ok(res.targetPools.includes('groq-opencode'))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
