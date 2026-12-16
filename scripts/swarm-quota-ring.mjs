@@ -246,6 +246,8 @@ export function loadPoolBudgets({
     const exhausted = remainingPct <= 0 || sessionRemainingPct <= 0
     const coolingDown = Boolean(observed.cooldownUntil && Date.parse(observed.cooldownUntil) > nowMs)
     const quotaAdmitted = !exhausted && !coolingDown
+    // Conserve classification is deliberately retired (see tests): budgets
+    // never mark conserve; conservePools param kept for caller compatibility.
     const conserve = false
     const eligible = quotaAdmitted
     budgets[pool] = {

@@ -36,8 +36,11 @@ export function pinnedQuotaPoolOf(task) {
   return own || null
 }
 
+const PRIORITY_WORD_TO_TIER = Object.freeze({ urgent: 'P0', high: 'P1', medium: 'P2', low: 'P3' })
+
 export function scoreTask(task) {
-  const priorityKey = String(task?.priority || 'P2').toUpperCase()
+  const rawPriority = String(task?.priority || 'P2')
+  const priorityKey = PRIORITY_WORD_TO_TIER[rawPriority.trim().toLowerCase()] || rawPriority.toUpperCase()
   const base = PRIORITY_WEIGHTS[priorityKey] ?? PRIORITY_WEIGHTS.P2
   const blockerBonus = task?.blocker ? 25 : 0
   const unblocksBonus = Math.min(50, Math.max(0, Number(task?.unblocksCount || 0)) * 10)

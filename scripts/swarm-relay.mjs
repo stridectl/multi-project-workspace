@@ -373,11 +373,11 @@ export function resolveNextTaskId(currentTaskId, repoDir) {
     const stmt = connection.prepare(
       `SELECT id, title, status, priority
        FROM tasks
-       WHERE status IN ('in_progress', 'queued') AND id > ?
+       WHERE status IN ('in_progress', 'todo') AND id > ?
        ORDER BY CASE status WHEN 'in_progress' THEN 0 ELSE 1 END,
-                CASE priority WHEN 'P1' THEN 0 WHEN 'P2' THEN 1 WHEN 'P3' THEN 2
-                            WHEN 'high' THEN 0 WHEN 'medium' THEN 1 WHEN 'low' THEN 2
-                            ELSE 3 END,
+                CASE priority WHEN 'P0' THEN 0 WHEN 'urgent' THEN 0 WHEN 'P1' THEN 1 WHEN 'high' THEN 1
+                            WHEN 'P2' THEN 2 WHEN 'medium' THEN 2 WHEN 'P3' THEN 3 WHEN 'low' THEN 3
+                            ELSE 4 END,
                 id
        LIMIT 1`
     )

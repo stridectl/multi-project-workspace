@@ -586,8 +586,8 @@ case "$cmd" in
         try {
           const { DatabaseSync } = await import("node:sqlite");
           const db = new DatabaseSync(boardDb, { readOnly: true });
-          const rows = db.prepare("select id, status, priority, title from tasks where status in (?, ?) order by id desc limit 10").all("open", "in_progress");
-          console.log("board_tasks_total:", db.prepare("select count(*) as n from tasks where status in (?, ?)").get("open", "in_progress").n);
+          const rows = db.prepare("select id, status, priority, title from tasks where status in (?, ?) order by id desc limit 10").all("todo", "in_progress");
+          console.log("board_tasks_total:", db.prepare("select count(*) as n from tasks where status in (?, ?)").get("todo", "in_progress").n);
           console.log("board_tasks:", rows.map(r => `#${r.id}(${r.priority || "none"},${r.status})`).join(", ") || "none");
           db.close();
         } catch { /* board db unreadable — keep going */ }

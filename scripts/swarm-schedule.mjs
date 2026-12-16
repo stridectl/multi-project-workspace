@@ -55,7 +55,7 @@ export function caseToWorkItem(caseRow) {
 export function taskToWorkItem(taskRow) {
   if (!taskRow || taskRow.id == null) return null
   // Board priority values: urgent/high/medium/low -> SP-009 P-tiers.
-  const pMap = { urgent: 'P0', high: 'P1', medium: 'P2', low: 'P3' }
+  const pMap = { urgent: 'P0', high: 'P1', medium: 'P2', low: 'P3', p0: 'P0', p1: 'P1', p2: 'P2', p3: 'P3' }
   return {
     kind: 'task',
     id: `#${taskRow.id}`,

@@ -49,7 +49,7 @@ export function emitNotification({
     appendFileSync(eventsLogPath(stateDir), `${JSON.stringify(record)}\n`, { encoding: 'utf8', mode: 0o600 })
 
     if (desktop) {
-      const urgency = severity === 'critical' ? 'critical' : (severity === 'warn' ? 'normal' : 'low')
+      const urgency = severity === 'critical' ? 'critical' : ((severity === 'warn' || severity === 'warning') ? 'normal' : 'low')
       const res = spawnSync('notify-send', ['-u', urgency, `[${source}] ${record.title}`, record.body], {
         stdio: 'ignore',
         timeout: 3000

@@ -9,7 +9,7 @@
 
 import { createHash } from 'node:crypto'
 
-export const DISCOVERY_STATES = Object.freeze(['open_discovery', 'deferred', 'rejected', 'superseded'])
+export const DISCOVERY_STATES = Object.freeze(['open_discovery', 'deferred', 'rejected', 'superseded', 'promoted'])
 export const DISCOVERY_ORIGINS = Object.freeze(['operator', 'agent', 'system', 'external'])
 export const PERMISSION_CLASSES = Object.freeze(['READ', 'PROPOSE', 'MUTATE'])
 export const VERIFICATION_VERDICTS = Object.freeze(['passed', 'failed', 'inconclusive'])
@@ -292,7 +292,7 @@ export function demoteCaseToDiscovery(item, { reason = null, objective, goal, ev
   return withWorkMetadata(next, { reason, objective, goal, evidenceRefs, evidence, acceptanceCriteria, constraints, assumptions })
 }
 
-const TERMINAL_DISCOVERY_STATES = new Set(['rejected', 'superseded'])
+const TERMINAL_DISCOVERY_STATES = new Set(['rejected', 'superseded', 'promoted'])
 
 /**
  * Non-destructive discovery disposition (`deferred | rejected | superseded | open_discovery`).

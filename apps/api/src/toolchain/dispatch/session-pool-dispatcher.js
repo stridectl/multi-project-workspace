@@ -47,7 +47,10 @@ function routingKeyFor(w) {
 
 function rolesOf(session) {
   const list = Array.isArray(session.roles) ? session.roles : []
-  const all = [...list, session.role].map(norm).filter(Boolean)
+  const all = [...list, session.role]
+    .flatMap((r) => String(r ?? '').split('+'))
+    .map((r) => r.trim().replace(/-fallback$/, ''))
+    .filter(Boolean)
   return new Set(all)
 }
 
@@ -114,7 +117,7 @@ export function assessQuotaPools(observations = [], nowMs, maxAgeMs = DEFAULT_QU
 }
 
 function isCompatible(session, want, mode) {
-  if (!REUSABLE_STATUSES.has(String(session.status || 'idle'))) return false
+  if (!REUSABLE_STATUSES.has(String(session.status || ''))) return false
   if (!rolesOf(session).has(want.role)) return false
   if (norm(session.cli) !== want.cli) return false
   if (norm(session.repository) !== want.repository) return false
@@ -419,7 +422,7 @@ function resolveV11({
   }
 
   const identityMatch = (s, w) =>
-    V11_STATUSES.has(String(s.status || 'idle')) &&
+    V11_STATUSES.has(String(s.status || '')) &&
     rolesOf(s).has(w.role) &&
     norm(s.cli) === w.cli &&
     normalizeRepository(s.repository, platform) === w.repository &&

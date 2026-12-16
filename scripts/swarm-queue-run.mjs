@@ -655,7 +655,7 @@ async function main() {
         const poolMatches = sessions.filter((s) => s && s.quotaPool === requestedQuotaPool && s.cli && s.provider && s.model)
         poolSession = poolMatches.find((s) => s.status === 'active')
           || poolMatches.find((s) => s.status === 'standby' || s.status === 'idle')
-          || poolMatches[0]
+          || poolMatches.find((s) => !['exhausted', 'retired', 'interrupted'].includes(s.status))
           || null
       }
     } catch {}

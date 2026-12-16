@@ -75,9 +75,9 @@ export const TRANSITIONS = Object.freeze({
 
 /** Source states from which a transition is legal. Absent state = not checked. */
 const LEGAL_SOURCE_STATES = Object.freeze({
-  'wishlist>discovery': Object.freeze(['open_wishlist', 'deferred']),
-  'wishlist>case': Object.freeze(['open_wishlist', 'deferred']),
-  'wishlist>task': Object.freeze(['open_wishlist', 'deferred']),
+  'wishlist>discovery': Object.freeze(['open_wishlist', 'wishlist', 'deferred']),
+  'wishlist>case': Object.freeze(['open_wishlist', 'wishlist', 'deferred']),
+  'wishlist>task': Object.freeze(['open_wishlist', 'wishlist', 'deferred']),
   'discovery>wishlist': Object.freeze(['open_discovery', 'deferred']),
   'case>wishlist': Object.freeze(['open_case']),
   'task>wishlist': Object.freeze(['queued', 'awaiting_verification', 'failed']),

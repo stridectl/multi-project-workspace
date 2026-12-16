@@ -26,9 +26,10 @@ import { pinnedQuotaPoolOf } from './task-prioritizer.js'
 
 export const FIVE_HOURS_MS = 5 * 60 * 60 * 1000
 
-const SELF_IMPROVEMENT_FAILURE_STATUSES = new Set([
+export const TICK_FAILURE_STATUSES = new Set([
   'failed', 'parked', 'deferred_5h_cap', 'deferred_resource_gate', 'discovery_failed'
 ])
+const SELF_IMPROVEMENT_FAILURE_STATUSES = TICK_FAILURE_STATUSES
 
 /** Append idempotent, evidence-bearing lessons for unattended run failures. */
 export function captureSelfImprovementLessons({ ticks = [], registryPath, apply = false, now = new Date() } = {}) {

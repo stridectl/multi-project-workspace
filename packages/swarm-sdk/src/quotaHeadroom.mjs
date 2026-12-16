@@ -227,7 +227,7 @@ export function collectQuotaHeadroom({ env = process.env, stateDir = null, now =
     if (row.atMs < windowStart5h || row.atMs > nowMs) continue
     const agg = recent.get(row.pool) || { total: 0, ok: 0, failed: 0, last: 0 }
     agg.total += 1
-    if (row.status === 'ok' || row.status === 'exit_0') agg.ok += 1
+    if (row.status === 'ok') agg.ok += 1
     else agg.failed += 1
     if (row.atMs > agg.last) agg.last = row.atMs
     recent.set(row.pool, agg)
@@ -325,7 +325,7 @@ export function collectQuotaBurnRate({ env = process.env, stateDir = null, now =
     const start = bucketStartMs(row.atMs, bucket)
     const agg = byPool.get(row.pool).get(start) || { bucketStart: new Date(start).toISOString(), calls: 0, ok: 0, failed: 0, elapsedMs: 0 }
     agg.calls += 1
-    if (row.status === 'ok' || row.status === 'exit_0') agg.ok += 1
+    if (row.status === 'ok') agg.ok += 1
     else agg.failed += 1
     if (row.elapsedMs !== null) agg.elapsedMs += row.elapsedMs
     byPool.get(row.pool).set(start, agg)
@@ -539,7 +539,7 @@ export function collectPoolCooldowns({ env = process.env, stateDir = null, now =
       ledgerByPool.set(row.pool, agg)
     }
     agg.total += 1
-    const isOk = row.status === 'ok' || row.status === 'exit_0'
+    const isOk = row.status === 'ok'
     if (isOk) agg.ok += 1
     else agg.failed += 1
     agg.byStatus[row.status] = (agg.byStatus[row.status] || 0) + 1
