@@ -283,10 +283,17 @@ Worker reliability note (2026-12-16): pi workers aborted 3/3 (`This operation wa
 | E5 registry tuple identity, code side (w13) | mpw `ce8078a` | `registrySessionKey`/`findRegistrySession` tuple-prefer, bare fallback, empty ids never match; live JSON state migration NOT done (governed, pending) |
 | W6-lite fail-loud flags (w14 hermes) | mpw `5b75f69` | relay/queue-run/overnight reject unknown flags exit 2 (`--help` first; queue-run strict only as main, lenient on import); verified live on all three |
 | W7 co-cli door map (center, checkpoint `6541d1e`) | co-cli `5692bae` + host `~/.local/bin/co-cli-launch` | launcher `--help` exits 0 with three-door map (was: falls through to GUI-hang binary); docs port 5173→5174 truth |
-| W4 verdict | — | Phase A verified already landed: all six read routes HTTP-first to :4100 with consistent `source` labels. Phase B (dual-route `/action`↔`/stop|resume` + desktop migration) remains a separate cycle |
+| W4 verdict | co-cli `c06ba21` | Phase A verified already landed: all six read routes HTTP-first to :4100 with consistent `source` labels. **Phase B landed 2026-12-16**: dual-route `/stop|/resume` + desktop migration, `/action` shim retained (board #475) |
 | Central selfval copy re-schema (center) | state `.bak-naming-20261216` | 105 rows preserved, composite PK + labeled FTS rebuilt; historical cli values untouched |
 | Phase-2 live migration timing | decision 2026-12-16 | **Deferred to tomorrow off-peak** (user decision) — not flip night. Phase-1 dual-read code is live; on-write migration renames gradually meanwhile |
 
-Still remaining: Phase-2 Phase-2 live migration (tomorrow, quiesced) + Phase-3 retire-legacy-read; W4 Phase B; E3 `.opencode` dedup (supervised); swarm-registry live JSON tuple migration (governed state op after w13 code); toolchain regenerate + baseline retire cycle; X7 letter docs (tracker-covered); board #474/#466 close-out.
+### Round 4 (2026-12-16 evening; naming-adjacent close-outs, all pushed)
 
-Still remaining: W4 HTTP convergence + W7 co-cli door map (co-cli guard grant needed), W6 fail-loud flags (swarm children), X7 letter-validator docs, X22 resolver single-source (low), E3 `.opencode` agent dedup (supervised host config), Phase-2 Phase-2/3 live migration, toolchain regenerate/retire-baseline cycle, central selfval copy re-schema (state, governed), swarm-registry tuple ids (E5 state part).
+| Item | SHA(s) | Notes |
+|---|---|---|
+| Unified cadence | entry `21be3a2` | one 5-min `swarm-cadence.timer` replaces the overlapping overnight (5 min via drop-in) + core-tick (15 min); core phased from last success; live switch 18:35 with unit backup |
+| systemd units reconciliation | mpw `72122a2`, entry `73206f7`, agents `bf505bf`+`56bebd1` | `swarm core units-audit` (read-only); 10 in_sync / 0 drift / 2 documented drop-in overrides; DRAFT header = deployment marker; publication placeholders classified |
+| Door-map / proxy audit + fixes | mpw `d7f0b96` audit, co-cli `131ed11` F1, mpw `9f531b4` F7, co-cli `bf59348` F4, mpw `621803c` F2 | F1 single backend origin (`VITE_COCLI_BACKEND_URL`); F7 `swarm next --json`; F4 port-owner shutdown + launcher versioned in `scripts/`; F2 `/swarm` proxied to :4100 |
+| Stale board rows reconciled | board #333-#339, #340, #344, #345 | Verified delivered (module + dedicated suite; 35/35 and 13/13 green). No acceptance criteria were on record - reopen with specifics if behavior is missing |
+
+Still remaining: Phase-2 live migration (tomorrow, quiesced) + Phase-3 retire-legacy-read; E3 `.opencode` agent dedup (supervised host config); swarm-registry live JSON tuple migration (governed state op; board #477 armed 2026-12-17 10:30); toolchain regenerate + baseline retire cycle; X7 letter-validator docs; X22 resolver single-source (low); central selfval copy re-schema (governed state); board #474 close-out after Phase-2/3.
