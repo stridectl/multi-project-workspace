@@ -17,6 +17,7 @@ import {
   resolveDispatchTarget,
   exitCodeForPlans
 } from '../apps/api/src/toolchain/dispatch/session-pool-dispatcher.js'
+import { sessionIdOfCompositeKey } from '../apps/api/src/toolchain/dispatch/composite-key.js'
 import { createLeaseStore, resolveDispatchStateDir } from '../apps/api/src/toolchain/dispatch/lease-store.js'
 import { acquireOrchestratorLock, releaseOrchestratorLock } from './swarm-orchestrator-lock.mjs'
 import { statePaths } from './swarm-state-paths.mjs'
@@ -286,7 +287,7 @@ async function main() {
     (snapshot.inFlight || []).reduce((acc, f) => {
       const ck = f?.compositeKey
       if (!ck) return acc
-      const sid = ck.includes(':') ? ck.slice(ck.indexOf(':') + 1) : null
+      const sid = sessionIdOfCompositeKey(ck)
       const match = sid ? registry.sessions.find((s) => s.sessionId === sid) : null
       const qp = match?.quotaPool
       if (!qp) return acc

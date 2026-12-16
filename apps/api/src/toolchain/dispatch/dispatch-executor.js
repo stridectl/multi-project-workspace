@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { redactArgv, buildCliCommand, buildChildEnv, resolveOpencodeAgent } from './cli-commands.js'
 import { terminateTree } from './process-tree.js'
 import { classifyOutcome } from './outcome-classifier.js'
+import { normalizeCompositeKey } from './composite-key.js'
 import { parseIsoStrict } from './portability.js'
 
 const MAX_CAPTURED_OUTPUT_CHARS = 4000
@@ -99,7 +100,7 @@ export async function runDispatch({
 
   // 2. Stale check (snapshot)
   const snap = store.snapshot()
-  const currentLease = snap.leases.find(l => l.compositeKey === plan.compositeKey)
+  const currentLease = snap.leases.find(l => normalizeCompositeKey(l.compositeKey) === normalizeCompositeKey(plan.compositeKey))
   if (currentLease && currentLease.holder !== plan.idempotencyKey) {
     return record('deferred', { reason: `lease_conflict:${plan.compositeKey}` })
   }

@@ -32,7 +32,7 @@ const check = (plan, label = 'plan') => {
   return plan
 }
 
-const GOLDEN_V10 = "[{\"schemaVersion\":\"session-pool-dispatch/v1.0\",\"mode\":\"plan\",\"readOnly\":true,\"decidedAt\":\"2026-11-20T15:00:00.000Z\",\"action\":\"reuse_session\",\"selectedSession\":{\"compositeKey\":\"agy:warm\",\"sessionId\":\"warm\",\"cli\":\"agy\",\"role\":\"worker\",\"repository\":\"mpw\",\"gateway\":\"g1\",\"provider\":\"google\",\"model\":\"m-primary\",\"quotaPool\":\"p2\",\"cacheState\":\"warm_observed\"},\"fallbackUsed\":false,\"routingKey\":\"worker|mpw|agy|g1|google|m-primary|*\",\"dispatchMode\":\"fallback\",\"quotaAssessment\":[{\"quotaPool\":\"p1\",\"health\":\"healthy\",\"observedAt\":\"2026-11-20T14:30:00.000Z\",\"stale\":false},{\"quotaPool\":\"p2\",\"health\":\"unknown\",\"observedAt\":null,\"stale\":false},{\"quotaPool\":\"p3\",\"health\":\"unknown\",\"observedAt\":null,\"stale\":false},{\"quotaPool\":\"unknown\",\"health\":\"unknown\",\"observedAt\":null,\"stale\":false}],\"cliArtifactBoundary\":{\"cli\":\"agy\",\"mergeNativeArtifacts\":false},\"reasons\":[\"matched_composite_key:agy:warm\",\"preferred_warm_observed\",\"quota_pool_healthy_preferred\"]},{\"schemaVersion\":\"session-pool-dispatch/v1.0\",\"mode\":\"plan\",\"readOnly\":true,\"decidedAt\":\"2026-11-20T15:00:00.000Z\",\"action\":\"reuse_session\",\"selectedSession\":{\"compositeKey\":\"agy:fb\",\"sessionId\":\"fb\",\"cli\":\"agy\",\"role\":\"worker\",\"repository\":\"mpw\",\"gateway\":\"g1\",\"provider\":\"openai\",\"model\":\"m-fb\",\"quotaPool\":\"p3\",\"cacheState\":\"warm_observed\"},\"fallbackUsed\":true,\"routingKey\":\"worker|mpw|agy|g1|google|m-primary|*\",\"dispatchMode\":\"fallback\",\"quotaAssessment\":[{\"quotaPool\":\"p3\",\"health\":\"unknown\",\"observedAt\":null,\"stale\":false},{\"quotaPool\":\"unknown\",\"health\":\"unknown\",\"observedAt\":null,\"stale\":false}],\"cliArtifactBoundary\":{\"cli\":\"agy\",\"mergeNativeArtifacts\":false},\"reasons\":[\"primary_model_unavailable:m-primary\",\"fallback_independent_quota_pool:p3\",\"fallback_session_reused:m-fb\",\"model_not_switched\"]}]"
+const GOLDEN_V10 = "[{\"schemaVersion\":\"session-pool-dispatch/v1.0\",\"mode\":\"plan\",\"readOnly\":true,\"decidedAt\":\"2026-11-20T15:00:00.000Z\",\"action\":\"reuse_session\",\"selectedSession\":{\"compositeKey\":\"cli=agy|session=warm\",\"sessionId\":\"warm\",\"cli\":\"agy\",\"role\":\"worker\",\"repository\":\"mpw\",\"gateway\":\"g1\",\"provider\":\"google\",\"model\":\"m-primary\",\"quotaPool\":\"p2\",\"cacheState\":\"warm_observed\"},\"fallbackUsed\":false,\"routingKey\":\"worker|mpw|agy|g1|google|m-primary|*\",\"dispatchMode\":\"fallback\",\"quotaAssessment\":[{\"quotaPool\":\"p1\",\"health\":\"healthy\",\"observedAt\":\"2026-11-20T14:30:00.000Z\",\"stale\":false},{\"quotaPool\":\"p2\",\"health\":\"unknown\",\"observedAt\":null,\"stale\":false},{\"quotaPool\":\"p3\",\"health\":\"unknown\",\"observedAt\":null,\"stale\":false},{\"quotaPool\":\"unknown\",\"health\":\"unknown\",\"observedAt\":null,\"stale\":false}],\"cliArtifactBoundary\":{\"cli\":\"agy\",\"mergeNativeArtifacts\":false},\"reasons\":[\"matched_composite_key:cli=agy|session=warm\",\"preferred_warm_observed\",\"quota_pool_healthy_preferred\"]},{\"schemaVersion\":\"session-pool-dispatch/v1.0\",\"mode\":\"plan\",\"readOnly\":true,\"decidedAt\":\"2026-11-20T15:00:00.000Z\",\"action\":\"reuse_session\",\"selectedSession\":{\"compositeKey\":\"cli=agy|session=fb\",\"sessionId\":\"fb\",\"cli\":\"agy\",\"role\":\"worker\",\"repository\":\"mpw\",\"gateway\":\"g1\",\"provider\":\"openai\",\"model\":\"m-fb\",\"quotaPool\":\"p3\",\"cacheState\":\"warm_observed\"},\"fallbackUsed\":true,\"routingKey\":\"worker|mpw|agy|g1|google|m-primary|*\",\"dispatchMode\":\"fallback\",\"quotaAssessment\":[{\"quotaPool\":\"p3\",\"health\":\"unknown\",\"observedAt\":null,\"stale\":false},{\"quotaPool\":\"unknown\",\"health\":\"unknown\",\"observedAt\":null,\"stale\":false}],\"cliArtifactBoundary\":{\"cli\":\"agy\",\"mergeNativeArtifacts\":false},\"reasons\":[\"primary_model_unavailable:m-primary\",\"fallback_independent_quota_pool:p3\",\"fallback_session_reused:m-fb\",\"model_not_switched\"]}]"
 const NOW = '2026-11-20T15:00:00Z'
 const now = () => Date.parse(NOW)
 const ago = (min) => new Date(Date.parse(NOW) - min * 60000).toISOString()
@@ -54,7 +54,7 @@ test('constants: 7d TTL, cooldowns 503=5m 429=60s unavailable=15m, 30m backoff c
 test('H1/H2/H3/H4 session health gates', () => {
   const p1 = plan11({ sessions: [ses('dead', { status: 'retired' }), ses('ok')] })
   assert.equal(p1.selectedSession.sessionId, 'ok')
-  assert.ok(p1.reasons.includes('session_excluded:agy:dead:unresumable'))
+  assert.ok(p1.reasons.includes('session_excluded:cli=agy|session=dead:unresumable'))
 
   const exp = plan11({ sessions: [ses('old', { lastUsedAt: ago(8 * 24 * 60) })] })
   assert.equal(exp.action, 'create_session')
@@ -245,7 +245,7 @@ test('P1-P4 leases, expired lease, batch exclusion and lease intent', () => {
   assert.equal(leased.selectedSession.sessionId, 'other')
   const expired = plan11({ request: pr, sessions, leases: [{ compositeKey: 'agy:warm', holder: 'x', acquiredAt: ago(30), expiresAt: ago(5) }] })
   assert.equal(expired.selectedSession.sessionId, 'warm')
-  assert.ok(expired.reasons.includes('lease_expired_ignored:agy:warm'))
+  assert.ok(expired.reasons.includes('lease_expired_ignored:cli=agy|session=warm'))
 
   const batch = planParallelBatch({
     now, sessions, request: { role: 'worker', repository: 'mpw', cli: 'agy', gateway: 'g1', provider: 'google', model: 'm1' },
@@ -310,7 +310,7 @@ test('X1/X2 repository normalisation and strict timestamps', () => {
 
   const p = plan11({ sessions: [ses('s', { lastUsedAt: '2026-01-01T00:00:00' })] })
   assert.equal(p.action, 'reuse_session')
-  assert.ok(p.reasons.includes('invalid_timestamp:agy:s.lastUsedAt'))
+  assert.ok(p.reasons.includes('invalid_timestamp:cli=agy|session=s.lastUsedAt'))
   const win = plan11({ platform: 'win32', request: { ...req, repository: 'C:\\Repo\\MPW' }, sessions: [ses('w', { repository: 'c:/repo/mpw/' })] })
   assert.equal(win.selectedSession.sessionId, 'w')
 })

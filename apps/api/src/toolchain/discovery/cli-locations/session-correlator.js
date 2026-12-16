@@ -1,3 +1,5 @@
+import { compositeKeyFor } from '../../dispatch/composite-key.js'
+
 export const SESSION_CORRELATION_SCHEMA_VERSION = 'session-correlation/v1.0'
 
 const VALID_CACHE_STATES = new Set(['warm_observed', 'cold_observed', 'unknown', 'invalidated_suspected'])
@@ -17,7 +19,7 @@ export function correlateSessions({
   const correlations = sessions.map((session) => {
     const cli = String(session.cli || 'unknown')
     const sessionId = String(session.sessionId || '')
-    const compositeKey = `${cli}:${sessionId}`
+    const compositeKey = compositeKeyFor(cli, sessionId)
     const matched = cliMap.get(cli) || null
     const locs = matched?.locations || {}
 

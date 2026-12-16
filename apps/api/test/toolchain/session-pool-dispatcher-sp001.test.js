@@ -25,7 +25,7 @@ test('reuse prefers warm_observed session', () => {
   ]
   const plan = resolveDispatchTarget({ sessions, request, now })
   assert.equal(plan.action, 'reuse_session')
-  assert.equal(plan.selectedSession.compositeKey, 'agy:warm')
+  assert.equal(plan.selectedSession.compositeKey, 'cli=agy|session=warm')
   assert.equal(plan.cliArtifactBoundary.mergeNativeArtifacts, false)
   assertInventorySchema(plan, schema, 'reuse plan')
 })

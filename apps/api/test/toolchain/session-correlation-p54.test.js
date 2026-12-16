@@ -73,8 +73,8 @@ test('correlateSessions isolates identical sessionIds across CLIs and separates 
   assertInventorySchema(result, correlationSchema, 'P5.4 session correlation')
 
   const [agyCorr, claudeCorr, otherCorr] = result.correlations
-  assert.equal(agyCorr.compositeKey, 'agy:same-id-123')
-  assert.equal(claudeCorr.compositeKey, 'claude:same-id-123')
+  assert.equal(agyCorr.compositeKey, 'cli=agy|session=same-id-123')
+  assert.equal(claudeCorr.compositeKey, 'cli=claude|session=same-id-123')
   assert.notEqual(agyCorr.compositeKey, claudeCorr.compositeKey)
 
   assert.deepEqual(agyCorr.observed.verifiedArtifactDirs, ['/home/dev/.gemini/antigravity-cli/brain'])

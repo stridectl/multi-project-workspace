@@ -1,3 +1,5 @@
+import { normalizeCompositeKey } from './composite-key.js'
+
 /** Normalize the frozen SP-003 v1.1 planner contract for the SP-004 executor. */
 export function normalizeExecutionRequest(plannerPlan, { prompt, cwd } = {}) {
   if (!plannerPlan || typeof plannerPlan !== 'object' || Array.isArray(plannerPlan)) throw new TypeError('planner plan must be an object')
@@ -13,7 +15,7 @@ export function normalizeExecutionRequest(plannerPlan, { prompt, cwd } = {}) {
   if (!selected || typeof selected !== 'object') throw new TypeError('executable planner action requires selectedSession')
   if (typeof selected.cli !== 'string' || !selected.cli || ((typeof selected.model !== 'string' || !selected.model) && (typeof selected.sessionId !== 'string' || !selected.sessionId))) throw new TypeError('selectedSession requires cli and (model or sessionId)')
   if (!plannerPlan.idempotencyKey || typeof plannerPlan.idempotencyKey !== 'string') throw new TypeError('executable planner plan requires a non-null idempotencyKey')
-  if (selected.lease && (selected.lease.holder !== plannerPlan.idempotencyKey || selected.lease.compositeKey !== selected.compositeKey || !Number.isSafeInteger(selected.lease.ttlMs) || selected.lease.ttlMs <= 0)) throw new TypeError('planner lease intent is invalid')
+  if (selected.lease && (selected.lease.holder !== plannerPlan.idempotencyKey || normalizeCompositeKey(selected.lease.compositeKey) !== normalizeCompositeKey(selected.compositeKey) || !Number.isSafeInteger(selected.lease.ttlMs) || selected.lease.ttlMs <= 0)) throw new TypeError('planner lease intent is invalid')
   if (selected.compositeKey && !selected.lease) throw new TypeError('selected session compositeKey requires planner lease intent')
   return {
     executable: true,

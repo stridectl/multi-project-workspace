@@ -2,6 +2,9 @@ import { parseIsoStrict, normalizeRepository } from './portability.js'
 import { assessSessionHealth, DEFAULT_SESSION_TTL_MS, DEFAULT_HEALTH_OBSERVATION_MAX_AGE_MS } from './session-health.js'
 import { assessAvailability, isCoolingDown, DEFAULT_COOLDOWNS_MS, MAX_COOLDOWN_BACKOFF_MS } from './provider-availability.js'
 import { deriveIdempotencyKey, evaluateInFlight } from './idempotency.js'
+import { compositeKeyFor, normalizeCompositeKey } from './composite-key.js'
+
+export { compositeKeyFor, normalizeCompositeKey, sessionIdOfCompositeKey } from './composite-key.js'
 
 export { DEFAULT_SESSION_TTL_MS, DEFAULT_COOLDOWNS_MS, MAX_COOLDOWN_BACKOFF_MS }
 export const SESSION_POOL_DISPATCH_SCHEMA_VERSION = 'session-pool-dispatch/v1.0'
@@ -29,6 +32,8 @@ function cacheStateOf(session) {
 export function quotaPoolOf(entity, cliFallback = null) {
   return norm(entity?.quotaPool) ?? norm(cliFallback) ?? 'unknown'
 }
+
+
 
 function rolesOf(session) {
   const list = Array.isArray(session.roles) ? session.roles : []
@@ -198,7 +203,7 @@ function resolveV10({
     const cli = w.cli
     const sessionId = session ? norm(session.sessionId) : (norm(want.sessionId) ?? norm(request?.pinnedSessionId) ?? null)
     return {
-      compositeKey: session ? `${cli}:${sessionId ?? ''}` : null,
+      compositeKey: session ? compositeKeyFor(cli, sessionId ?? '') : null,
       sessionId,
       cli,
       role: w.role,
@@ -212,7 +217,7 @@ function resolveV10({
   }
 
   const noteReuse = (hit) => {
-    reasons.push(`matched_composite_key:${want.cli}:${norm(hit.session.sessionId)}`)
+    reasons.push(`matched_composite_key:${compositeKeyFor(want.cli, norm(hit.session.sessionId))}`)
     if (cacheStateOf(hit.session) === 'warm_observed') reasons.push('preferred_warm_observed')
     const name = quotaPoolOf(hit.session)
     const a = pools.get(name)
@@ -264,7 +269,7 @@ function resolveV10({
     model,
     quotaPool: norm(cand.quotaPool),
     provider: norm(cand.provider) ?? (cand.quotaPool ? null : want.provider),
-    gateway: norm(cand.gateway) ?? (cand.quotaPool ? null : want.gateway)
+    gateway: norm(cand.gateway) ?? want.gateway
   }
   reasons.push(top.independent ? `fallback_independent_quota_pool:${top.candPool}` : `fallback_shares_quota_pool:${top.candPool}`)
   const hit = pickBest(pool, fbWant, mode, pools)
@@ -327,7 +332,7 @@ function resolveV11({
   const addReason = (r) => { if (!reasons.includes(r)) reasons.push(r) }
   const unavailable = new Set(unavailableModels.map(String))
   const pool = [...sessions, ...fallbackCandidates.filter((c) => c && c.sessionId)]
-  const excludeSet = new Set(excludeCompositeKeys)
+  const excludeSet = new Set([...excludeCompositeKeys].map((k) => normalizeCompositeKey(k)))
   const idempotencyKey = deriveIdempotencyKey({
     workItem: want.workItem, role: want.role, repository: want.repository, attemptScope: request.attemptScope
   })
@@ -423,7 +428,7 @@ function resolveV11({
     const excluded = []
     pool.forEach((s, index) => {
       if (!s || !identityMatch(s, w)) return
-      const ck = `${w.cli}:${norm(s.sessionId) ?? ''}`
+      const ck = compositeKeyFor(w.cli, norm(s.sessionId) ?? '')
       if (excludeSet.has(ck)) { addReason(`batch_exclusion:${ck}`); excluded.push({ kind: 'batch_exclusion' }); return }
       const health = assessSessionHealth(s, nowMs, { sessionTtlMs, healthMaxAgeMs })
       health.invalidTimestamps.forEach((f) => warnings.add(`invalid_timestamp:${ck}.${f}`))
@@ -432,7 +437,7 @@ function resolveV11({
         excluded.push({ kind: 'health' })
         return
       }
-      const own = leases.filter((l) => l && l.compositeKey === ck)
+      const own = leases.filter((l) => l && normalizeCompositeKey(l.compositeKey) === normalizeCompositeKey(ck))
       const live = own.filter((l) => (parseIsoStrict(l.expiresAt) ?? 0) > nowMs)
       own.filter((l) => !live.includes(l)).forEach(() => addReason(`lease_expired_ignored:${ck}`))
       if (live.length && (mode === 'parallel' || !idempotencyKey || live.some((l) => l.holder !== idempotencyKey))) {
@@ -543,7 +548,7 @@ function resolveV11({
   const first = tryCandidate(primary)
   if (first) {
     if (first.hit) {
-      addReason(`matched_composite_key:${want.cli}:${first.hit.ck}`)
+      addReason(`matched_composite_key:${normalizeCompositeKey(first.hit.ck)}`)
       if (cacheStateOf(first.hit.s) === 'warm_observed') addReason('preferred_warm_observed')
       const a = pools.get(first.hit.qp)
       if (a) addReason(`quota_pool_${a.health}:${first.hit.qp}@${a.observedAt}`)
@@ -569,7 +574,7 @@ function resolveV11({
         independent: candPool !== primaryPool,
         health: HEALTH_RANK[pools.get(candPool)?.health || 'unknown'] ?? 0,
         provider: norm(c.cand.provider) ?? (explicit ? null : want.provider),
-        gateway: norm(c.cand.gateway) ?? (explicit ? null : want.gateway),
+        gateway: norm(c.cand.gateway) ?? want.gateway,
         isPrimary: false
       }
     })
@@ -640,7 +645,7 @@ export function planParallelBatch({ requests = [], ...shared } = {}) {
       excludeCompositeKeys: [...exclude]
     })
     plans.push(plan)
-    if (plan.action === 'reuse_session' && plan.selectedSession?.compositeKey) exclude.add(plan.selectedSession.compositeKey)
+    if (plan.action === 'reuse_session' && plan.selectedSession?.compositeKey) exclude.add(normalizeCompositeKey(plan.selectedSession.compositeKey))
   }
   return plans
 }

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { parseIsoStrict } from './portability.js'
+import { normalizeCompositeKey } from './composite-key.js'
 
 /** Model/session/pool are deliberately excluded so a fallback retry keeps the same key. */
 export function deriveIdempotencyKey({ workItem, role, repository, attemptScope = 'default' } = {}) {
@@ -16,7 +17,7 @@ export function deriveIdempotencyKey({ workItem, role, repository, attemptScope 
  */
 export function evaluateInFlight(inFlight = [], idempotencyKey, nowMs, { forceRetry = false } = {}) {
   const mine = idempotencyKey ? (Array.isArray(inFlight) ? inFlight : []).filter((e) => e?.idempotencyKey === idempotencyKey) : []
-  const failedCompositeKeys = new Set(mine.filter((e) => e.status === 'failed' && e.compositeKey).map((e) => String(e.compositeKey)))
+  const failedCompositeKeys = new Set(mine.filter((e) => e.status === 'failed' && e.compositeKey).map((e) => normalizeCompositeKey(String(e.compositeKey))))
   const leaseMs = (e) => parseIsoStrict(e.leaseExpiresAt)
   const live = mine.find((e) => e.status === 'running' && (leaseMs(e) ?? 0) > nowMs)
   if (live) return { outcome: 'await', entry: live, nextEligibleAtMs: leaseMs(live), reasons: [`await_in_flight:${idempotencyKey}`], failedCompositeKeys }
