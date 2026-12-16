@@ -53,7 +53,7 @@ const fail = (msg) => { process.stderr.write(`swarm-queue-run: ${msg}\n`); proce
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 
 export function resolveQueueRunnerPaths({ stateDir: stateDirArg = null, queueDir: queueDirArg = null, quotaLedgerDir: quotaLedgerDirArg = null, env = process.env } = {}) {
-  let stateDir = resolve(String(stateDirArg || env.SWARM_STATE_DIR || env.SWARM_STATE_ROOT || statePaths(env).root))
+  let stateDir = resolve(String(stateDirArg || statePaths(env).root))
   const requestedQueueDir = queueDirArg ? resolve(String(queueDirArg)) : null
   let stateDirCorrection = null
   const isQueueActivePath = basename(stateDir) === 'active' && basename(dirname(stateDir)) === 'queue'

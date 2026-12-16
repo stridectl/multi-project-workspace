@@ -15,7 +15,17 @@ MPW_DIR="${MPW_DIR:-$(dirname -- "$SWARM_CLI_DIR")}"
 SWARM_WORKSPACE_ROOT="${SWARM_WORKSPACE_ROOT:-$(dirname -- "$MPW_DIR")}"
 # SWARM-PORTABLE-001: one env contract for every state path. SWARM_STATE_DIR wins so a
 # clone/container/CI runner never writes into the developer's real state tree.
-STATE_ROOT="${SWARM_STATE_DIR:-${SWARM_STATE_ROOT:-$HOME/.local/state/curl-ai-bridge}}"
+if [ -n "${SWARM_STATE_DIR:-}" ]; then
+  if [ -z "$(printf '%s' "$SWARM_STATE_DIR" | tr -d '[:space:]')" ]; then
+    echo "swarm: state_root_invalid: SWARM_STATE_DIR is whitespace-only" >&2
+    exit 78
+  fi
+  STATE_ROOT="$SWARM_STATE_DIR"
+elif [ -n "${SWARM_STATE_ROOT:-}" ]; then
+  STATE_ROOT="$SWARM_STATE_ROOT"
+else
+  STATE_ROOT="$HOME/.local/state/curl-ai-bridge"
+fi
 # Do not silently inherit the historical legacy/gen-1 defaults for an interactive
 # CLI invocation. The migrated live root inherits the effective systemd contract;
 # alternate roots must provide an explicit, validated mode.

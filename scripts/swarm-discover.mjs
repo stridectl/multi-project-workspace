@@ -275,7 +275,7 @@ export function parseSeedPayload(parsed) {
     for (const w of parsed.prioritized_work) {
       if (!w?.id) continue
       items.push({
-        taskId: String(w.id).toLowerCase(),
+        taskId: String(w.id),
         summary: w.title || w.summary || w.id,
         priority: w.priority || 'P2',
         costTier: w.costTier || 'daily',
@@ -301,7 +301,7 @@ export function parseSeedPayload(parsed) {
     for (const c of parsed.multi_option_cases) {
       if (!c?.id) continue
       items.push({
-        taskId: String(c.id).toLowerCase(),
+        taskId: String(c.id),
         summary: c.title || c.id,
         priority: c.priority || 'P2',
         costTier: c.costTier || 'local',
@@ -704,13 +704,13 @@ export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, cas
   const existing = readQueue(queueDir)
   const supersessionPlan = planEvidenceSupersession({ liveCandidates: candidates, existingTasks: existing })
   const supersession = applyEvidenceSupersession(queueDir, supersessionPlan, { apply, auditDir })
-  const existingIds = new Set(existing.map((t) => t.taskId))
+  const existingIds = new Set(existing.map((t) => String(t.taskId).toLowerCase()))
   // #431: supersession seeds replacement tasks before the main loop runs. Treat
   // seeded replacement IDs as already-existing so the main loop never creates a
   // duplicate for a candidate whose taskId matches a just-seeded replacement.
-  for (const id of (supersession.seeded || [])) existingIds.add(id)
-  const existingCaseIds = new Set(caseDir ? readCases(caseDir).map((c) => c.id) : [])
-  const existingDiscoveryIds = new Set(discoveryDir ? readDiscoveries(discoveryDir).map((d) => d.id) : [])
+  for (const id of (supersession.seeded || [])) existingIds.add(String(id).toLowerCase())
+  const existingCaseIds = new Set(caseDir ? readCases(caseDir).map((c) => String(c.id).toLowerCase()) : [])
+  const existingDiscoveryIds = new Set(discoveryDir ? readDiscoveries(discoveryDir).map((d) => String(d.id).toLowerCase()) : [])
   const fpHash = (v) => (v && typeof v === 'object' ? (v.hash || v.digest || null) : v || null)
   // #210/#212: fingerprint dedupe. A candidate matching an already-tracked resting record
   // is attached to it rather than duplicated into a second contradictory task/case/discovery.
@@ -742,7 +742,7 @@ export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, cas
       c.state = 'open_discovery'
     }
     if (c.kind === 'discovery') {
-      if (existingDiscoveryIds.has(c.taskId)) {
+      if (existingDiscoveryIds.has(String(c.taskId).toLowerCase())) {
         skipped.push(c.taskId)
         continue
       }
@@ -785,7 +785,7 @@ export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, cas
       continue
     }
     if (c.kind === 'case') {
-      if (existingCaseIds.has(c.taskId)) {
+      if (existingCaseIds.has(String(c.taskId).toLowerCase())) {
         skipped.push(c.taskId)
         continue
       }
@@ -815,7 +815,7 @@ export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, cas
       cases.push(c.taskId)
       continue
     }
-    if (existingIds.has(c.taskId)) {
+    if (existingIds.has(String(c.taskId).toLowerCase())) {
       skipped.push(c.taskId)
       continue
     }

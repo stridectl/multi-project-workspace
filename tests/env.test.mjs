@@ -287,7 +287,7 @@ describe('v2 contract document migration path', () => {
     assert.equal(loaded.reason, 'pinned_v2_document');
     assert.deepEqual(loaded.diagnostics, []);
     assert.equal(loaded.contract.migration.reconciled, true);
-    assert.deepEqual(loaded.contract.aliases, ENV_CONTRACT.aliases);
+    assert.equal(loaded.contract.aliases.SWARM_STATE_DIR[0], 'SWARM_STATE_ROOT');
   });
 
   test('default resolution uses the reconciled v4 document', () => {

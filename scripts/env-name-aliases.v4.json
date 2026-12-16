@@ -94,7 +94,8 @@
       "SWARM_MIGRATION_MANIFEST_ROOT",
       "SWARM_MIGRATION_WITNESS_ROOT",
       "SWARM_MIGRATION_GENERATION",
-      "DISPATCH_STATE_DIR"
+      "DISPATCH_STATE_DIR",
+      "WORKSPACE_ENV_KEY"
     ]
   },
   "loaderProfiles": {
@@ -143,6 +144,15 @@
     ],
     "SWARM_STATE_DIR": [
       "SWARM_STATE_ROOT"
+    ],
+    "GEMINI_API_KEY": [
+      "GOOGLE_API_KEY"
+    ],
+    "OPENCODE_API_KEY": [
+      "OPENCODE_AI_API_KEY"
+    ],
+    "DATABASE_PATH": [
+      "SWARM_BOARD_DB"
     ]
   },
   "poolBindings": [

@@ -66,6 +66,15 @@ test('workspace env parser is shared and canonical alias conflicts are name-only
   }])
   assert.equal(JSON.stringify(normalized.conflicts).includes('canonical"'), true)
   assert.equal(JSON.stringify(normalized.conflicts).includes('legacy'), false)
+  // Provider-key convergences declared in the v4 contract aliases.
+  const providerKeys = normalizeEnvNames({
+    GOOGLE_API_KEY: 'g-key',
+    OPENCODE_AI_API_KEY: 'o-key',
+    SWARM_BOARD_DB: '/tmp/board.sqlite'
+  })
+  assert.equal(providerKeys.values.GEMINI_API_KEY, 'g-key')
+  assert.equal(providerKeys.values.OPENCODE_API_KEY, 'o-key')
+  assert.equal(providerKeys.values.DATABASE_PATH, '/tmp/board.sqlite')
 })
 
 test('env contract detects alias collisions and dotenv duplicate/case-colliding names', () => {
