@@ -119,13 +119,30 @@ Verified clean: no model/provider/plugin keys in `Code/.opencode`; single
 
 | Phase | Scope | Compatibility rule |
 |---|---|---|
-| E1. Instruction/docs (zero-risk) | Skill prose D1, README headers D3, tracker rows | Prose only; no behavior change |
+| E1. Instruction/docs (zero-risk) | Skill prose D1, README headers D3, tracker rows — DONE 2026-12-16 (skill canonicalized + governed codex launcher; `Code/.codex/README` + new `Code/.hermes/README` disambiguation headers) | Prose only; no behavior change |
 | E2. Dual-read code paths | D2 dual-watch, D3 adapter honesty, D6 co-cli sessions, D7 manifest aliases | Legacy input accepted; canonical preferred; legacy visible in output |
 | E3. Single-source config | D4 agent dedup, D5 permission narrowing | Resolved-dump equivalence before/after |
 | E4. Governed cleanup | Stray worktrees (patch-equivalent first, unique docs cherry-picked), dead session residue via each tool's own CLI | Archive-before-delete; backups; per-tool CLI only |
 | E5. Identity migration | Labeled session composites, central selfval re-schema, swarm registry tuple ids, codex `--ephemeral` | Dual-read → readback verify → retire legacy spellings |
-| E6. Archive/root disposition | From archive auditor (pending): live/frozen/scratch per area | Frozen stays frozen; nothing revived without dual-read review |
+| E6. Archive/root disposition | Per-area dispositions below (archive auditor ses_d8231bc7, complete) | Frozen stays frozen; nothing revived without dual-read review |
 
-Archive/root auditor still outstanding at time of writing; its rows append
-here when it lands. Entry poll remains frozen until Boundary-4 flip verified
-(Phase 0 above).
+### Archive / root areas (live / frozen / scratch)
+
+| Area | Class | Disposition |
+|---|---|---|
+| `archive/curl-ai-bridge-migration-backups/bd39ee85-…/` | Frozen but LIVE-READ by installed `swarm-overnight` + `swarm-health-summary` units (`SWARM_MIGRATION_*_ROOT`) | Leave frozen; retire systemd pointers only after migration verified + Phase 4 installs units from `entry/systemd/`. Never edit snapshot contents (pre-canonical pool spellings are historical evidence; v4 dual-read aliases cover replay) |
+| Rest of `archive/` (`.co-cli-backups`, `.co-cli`, `co-cli-sandbox`, quarantine, evidence) | Frozen | Leave frozen. Latent risk only via co-cli `backup_dir()` default → fix in live co-cli (E2): point default at actually-used `co-cli/.co-cli-backups`, dual-read both, then retire |
+| `work/` vs `co-cli/work` | LIVE split-brain (systemd backend default `Code/work`+config; cron `COCLI_WORK_DIR=co-cli/work`) | E2: converge to one canonical home (`co-cli/work` favored by evidence), explicit env in unit, dual-read `active_folder` both configs, retire loser after verification |
+| `p2p-folder-chat/` | Dormant standalone prototype, zero live refs, internally namespaced | Leave dormant; no migration. If integrated: keep `tier`→`group` naming |
+| `docs/gemini-lessons.md` | Frozen export; live register authoritative (`AGENTS.md:169` pointer) | Leave frozen; regenerate on re-export, never hand-edit |
+| `tmp/opencode/` | Active scratch by policy; no live-code readers | Promote cited evidence first (`naming-collisions-2026-12-16.md` cited by tracker, `boundary4-accept-record-2026-12-16.md`) to tracked docs, then prune cycle (`.bak` configs, crontab snapshots, unapplied `swarm-cli-canon.patch`) |
+| `.scratchpad/self_validate_workers.py` | Scratch with live side effects; pattern `cli=model=pool` (textbook pre-MM defect) | Retire after extraction: land axis-clean version in agents tests, then delete scratchpad |
+| Root `setup.py` | Obsolete co-cli V12.1 GENERATOR aimed at live `co-cli/` (regresses port 5174, non-standalone opencode) — latent HIGH | Retire: rename + DO-NOT-RUN banner or delete (highest-priority root file; no readers, dual-read N/A) |
+| Root `vercel-projects.json` | Misnamed: captured API error, not a registry | Rename `vercel-projects.error-20261213.json` or delete |
+| Root `package-lock.json` | Orphan (no root `package.json`) | Retire |
+| Root `investigate.py`, `Code.code-workspace`, `.env.local` | Harmless scratch / empty placeholder in loader slot #2 | Leave frozen (lowest priority); `.env.local` removal optional |
+
+Generic-word overlaps (`tier`/`quota`/`session`/`sandbox`/`archive` across
+p2p/co-cli/scratchpad) are subsystem-native and sanctioned — no migration.
+
+Entry poll remains frozen until Boundary-4 flip verified (Phase 0 above).
