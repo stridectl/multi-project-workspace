@@ -101,8 +101,37 @@ const opts = {
   json: false
 }
 
+/**
+ * #474 W6-lite: fail-loud unknown flags. Derived from the parser branches below
+ * plus every flag known callers pass (`swarm overnight` in scripts/swarm-cli.sh
+ * passes argv through; the installed unit runs swarm-tick-notify with no script
+ * flags; tests pass the same set). Bools are set true; value flags consume the
+ * next token. Unknown flags exit 2 with "Unknown option: --x"; --help/-h is
+ * handled before rejection above. --allow-billable-pools is read by the tick
+ * config but not yet parsed — accepted (and still a no-op) rather than breaking
+ * a possible caller.
+ */
+const OVERNIGHT_BOOL_FLAGS = new Set([
+  'json', 'execute', 'dry-run', 'auto-discover', 'full-cycle', 'no-auto-discover',
+  'lesson-sync', 'no-lesson-sync', 'auto-compact', 'no-auto-compact',
+  'self-improve', 'no-self-improve', 'obs-refresh', 'no-obs-refresh',
+  'allow-billable-pools'
+])
+const OVERNIGHT_VALUE_FLAGS = new Set([
+  'state-root', 'state-dir', 'quota-ledger-dir', 'queue-dir', 'case-dir',
+  'registry', 'sessions-dir', 'repository', 'max-ticks', 'max-minutes',
+  'max-failures', 'tick-interval-sec'
+])
+
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i]
+  if (a.startsWith('--')) {
+    const name = a.slice(2)
+    if (!OVERNIGHT_BOOL_FLAGS.has(name) && !OVERNIGHT_VALUE_FLAGS.has(name)) {
+      process.stderr.write(`Unknown option: ${a}\n`)
+      process.exit(2)
+    }
+  }
   if (a === '--json') opts.json = true
   else if (a === '--state-root') stateRootOverride = resolve(argv[++i])
   else if (a === '--execute') opts.execute = true

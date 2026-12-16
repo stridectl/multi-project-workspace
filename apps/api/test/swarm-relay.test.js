@@ -436,6 +436,33 @@ test('swarm-relay.mjs --dry-run --json exits 0 with relay-plan/v1', () => {
   assert.equal(plan.assignments.length, 3)
 })
 
+test('swarm-relay rejects unknown flags with "Unknown option" and exit 2', () => {
+  const scriptPath = resolve(new URL('../../../scripts/swarm-relay.mjs', import.meta.url).pathname)
+  for (const flag of ['--gateway', '--execute-on---apply-verbs']) {
+    const res = spawnSync(process.execPath, [scriptPath, '--dry-run', flag, 'x'], { encoding: 'utf8' })
+    assert.equal(res.status, 2, flag)
+    assert.equal(res.stderr.trim(), `Unknown option: ${flag}`, flag)
+    assert.ok(!res.stdout.includes('relay plan'), flag)
+  }
+})
+
+test('swarm-relay --help wins over a later unknown flag', () => {
+  const scriptPath = resolve(new URL('../../../scripts/swarm-relay.mjs', import.meta.url).pathname)
+  const res = spawnSync(process.execPath, [scriptPath, '--help', '--gateway', 'x'], { encoding: 'utf8' })
+  assert.equal(res.status, 0)
+  assert.match(res.stdout, /^Usage: node scripts\/swarm-relay\.mjs \[options\]/m)
+})
+
+test('swarm-relay still parses known flags in dry-run (--mode/--windows/--rounds)', () => {
+  const scriptPath = resolve(new URL('../../../scripts/swarm-relay.mjs', import.meta.url).pathname)
+  const out = execFileSync(process.execPath, [scriptPath, '--dry-run', '--json', '--mode', 'fix', '--windows', '2', '--rounds', '2'], { encoding: 'utf8' })
+  const plan = JSON.parse(out).plan
+  assert.equal(plan.mode, 'fix')
+  assert.equal(plan.windows, 2)
+  assert.equal(plan.rounds, 2)
+  assert.equal(plan.assignments.length, 4)
+})
+
 test('relay rounds and assignments: round wraps at K and carries model/pool', () => {
   const plan = buildRelayPlan({ preset: 'tier1-ring', windows: 4, rounds: 2, modelMap: { hermes: 'm/hermes' }, reportDir: '/tmp/relay-rounds' })
   assert.equal(plan.rounds, 2)

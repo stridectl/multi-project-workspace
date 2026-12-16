@@ -1163,6 +1163,36 @@ export function runChild({
   })
 }
 
+/**
+ * #474 W6-lite: fail-loud unknown flags. The known set is derived from the
+ * parseArgs() branches below (one entry per flag the parser accepts) plus every
+ * flag known callers pass: `swarm relay` in scripts/swarm-cli.sh passes argv
+ * through untouched, and the test suites exercise the same set. Anything else
+ * now throws UnknownOptionError (stderr "Unknown option: --x", exit 2) instead of
+ * being silently dropped. --help/-h is handled before rejection in runRelay().
+ * The sets drive rejection; the branches below still map each known flag to its
+ * option (optional-value semantics for quota-status/write-plan preserved).
+ */
+const RELAY_BOOL_FLAGS = new Set([
+  'json', 'execute', 'dry-run', 'allow-conserve', 'quota-aware',
+  'allow-partial-round', 'clamp-to-horizon', 'help', 'h'
+])
+const RELAY_VALUE_FLAGS = new Set([
+  'mode', 'siblings', 'windows', 'soft-window-sec', 'window-sec', 'rounds',
+  'preset', 'model-map', 'max-conserve-windows', 'sub-turns', 'stall-kill-sec',
+  'ring-state-dir', 'report-dir', 'work-item', 'plan-file', 'task', 'horizon-ms',
+  'min-sub-turn-sec'
+])
+const RELAY_OPTIONAL_VALUE_FLAGS = new Set(['quota-status', 'write-plan'])
+const RELAY_KNOWN_FLAGS = new Set([...RELAY_BOOL_FLAGS, ...RELAY_VALUE_FLAGS, ...RELAY_OPTIONAL_VALUE_FLAGS])
+
+class UnknownOptionError extends Error {
+  constructor(flag) {
+    super(`Unknown option: ${flag}`)
+    this.name = 'UnknownOptionError'
+  }
+}
+
 function parseArgs(argv) {
   const opts = {
     mode: 'discover',
@@ -1191,13 +1221,14 @@ function parseArgs(argv) {
     workItemId: null,
     planFile: null,
     execute: false,
-    json: false,
-    help: false
+    json: false
   }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
-    if (a === '--help' || a === '-h') opts.help = true
-    else if (a === '--json') opts.json = true
+    // #474 W6-lite: reject unknown flags before they can be silently ignored.
+    if (a.startsWith('--') && !RELAY_KNOWN_FLAGS.has(a.slice(2))) throw new UnknownOptionError(a)
+    else if (a.startsWith('-') && !a.startsWith('--') && a !== '-' && !RELAY_KNOWN_FLAGS.has(a.slice(1))) throw new UnknownOptionError(a)
+    if (a === '--json') opts.json = true
     else if (a === '--execute') opts.execute = true
     else if (a === '--dry-run') opts.execute = false
     else if (a === '--mode') opts.mode = argv[++i]
@@ -1274,11 +1305,13 @@ No routine hard kill: a window is a cooperative budget; only --stall-kill-sec in
 `
 
 export async function runRelay(argv) {
-  const opts = parseArgs(argv)
-  if (opts.help) {
+  // --help/-h is handled before any rejection (a later invented flag must not
+  // turn --help into an error).
+  if (argv.includes('--help') || argv.includes('-h')) {
     process.stdout.write(USAGE)
     return { ok: true, help: true }
   }
+  const opts = parseArgs(argv)
 
   const stateDir = statePaths().quotaLedgerDir
   // #206: the orchestrator lease lives beside the ring ledger (relay/), per spec —
@@ -2251,6 +2284,12 @@ if (isMain) {
       if (result && result.mode === 'execute' && result.ok === false) process.exitCode = 1
     })
     .catch((err) => {
+      if (err instanceof UnknownOptionError) {
+        // #474 W6-lite: workspace-cli pattern — bare "Unknown option: --x", exit 2.
+        process.stderr.write(`${err.message}\n`)
+        process.exitCode = 2
+        return
+      }
       process.stderr.write(`swarm-relay: ${err.message}\n`)
       process.exitCode = 2
     })

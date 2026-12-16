@@ -38,19 +38,79 @@ import { resolveRepositoryRoot, checkExecutionCwdGate } from '../apps/api/src/to
 import { drainVerdictInbox } from '../apps/api/src/toolchain/dispatch/verdict-inbox.js'
 
 const argv = process.argv.slice(2)
-const opts = {}
-const boolFlags = new Set(['json', 'dry-run', 'allow-publish', 'once', 'execute'])
-for (let i = 0; i < argv.length; i++) {
-  const a = argv[i]
-  if (!a.startsWith('--')) continue
-  const name = a.slice(2)
-  if (boolFlags.has(name)) opts[name] = true
-  else opts[name] = argv[++i]
-}
-const fail = (msg) => { process.stderr.write(`swarm-queue-run: ${msg}\n`); process.exit(1) }
-
-// Importing the module (tests use buildFailureTelemetry) must not exit on missing args.
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+
+/**
+ * #474 W6-lite: fail-loud unknown flags. Derived from the parser below plus every
+ * flag known callers pass: swarm-overnight.mjs spawns this runner with
+ * --state-dir/--quota-ledger-dir/--queue-dir/--registry/--repository/--quota-pool/
+ * --calls-in-window/--json; workflows/cadence-review-cycle.json passes
+ * --repository/--json; tests pass --dry-run/--allow-publish/--once/--execute.
+ * Bools are set true; value flags consume the next token (so a value is never
+ * mistaken for a flag). Unknown flags exit 2 with "Unknown option: --x" when run
+ * as a CLI; when imported (tests) the old lenient ignore-and-store behavior is
+ * kept so importing the module never exits.
+ */
+const QUEUE_RUN_BOOL_FLAGS = new Set(['json', 'dry-run', 'allow-publish', 'once', 'execute'])
+const QUEUE_RUN_VALUE_FLAGS = new Set([
+  'state-dir', 'queue-dir', 'quota-ledger-dir', 'registry', 'wrapper',
+  'verdict-file', 'verdict-inbox', 'repository', 'quota-pool', 'calls-in-window',
+  'task-id', 'session', 'cli', 'provider', 'model', 'prompt'
+])
+
+const QUEUE_RUN_USAGE = `Usage: node scripts/swarm-queue-run.mjs [options]
+
+One bounded job per tick; defaults to --dry-run (no job execution).
+  --state-dir <dir>          Durable state root (default: statePaths().root)
+  --queue-dir <dir>          Active queue directory
+  --quota-ledger-dir <dir>   Quota ledger directory
+  --registry <file>          Sessions registry
+  --wrapper <file>           swarm-run wrapper (default: scripts/swarm-run.mjs)
+  --verdict-file <file>      Verdict artifact for the current tick
+  --verdict-inbox <dir>      Verdict inbox directory
+  --repository <dir>         Repository override for build jobs
+  --quota-pool <pool>        Quota pool override
+  --calls-in-window <n>      Calls already used in the window (overnight spawn)
+  --task-id <id>             Task id override
+  --session <id>             Session override
+  --cli <name>               CLI override
+  --provider <name>          Provider override
+  --model <model>            Model override
+  --prompt <text>            Prompt override
+  --json                     JSON output
+  --dry-run                  Preview only (default)
+  --allow-publish            Allow publish jobs (normally gated)
+  --once                     Run a single tick
+  --execute                  Execute the tick
+  -h, --help                 Show this help
+`
+
+function parseQueueRunArgs(args, { strict }) {
+  const opts = {}
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (!a.startsWith('--')) continue // positional args unchanged
+    const name = a.slice(2)
+    if (QUEUE_RUN_BOOL_FLAGS.has(name)) opts[name] = true
+    else if (QUEUE_RUN_VALUE_FLAGS.has(name)) opts[name] = args[++i]
+    else if (strict) {
+      process.stderr.write(`Unknown option: ${a}\n`)
+      process.exit(2)
+    } else {
+      // Lenient for imports: unknown flags keep the old ignore-and-store behavior.
+      opts[name] = args[++i]
+    }
+  }
+  return opts
+}
+
+if (argv.includes('--help') || argv.includes('-h')) {
+  process.stdout.write(QUEUE_RUN_USAGE)
+  process.exit(0)
+}
+const opts = parseQueueRunArgs(argv, { strict: isMain })
+
+const fail = (msg) => { process.stderr.write(`swarm-queue-run: ${msg}\n`); process.exit(1) }
 
 export function resolveQueueRunnerPaths({ stateDir: stateDirArg = null, queueDir: queueDirArg = null, quotaLedgerDir: quotaLedgerDirArg = null, env = process.env } = {}) {
   let stateDir = resolve(String(stateDirArg || statePaths(env).root))

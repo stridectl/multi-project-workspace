@@ -1356,3 +1356,41 @@ test('removeTask clears both filename-shape twins', () => {
     assert.deepEqual(readQueue(dir), [])
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
+
+test('queue-run rejects unknown flags with "Unknown option" and exit 2', () => {
+  const stateDir = tmp()
+  const queueDir = tmp()
+  try {
+    for (const flag of ['--gateway', '--execute-on---apply-verbs']) {
+      const res = spawnSync(process.execPath, [RUNNER, '--state-dir', stateDir, '--queue-dir', queueDir, '--json', flag, 'x'], { encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: stateDir } })
+      assert.equal(res.status, 2, flag)
+      assert.equal(res.stderr.trim(), `Unknown option: ${flag}`, flag)
+    }
+  } finally { rmSync(stateDir, { recursive: true, force: true }); rmSync(queueDir, { recursive: true, force: true }) }
+})
+
+test('queue-run --help wins over a later unknown flag', () => {
+  const res = spawnSync(process.execPath, [RUNNER, '--help', '--gateway', 'x'], { encoding: 'utf8' })
+  assert.equal(res.status, 0)
+  assert.match(res.stdout, /^Usage: node scripts\/swarm-queue-run\.mjs \[options\]/m)
+})
+
+test('queue-run still parses known flags in dry-run (values and bools mixed)', () => {
+  const stateDir = tmp()
+  const queueDir = tmp()
+  try {
+    const res = spawnSync(process.execPath, [RUNNER,
+      '--state-dir', stateDir,
+      '--queue-dir', queueDir,
+      '--repository', stateDir,
+      '--quota-pool', 'test-pool',
+      '--calls-in-window', '0',
+      '--once',
+      '--dry-run',
+      '--json'
+    ], { encoding: 'utf8', env: { ...process.env, SWARM_STATE_DIR: stateDir } })
+    assert.equal(res.status, 0, res.stderr)
+    const out = JSON.parse(res.stdout)
+    assert.equal(out.tick, 'idle')
+  } finally { rmSync(stateDir, { recursive: true, force: true }); rmSync(queueDir, { recursive: true, force: true }) }
+})

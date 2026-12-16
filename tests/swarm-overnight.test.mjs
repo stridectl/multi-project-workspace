@@ -2,6 +2,7 @@
 // The runner is imported with temporary state paths and never receives --execute.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -126,5 +127,39 @@ describe('swarm-overnight CLI', () => {
     assert.equal(output.stopReason, 'kill_switch_present')
     assert.equal(output.ticksExecuted, 0)
     assert.equal(existsSync(join(box.stateDir, 'STOP_SWARM')), true)
+  })
+
+  test('unknown flag exits 2 with "Unknown option" and --help still wins', (t) => {
+    const box = sandbox(t)
+    const res = spawnSync(process.execPath, [SCRIPT, ...baseArgs(box), '--gateway', 'x'], { encoding: 'utf8' })
+    assert.equal(res.status, 2)
+    assert.equal(res.stderr.trim(), 'Unknown option: --gateway')
+    const help = spawnSync(process.execPath, [SCRIPT, '--help', '--gateway', 'x'], { encoding: 'utf8' })
+    assert.equal(help.status, 0)
+    assert.match(help.stdout, /^Usage: node scripts\/swarm-overnight\.mjs \[options\]/m)
+  })
+
+  test('known flags still parse in dry-run (value flags followed by bools)', async (t) => {
+    const box = sandbox(t)
+    const result = await invokeCli(box, [
+      '--state-root', box.stateRoot,
+      '--state-dir', box.stateDir,
+      '--quota-ledger-dir', join(box.stateRoot, 'quota'),
+      '--queue-dir', box.queueDir,
+      '--case-dir', box.casesDir,
+      '--registry', box.registry,
+      '--sessions-dir', box.sessionsDir,
+      '--max-ticks', '1',
+      '--max-minutes', '1',
+      '--tick-interval-sec', '0',
+      '--no-lesson-sync',
+      '--no-auto-compact',
+      '--no-self-improve',
+      '--dry-run',
+      '--json'
+    ])
+    assert.ok(result.stdout.startsWith('{\n'), result.stdout.slice(0, 200))
+    const output = JSON.parse(result.stdout)
+    assert.equal(output.mode, 'dry-run')
   })
 })
