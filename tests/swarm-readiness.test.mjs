@@ -303,7 +303,10 @@ describe('collectSwarmReadiness', () => {
       env,
       registryPath,
       stateDir: TMP_DIR,
-      leaseStoreObservations: [],
+      leaseStoreObservations: [
+        { scope: 'model', probeScope: 'model', target: 'llama3-8b', pool: 'default', kind: 'ok', observedAt: oldAt },
+        { scope: 'provider', probeScope: 'provider', target: 'console-groq', kind: 'ok', observedAt: oldAt }
+      ],
       nowMs: Date.now(),
       maxAgeMs: 6 * 60 * 60 * 1000,
       maxFutureSkewMs: 0
