@@ -288,7 +288,7 @@ function collectRegistries(activeBase) {
  * alias entries (e.g. `aider`) merge into their canonical pool
  * (`vercel-aider`) instead of surfacing as duplicate cards (#462).
  */
-export function canonicalizeAgentPools(pools, aliasMap) {
+export function canonicalizeAgentPools(pools, aliasMap, canonicalPools = null) {
   const groups = new Map()
   for (const pool of pools || []) {
     const canonical = aliasMap?.get(pool.pool) || pool.pool
@@ -301,6 +301,10 @@ export function canonicalizeAgentPools(pools, aliasMap) {
     const merged = { ...primary, pool: canonical }
     const aliases = group.map((p) => p.pool).filter((name, i, arr) => name !== canonical && arr.indexOf(name) === i)
     if (aliases.length > 0) merged.aliases = aliases
+    // LEGACY invariant (MM-NAMING-AXES): merged alias drift and unknown
+    // names stay visibly legacy on the Agents surface, never normalized away.
+    const canonicalKnown = !Array.isArray(canonicalPools) || canonicalPools.length === 0 || canonicalPools.includes(canonical)
+    if (primary.legacy === true || aliases.length > 0 || !canonicalKnown) merged.legacy = true
     if (group.length > 1) {
       merged.used_5h = group.reduce((sum, p) => sum + (typeof p.used_5h === 'number' ? p.used_5h : 0), 0)
       merged.remaining_ratio = Math.min(...group.map((p) => (typeof p.remaining_ratio === 'number' ? p.remaining_ratio : 1)))

@@ -526,8 +526,8 @@ export function createSwarmServer({
                 try {
                   const data = JSON.parse(raw)
                   if (Array.isArray(data?.pools?.pools)) {
-                    const { aliasMap } = loadPoolContract(env, resolved)
-                    data.pools.pools = canonicalizeAgentPools(data.pools.pools, aliasMap)
+                    const { aliasMap, canonicalPools } = loadPoolContract(env, resolved)
+                    data.pools.pools = canonicalizeAgentPools(data.pools.pools, aliasMap, canonicalPools)
                   }
                   sendJson(res, upRes.statusCode || 200, data)
                 } catch {

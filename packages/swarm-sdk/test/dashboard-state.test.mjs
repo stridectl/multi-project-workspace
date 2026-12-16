@@ -115,4 +115,17 @@ test('canonicalizeAgentPools merges aider into vercel-aider (#462)', () => {
   assert.equal(aider.reset_in_hours, 2.5)
   assert.equal(aider.dispatchable, true)
   assert.ok(merged.some((p) => p.pool === 'gemini-api' && !p.aliases))
+  assert.equal(aider.legacy, true, 'merged alias drift stays LEGACY-visible')
+})
+
+test('canonicalizeAgentPools flags unknown names legacy when canonical set known', () => {
+  const aliasMap = new Map([['aider', 'vercel-aider']])
+  const merged = canonicalizeAgentPools([
+    { pool: 'vercel-aider', available: true },
+    { pool: 'gateway:colab', available: true },
+    { pool: 'opencode-console-groq', available: true },
+  ], aliasMap, ['vercel-aider', 'gemini-api'])
+  assert.equal(merged.find((p) => p.pool === 'vercel-aider').legacy, undefined)
+  assert.equal(merged.find((p) => p.pool === 'gateway:colab').legacy, true)
+  assert.equal(merged.find((p) => p.pool === 'opencode-console-groq').legacy, true)
 })
