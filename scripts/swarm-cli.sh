@@ -274,7 +274,7 @@ case "$cmd" in
           console.log(`  ${p.rank}. [${p.kind}] ${p.id} (${p.status}, score ${p.score}) — ${p.title}`);
         }
       }
-    ' "$@"
+    ' -- "$@"
     ;;
   build)          exec node "$MPW_DIR/scripts/swarm-workflow.mjs" run governed-cycle "$@" ;;
   retire)       exec node "$MPW_DIR/scripts/swarm-handoff.mjs" --retire "$@" ;;
