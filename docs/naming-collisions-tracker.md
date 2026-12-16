@@ -194,5 +194,43 @@ Non-findings (keep subsystem-native, do NOT unify): stridectl `ProviderId`
 keystore vocabulary, co-cli chat-pool names, `--provider` direct-endpoint set
 in `swarm direct` (dual-read `--endpoint` alias only).
 
-Executor-CLI invocation audit still outstanding; its rows append here when
-it lands.
+### Executor CLI invocation surfaces (mpw 5 builder surfaces + agents builders)
+
+Corrections to the original brief: mpw location adapters register only 8 CLIs
+(no pi/aider/fx adapter files; binary probing is separate in
+`ai-cli-discovery.js`); agents `src/adapters/*.py` are mostly read-only
+hygiene auditors — real invocation lives in `evergreen.py`/`pool_probe.py`/
+`core.py`; mpw builders span `cli-commands.js` (legacy dispatcher),
+`headless-cli-adapters.js` (not wired into dispatch), `swarm-relay.mjs`
+`buildSiblingCommand`, `modelClient.js`, `session-handoff.js`. Same CLI,
+opposite behavior by entrypoint is the systemic pattern (resume, model,
+sandbox, standalone all diverge per builder).
+
+| # | Divergence | Evidence | Fix (dual-read first) |
+|---|---|---|---|
+| X1 HIGH | opencode `--standalone` omitted by modelClient + stridectl builders → attaches to background/Desktop service, violates governed-launcher rule | `modelClient.js:1038`; `stridectl backends.ts:73-80` vs dispatcher `cli-commands.js:164` | Writers emit `run --standalone` canonical everywhere; placement dual-accept is free (global flag) |
+| X2 HIGH | codex writable = bare `exec` in relay/evergreen/co-cli/stridectl → inherits machine `danger-full-access`; only pool_probe pins `-s read-only`; governed launcher forces `workspace-write` | `swarm-relay.mjs:939`; `codex-worktree:19` | Emit canonical `--sandbox workspace-write` (or launcher) for writable; bare accepted only behind explicit opt-in |
+| X3 HIGH | cline dispatcher always `--yolo` (no read-only mode) vs relay `--plan` RO; cline binary ABSENT → mpw dispatch spawns ENOENT (k5 ring preset rostered) | `cli-commands.js:168`; `swarm-relay.mjs:937`; v4 routes cline pool→pi | Add readOnly to dispatcher cline (default `--plan`); binary-absent fail-closed already correct canonically |
+| X4 HIGH | vibe relay write uses `--trust` (workdir trust ≠ tool approval) vs headless `--auto-approve` gated on verified sandbox | `swarm-relay.mjs:938`; `headless-cli-adapters.js:113-124` | Relay emits `--auto-approve` only with sandbox evidence (reuse headless gate); `--trust` additive |
+| X5 HIGH | hermes relay inserts `--model` before `-z`; top-level help lists only `-m`; agents builders never pass model (config-side) | `swarm-relay.mjs:926,950`; `cli-commands.js:178` | Canonicalize writers to `-m`; bounded live probe to confirm `--model` dual-accept |
+| X6 HIGH | fx evergreen emits bare `fx <prompt>` (interactive) vs `fx ask …` headless builder — TTY-skipped in unattended contexts | `evergreen.py:570,598-603`; `adapters/fx.py:36-57` | Evergreen emits `fx ask` shape via existing builder |
+| X7 MED | Single letters mean different things per CLI: `-p` prompt (agy/vibe/copilot/pi) vs profile (codex); `-m` model vs message (aider); `-s` session/sandbox/skills/silent/stop | help-verified per CLI | Per-CLI validators only; prefer long forms in new writers; never cross-CLI pattern-copy |
+| X8 MED | Resume availability differs per builder for same CLI (relay resumes only opencode; agents-core resumes agy only, silently drops hermes/opencode prev-id) | `swarm-relay.mjs:928`; `core.py:204-232` | Builders accept `resumeSessionId` + emit native flag; never silently drop |
+| X9 MED | Ephemeral exists (`codex --ephemeral`, `pi --no-session`, `fx --no-save`) but ZERO programmatic builders emit it — probes pollute stores | skill prose only (`SKILL.md:51`) | Emit in probe/one-shot builders where supported (E5) |
+| X10 MED | help-verify substring checks vs built argv mismatch (hermes spec `[--oneshot…]` vs built `[-z,-m]`; vibe `--prompt` vs `-p`; agy `--print` passes on `-p`) | `cli-commands.js:26-49,194-202` | Alias groups (`-p\|--print`, `-m\|--model`, `-s\|--session`) + assert built argv ⊆ help |
+| X11 HIGH (avail) | `GEMINI_API_KEY` semantics: mpw strips→keyring vs co-cli env vs bridge requires vs stridectl keystore; `OPENCODE_API_KEY`≡`OPENCODE_AI_API_KEY` dual-read only in agents hand-parse; bridge `GEMINI_MODEL` vs mpw `GEMINI_API_MODEL` | `modelClient.js:184`; v4 `:148-153` (tracker Phase 3) | Per-consumer dual-read (keyring OR env when keyring configured); aliases already in contract |
+| X12 MED | Child-env scoping ×5 models (mpw whitelist vs co-cli any-`*_API_KEY` vs stridectl full env vs relay passthrough) | `cli-commands.js:220-248`; `opencode_serve.py:27`; `backends.ts:506` | Converge on per-CLI allowlist with named passthrough; log env names during dual-run |
+
+Dead names (referenced, binary absent or never invoked): `claude`/`gemini`
+CLI binaries (adapter/probe/preset only, fail-closed everywhere — pool routes
+to agy/pi), `cline` (above), `kilo` binary (no census entry; dispatcher/relay
+reference it), `goose` (stridectl-only, throws), `hermes-acp`/`hermes-agent`/
+`vibe-acp`/`vibe-app-server`/`fx.bin`/`llama`/`llama-serve` (present, zero
+live-code invocations; `llama-serve-guarded` systemd-only), `kiro-cli`
+(present, zero references), retired `co-cli.sh` probe. Present-but-unregistered
+session stores: opencode (data dir mis-kinded `cache`), agy conversations,
+copilot sessions; no location adapter for pi/aider/fx/kilo/gemini-api.
+
+CLI audit complete (parts 1-3). Batch 1 fixes landed in `30b1c0e` (D2/D3/W1/W3);
+X1-X12 + W2/W4-W9 + toolchain probe/retire sequence remain as phased dual-read
+work under E2/E5. Entry poll remains frozen until Boundary-4 flip verified.
