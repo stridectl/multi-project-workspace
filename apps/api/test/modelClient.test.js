@@ -10,6 +10,7 @@ import {
   parseGeminiApiOutput,
   parseGeminiApiWhoami
 } from '../src/modelClient.js'
+import { createModelRegistry } from '../src/modelRegistry.js'
 
 const SCRIPTS = '/workspace/scripts'
 const RESULT_SENTINEL = '__WORKSPACE_MODEL_RESULT__'
@@ -1484,7 +1485,7 @@ test('HTTP completions report missing usage instead of guessing', async () => {
   assert.deepEqual(usages, [undefined])
 })
 
-test('gemini-api probes via whoami [keyring], strips GEMINI_API_KEY, and parses interactions JSON + errors', async () => {
+test('gemini-api probes via whoami [keyring], passes GEMINI_API_KEY through without isolated config, and parses interactions JSON + errors', async () => {
   const whoamiOk = parseGeminiApiWhoami(`
 Configuration
 =============
@@ -1571,7 +1572,8 @@ Credentials:
 
     const probeResult = await client.probe(geminiModel)
     assert.deepEqual(probeResult, { ok: true, source: 'keyring' })
-    assert.equal(calls[0].envHasGeminiApiKey, false)
+    // Default lane (no configHome/noKeyring): env fallback passes through.
+    assert.equal(calls[0].envHasGeminiApiKey, true)
 
     const reply1 = await client.complete(geminiModel, {
       messages: [
@@ -1583,7 +1585,7 @@ Credentials:
     })
     assert.equal(reply1, 'OK')
     assert.equal(calls[1].command, 'gemini-api')
-    assert.equal(calls[1].envHasGeminiApiKey, false)
+    assert.equal(calls[1].envHasGeminiApiKey, true)
     assert.ok(!calls[1].args.includes('--api-key'))
     assert.ok(calls[1].args.includes('--stream=false'))
     assert.ok(calls[1].args.includes('--output-format'))
@@ -1764,6 +1766,7 @@ test('gemini-api-paid isolates HOME/XDG_CONFIG_HOME, enforces --no-keyring [conf
     assert.equal(calls[1].home, '/tmp/prepay-xdg-config')
     assert.equal(calls[1].xdgConfigHome, '/tmp/prepay-xdg-config')
     assert.equal(calls[1].geminiNoKeyring, '1')
+    assert.equal(calls[1].envHasGeminiApiKey, false)
     assert.deepEqual(calls[1].args, ['whoami', '--no-keyring', '--user-project', 'prepay-gcp-proj'])
 
     const usages = []
@@ -1786,6 +1789,119 @@ test('gemini-api-paid isolates HOME/XDG_CONFIG_HOME, enforces --no-keyring [conf
     if (prevEnvKey === undefined) delete process.env.GEMINI_API_KEY
     else process.env.GEMINI_API_KEY = prevEnvKey
   }
+})
+
+test('gemini-api strips GEMINI_API_KEY when isolated config is configured (strip-when-configured)', async () => {
+  const calls = []
+  const prevEnvKey = process.env.GEMINI_API_KEY
+  process.env.GEMINI_API_KEY = 'parent-key-must-not-leak'
+  try {
+    const client = createClient({
+      runCommand: async (command, args, options) => {
+        calls.push({ command, args, env: options?.env ?? {} })
+        if (args[0] === 'whoami') {
+          return { stdout: '  --api-key                   [config ] Paid******Key\n', stderr: '' }
+        }
+        return {
+          stdout: JSON.stringify({
+            id: 'v1_strip_1',
+            status: 'completed',
+            steps: [{ type: 'model_output', content: [{ type: 'text', text: 'OK' }] }]
+          }),
+          stderr: ''
+        }
+      }
+    })
+    const model = {
+      id: 'gemini-api-paid',
+      label: 'Gemini API CLI (Prepay Tier-1)',
+      backend: 'gemini-api-cli',
+      remote: true,
+      allowProModels: true,
+      timeoutMs: 30000,
+      cli: {
+        command: 'gemini-api',
+        probeArgs: ['whoami'],
+        configHome: '/tmp/prepay-xdg-config',
+        noKeyring: true,
+        model: 'gemini-4-argon',
+        allowProModels: true
+      }
+    }
+    assert.deepEqual(await client.probe(model), { ok: true, source: 'config' })
+    assert.equal(await client.complete(model, { messages: [{ role: 'user', content: 'hi' }] }), 'OK')
+    assert.equal(calls.length, 2)
+    for (const call of calls) {
+      assert.equal('GEMINI_API_KEY' in call.env, false)
+      assert.equal(call.env.GEMINI_NO_KEYRING, '1')
+      assert.equal(call.env.HOME, '/tmp/prepay-xdg-config')
+      assert.equal(call.env.XDG_CONFIG_HOME, '/tmp/prepay-xdg-config')
+    }
+  } finally {
+    if (prevEnvKey === undefined) delete process.env.GEMINI_API_KEY
+    else process.env.GEMINI_API_KEY = prevEnvKey
+  }
+})
+
+test('gemini-api passes GEMINI_API_KEY through when no isolated config is configured (passthrough-when-not)', async () => {
+  const calls = []
+  const prevEnvKey = process.env.GEMINI_API_KEY
+  process.env.GEMINI_API_KEY = 'env-fallback-key'
+  try {
+    const client = createClient({
+      runCommand: async (command, args, options) => {
+        calls.push({ command, args, env: options?.env ?? {} })
+        if (args[0] === 'whoami') {
+          return { stdout: '  --api-key                   [keyring] AQ******Iw\n', stderr: '' }
+        }
+        return {
+          stdout: JSON.stringify({
+            id: 'v1_passthrough_1',
+            status: 'completed',
+            steps: [{ type: 'model_output', content: [{ type: 'text', text: 'OK' }] }]
+          }),
+          stderr: ''
+        }
+      }
+    })
+    const model = {
+      id: 'gemini-api',
+      label: 'Gemini API CLI',
+      backend: 'gemini-api-cli',
+      remote: true,
+      timeoutMs: 30000,
+      cli: {
+        command: 'gemini-api',
+        probeArgs: ['whoami'],
+        model: 'gemini-3.8-flash'
+      }
+    }
+    assert.deepEqual(await client.probe(model), { ok: true, source: 'keyring' })
+    assert.equal(await client.complete(model, { messages: [{ role: 'user', content: 'hi' }] }), 'OK')
+    assert.equal(calls.length, 2)
+    for (const call of calls) {
+      assert.equal(call.env.GEMINI_API_KEY, 'env-fallback-key')
+      assert.equal('GEMINI_NO_KEYRING' in call.env, false)
+    }
+    assert.ok(!calls[1].args.includes('--no-keyring'))
+  } finally {
+    if (prevEnvKey === undefined) delete process.env.GEMINI_API_KEY
+    else process.env.GEMINI_API_KEY = prevEnvKey
+  }
+})
+
+test('OpenCode key dual-read: OPENCODE_AI_API_KEY wins over OPENCODE_API_KEY alias (#474 X11)', () => {
+  const findOpencode = (env) => createModelRegistry({ env }).find((m) => m.id === 'opencode')
+  assert.equal(
+    findOpencode({ OPENCODE_AI_API_KEY: 'canonical-key', OPENCODE_API_KEY: 'alias-key' }).apiKey,
+    'canonical-key'
+  )
+  assert.equal(findOpencode({ OPENCODE_API_KEY: 'alias-key' }).apiKey, 'alias-key')
+  assert.equal(
+    findOpencode({ OPENCODE_AI_API_KEY: '', OPENCODE_API_KEY: 'alias-key' }).apiKey,
+    'alias-key'
+  )
+  assert.equal(findOpencode({}).apiKey, undefined)
 })
 
 test('completeGeminiApi retries once on a healthy Free-tier sibling before failing over', async () => {

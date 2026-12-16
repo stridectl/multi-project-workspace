@@ -411,6 +411,21 @@ function readText(env, key, fallback) {
   return value === undefined || value === '' ? fallback : value
 }
 
+// #474 X11: OPENCODE_AI_API_KEY is canonical; OPENCODE_API_KEY is the
+// contract-declared alias (scripts/env-name-aliases.v4.json). Canonical wins;
+// an unset/empty canonical falls through to the alias.
+const OPENCODE_API_KEY_ALIAS = 'OPENCODE_API_KEY'
+
+function readDefinitionApiKey(env, definition) {
+  if (!definition?.apiKeyEnv) return undefined
+  const canonical = env[definition.apiKeyEnv]
+  if (canonical) return canonical
+  if (definition.apiKeyEnv === 'OPENCODE_AI_API_KEY') {
+    return env[OPENCODE_API_KEY_ALIAS] || undefined
+  }
+  return canonical
+}
+
 function readBoolean(env, key, fallback) {
   const value = env[key]
   if (value === undefined || value === '') return fallback
@@ -891,7 +906,7 @@ export function createModelRegistry({ env = process.env, localAiUrl } = {}) {
 
   const externalModels = EXTERNAL_MODEL_DEFINITIONS.map((definition) => {
     const url = readUrl(env, definition.urlEnv)
-    const apiKey = definition.apiKeyEnv ? env[definition.apiKeyEnv] : undefined
+    const apiKey = readDefinitionApiKey(env, definition)
     const backend = url ? 'http' : definition.backend
     const defaultScope = definition.backend === 'opencode-cli'
       ? cli.opencode.model

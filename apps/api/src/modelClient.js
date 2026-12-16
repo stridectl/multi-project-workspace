@@ -179,9 +179,21 @@ function joinMessagesForPrompt(messages = []) {
     .join('\n\n')
 }
 
-function geminiApiKeyringEnv(baseEnv = process.env, model = null) {
+// Existing probe detection (allowConfigSource): a lane with an explicit
+// isolated config (configHome and/or --no-keyring) keeps its credential in
+// that config, so the parent GEMINI_API_KEY must not leak into the child.
+// The default lane has no such config: pass GEMINI_API_KEY through when
+// present so env-configured setups work alongside keyring ones (#474 X11).
+// Only env var names are considered here; values are never logged.
+function geminiApiHasIsolatedConfig(model) {
+  return Boolean(model?.cli?.configHome || model?.cli?.noKeyring)
+}
+
+function geminiApiChildEnv(baseEnv = process.env, model = null) {
   const cleanEnv = { ...(baseEnv && typeof baseEnv === 'object' ? baseEnv : {}) }
-  delete cleanEnv.GEMINI_API_KEY
+  if (geminiApiHasIsolatedConfig(model)) {
+    delete cleanEnv.GEMINI_API_KEY
+  }
   const configHome = String(model?.cli?.configHome || '').trim()
   if (configHome) {
     cleanEnv.HOME = configHome
@@ -583,12 +595,12 @@ export function createModelClient({
       const args = model.cli.probeArgs
         ?? (command === 'colab' ? ['version'] : ['--version'])
       const runOptions = model.backend === 'gemini-api-cli'
-        ? { timeoutMs: 20000, env: geminiApiKeyringEnv(process.env, model) }
+        ? { timeoutMs: 20000, env: geminiApiChildEnv(process.env, model) }
         : { timeoutMs: 20000 }
       const { stdout, stderr } = await runCommand(command, args, runOptions) ?? {}
       if (model.backend === 'gemini-api-cli') {
         const whoami = parseGeminiApiWhoami(`${stdout ?? ''}\n${stderr ?? ''}`, {
-          allowConfigSource: Boolean(model.cli?.configHome || model.cli?.noKeyring)
+          allowConfigSource: geminiApiHasIsolatedConfig(model)
         })
         value = whoami.ok ? { ok: true, source: whoami.source } : { ok: false, error: whoami.error }
       } else {
@@ -1267,7 +1279,7 @@ export function createModelClient({
     const runGeminiApiOnce = async (interactionId, activeModel = targetModel) => {
       const { stdout, stderr } = await runCommand(model.cli.command, buildArgs(interactionId, activeModel), {
         timeoutMs,
-        env: geminiApiKeyringEnv(process.env, model),
+        env: geminiApiChildEnv(process.env, model),
         ...(request.worktreePath ? { cwd: request.worktreePath } : {}),
         signal: request.signal
       })
