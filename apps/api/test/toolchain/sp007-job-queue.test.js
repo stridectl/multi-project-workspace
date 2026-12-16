@@ -32,12 +32,23 @@ import {
   repairQueueRecord,
   DEFAULT_JOB_TIMEOUT_MS
 } from '../../src/toolchain/dispatch/job-queue.js'
+import { syncDiscoveredToQueue } from '../../../../scripts/swarm-discover.mjs'
+import { readDiscoveries } from '../../src/toolchain/dispatch/discovery-registry.js'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
 const RUNNER = join(REPO, 'scripts', 'swarm-queue-run.mjs')
 const CLOSEOUT_CLI = join(REPO, 'scripts', 'swarm-queue-closeout.mjs')
 
 function tmp() { return mkdtempSync(join(tmpdir(), 'sp007-')) }
+
+function captureError(fn) {
+  try {
+    fn()
+  } catch (err) {
+    return err
+  }
+  throw new Error('expected function to throw')
+}
 
 test('swarm-run propagates execution failure separately from a successful session-selection action', () => {
   assert.equal(exitCodeForPlans({ action: 'create_session', outcome: 'succeeded' }), 0)
@@ -1092,4 +1103,98 @@ test('an executable task without jobs is rejected at the write boundary and repa
     assert.equal(idempotent.changed, false)
     assert.equal(idempotent.task.queue.revision, 1)
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('disc- taskIds are rejected by createTask and writeTask with the kind-collision error', () => {
+  const dir = tmp()
+  const captureError = (fn) => {
+    try { fn() } catch (error) { return error }
+    assert.fail('expected function to throw')
+  }
+  try {
+    const err = captureError(() => createTask(dir, { taskId: 'disc-new-finding', jobs: [{ type: 'plan' }] }))
+    assert.equal(err.message, 'queue_task_id_kind_collision:disc-new-finding')
+    assert.equal(existsSync(join(dir, 'disc-new-finding.json')), false, 'rejected create must not write a file')
+    assert.deepEqual(readQueue(dir), [], 'rejected create must not leave a queued record')
+
+    // writeTask is a write path too: it refuses a disc- id before touching the
+    // target, including an in-place update of an existing disc-* record.
+    const legacy = {
+      taskId: 'disc-old-stale',
+      state: 'queued',
+      priority: 'P2',
+      costTier: 'daily',
+      jobs: [{ id: 'j1', type: 'plan', status: 'pending' }],
+      queue: { path: join(dir, 'disc-old-stale.json'), updatedAt: new Date().toISOString(), revision: 1 }
+    }
+    writeFileSync(join(dir, 'disc-old-stale.json'), JSON.stringify(legacy, null, 2))
+    const before = readFileSync(join(dir, 'disc-old-stale.json'), 'utf8')
+
+    const updateErr = captureError(() => writeTask(dir, { ...legacy, state: 'building' }))
+    assert.match(updateErr.message, /queue_task_id_kind_collision:disc-old-stale/)
+    assert.equal(updateErr.message, 'queue_task_id_kind_collision:disc-old-stale')
+    assert.equal(readFileSync(join(dir, 'disc-old-stale.json'), 'utf8'), before, 'rejected write must not mutate the disc-* record')
+    assert.equal(readTask(dir, 'disc-old-stale').state, 'queued')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('existing disc-* queue files stay readable through readTask/readQueue/queueStats', () => {
+  const dir = tmp()
+  try {
+    const record = {
+      taskId: 'disc-old-stale',
+      state: 'queued',
+      priority: 'P2',
+      costTier: 'daily',
+      jobs: [{ id: 'j1', type: 'plan', status: 'pending' }],
+      queue: { path: join(dir, 'disc-old-stale.json'), updatedAt: new Date().toISOString(), revision: 1 }
+    }
+    writeFileSync(join(dir, 'disc-old-stale.json'), JSON.stringify(record, null, 2))
+
+    assert.deepEqual(readTask(dir, 'disc-old-stale')?.taskId, 'disc-old-stale')
+    assert.deepEqual(readQueue(dir).map((t) => t.taskId), ['disc-old-stale'])
+    assert.equal(queueStats(dir).total, 1)
+    assert.equal(queueStats(dir).queued, 1)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('normal task ids are unaffected by the disc- guard on create and update', () => {
+  const dir = tmp()
+  try {
+    const created = createTask(dir, { taskId: 'T-NORMAL-1', jobs: [{ type: 'plan' }] })
+    assert.equal(created.taskId, 'T-NORMAL-1')
+
+    const updated = writeTask(dir, { ...created, state: 'building' })
+    assert.equal(updated.state, 'building')
+    assert.equal(updated.queue.revision, created.queue.revision + 1)
+    assert.equal(readTask(dir, 'T-NORMAL-1').state, 'building')
+    assert.deepEqual(readQueue(dir).map((t) => t.taskId), ['T-NORMAL-1'])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('swarm-discover sync routes disc- candidates to writeDiscovery, not createTask', () => {
+  const root = tmp()
+  const queueDir = join(root, 'queue')
+  const discoveryDir = join(root, 'discoveries')
+  try {
+    const result = syncDiscoveredToQueue(queueDir, [
+      // No kind: previously would have gone straight to createTask.
+      { taskId: 'disc-orphan-finding', priority: 'P2', costTier: 'local', summary: 'Needs discovery' },
+      // Explicitly declared discovery must also stay out of the queue.
+      { taskId: 'disc-explicit-discovery', kind: 'discovery', priority: 'P2', costTier: 'local', summary: 'Already declared' }
+    ], { apply: true, discoveryDir, reconcile: false })
+
+    assert.deepEqual(result.created, [], 'disc- candidates must never be queued as tasks')
+    assert.deepEqual(result.discoveries, ['disc-orphan-finding', 'disc-explicit-discovery'])
+    assert.deepEqual(readQueue(queueDir), [], 'no disc-* task file may be created')
+    assert.deepEqual(
+      readDiscoveries(discoveryDir).map((d) => d.id).sort(),
+      ['disc-explicit-discovery', 'disc-orphan-finding']
+    )
+    // The reroute is reported with an explicit reason, not silently dropped.
+    assert.ok(
+      result.skipped.some((entry) => entry.startsWith('disc-orphan-finding:') && entry.includes('disc_id_mapped_to_discovery')),
+      `expected an explicit mapping reason in skipped, got ${JSON.stringify(result.skipped)}`
+    )
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })

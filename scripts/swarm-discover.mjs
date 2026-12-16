@@ -741,6 +741,21 @@ export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, cas
       c.kind = 'discovery'
       c.state = 'open_discovery'
     }
+    // The `disc-` prefix is the discovery namespace. A candidate carrying it must
+    // never be written as a queue task: the queue filename namespace is shared with
+    // discovery ids, so a disc- task would be indistinguishable from a discovery
+    // record and discovery sync would mistake it for a candidate. Map it onto the
+    // discovery registry instead of createTask, and record the mapping explicitly.
+    if (typeof c.taskId === 'string' && c.taskId.startsWith('disc-') && c.kind !== 'discovery') {
+      c.kind = 'discovery'
+      c.state = 'open_discovery'
+      skipped.push(`${c.taskId}:disc_id_mapped_to_discovery`)
+      auditDuplicate(auditDir, {
+        event: 'disc_id_kind_collision',
+        reason: 'disc_id_mapped_to_discovery',
+        taskId: c.taskId
+      })
+    }
     if (c.kind === 'discovery') {
       if (existingDiscoveryIds.has(String(c.taskId).toLowerCase())) {
         skipped.push(c.taskId)

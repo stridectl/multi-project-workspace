@@ -45,7 +45,7 @@ DEFERRED (larger cycle scoped) · OPEN.
 
 | Item | Scope needed |
 |---|---|
-| Queue kind-prefix filename namespacing | 58-file migration + discover/queue-run kind discipline; seed case now preserved with case-insensitive dedupe (9425cb0 partial). |
+| Queue kind-prefix guard | DONE via swarm w3: assertQueueNativeTask rejects disc- taskIds on write (queue_task_id_kind_collision), discover sync maps disc- candidates to discovery registry; existing disc-* files readable. Full filename namespacing (58-file migration) still deferred. |
 | Central-store composite PK (cli, session_id) | sqlite schema migration + FTS reader audit. Interim guard merged: index_session raises session_cli_mismatch on cross-cli hijack (agents d8df513, swarm w2). |
 | Per-cli session TTL wiring | DONE via swarm w1: CLI_TTL_MS table in session-health.js (curl/noname rest+remote-execution 1h, default 7d). |
 | Provider env-key semantic convergence | GEMINI_API_KEY strip semantics (mpw keyring-only), OPENCODE_AI_API_KEY readers (core_tick hand-parse), bridge GEMINI_MODEL naming. Aliases declared; semantics per consumer remain. |
