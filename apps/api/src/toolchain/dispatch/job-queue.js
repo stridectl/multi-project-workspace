@@ -51,8 +51,37 @@ function nowIso() {
   return new Date().toISOString()
 }
 
+export function queueTaskFileName(taskId) {
+  const id = String(taskId)
+  return id.startsWith('disc-') ? `${id}.json` : `task-${id}.json`
+}
+
+export function queueFileStemAccepts(stem, contentId) {
+  const s = String(stem)
+  const id = String(contentId)
+  return s === id || (s === `task-${id}` && !id.startsWith('disc-'))
+}
+
+export function resolveQueueTaskPath(dir, taskId) {
+  const id = String(taskId)
+  return [join(dir, queueTaskFileName(id)), join(dir, `${id}.json`)]
+}
+
 function taskPath(dir, taskId) {
-  return join(dir, `${taskId}.json`)
+  return join(dir, queueTaskFileName(taskId))
+}
+
+function locatedTaskPath(dir, taskId) {
+  return resolveQueueTaskPath(dir, taskId).find((p) => existsSync(p)) ?? null
+}
+
+function unlinkLocatedTaskFile(locatedPath, taskId) {
+  try {
+    rmSync(locatedPath)
+  } catch { /* surfaced below if the legacy location still remains */ }
+  if (existsSync(locatedPath)) {
+    throw new Error(`queue_duplicate_location:${taskId}`)
+  }
 }
 
 /**
@@ -97,18 +126,45 @@ export function normalizeQueueRecord(record, expectedTaskId = null) {
 /** Read every task in the queue, deterministically ordered by taskId. */
 export function readQueue(dir) {
   if (!existsSync(dir)) return []
-  const tasks = []
+  const entries = []
   for (const name of readdirSync(dir).filter((n) => n.endsWith('.json')).sort()) {
-    const raw = readFileSync(join(dir, name), 'utf8')
-    const expectedTaskId = name.slice(0, -'.json'.length)
-    tasks.push(normalizeQueueRecord(JSON.parse(raw), expectedTaskId))
+    const stem = name.slice(0, -'.json'.length)
+    const parsed = JSON.parse(readFileSync(join(dir, name), 'utf8'))
+    const contentId = String(
+      parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed.taskId || parsed.id || stem)
+        : stem
+    )
+    entries.push({ stem, parsed, contentId, accepted: queueFileStemAccepts(stem, contentId) })
   }
+  const acceptedIds = new Set(entries.filter((e) => e.accepted).map((e) => e.contentId))
+  const byId = new Map()
+  for (const entry of entries) {
+    if (!entry.accepted) {
+      // A mismatched twin of an accepted record is skipped during migration;
+      // a lone mismatch still fails closed via normalizeQueueRecord as today.
+      if (acceptedIds.has(entry.contentId)) continue
+      normalizeQueueRecord(entry.parsed, entry.stem)
+      continue
+    }
+    const isTaskShape = entry.stem === `task-${entry.contentId}` && !entry.contentId.startsWith('disc-')
+    const existing = byId.get(entry.contentId)
+    if (!existing || (isTaskShape && !existing.isTaskShape)) {
+      byId.set(entry.contentId, { ...entry, isTaskShape })
+    }
+  }
+  const tasks = [...byId.values()].map((e) => normalizeQueueRecord(e.parsed, e.contentId))
+  tasks.sort((a, b) => {
+    const x = String(a.taskId ?? '')
+    const y = String(b.taskId ?? '')
+    return x < y ? -1 : x > y ? 1 : 0
+  })
   return tasks
 }
 
 export function readTask(dir, taskId) {
-  const p = taskPath(dir, taskId)
-  if (!existsSync(p)) return null
+  const p = resolveQueueTaskPath(dir, taskId).find((candidate) => existsSync(candidate))
+  if (!p) return null
   return normalizeQueueRecord(JSON.parse(readFileSync(p, 'utf8')), taskId)
 }
 
@@ -149,10 +205,11 @@ function assertQueueNativeTask(task) {
  */
 export function writeTask(dir, task, { expectedRevision = null } = {}) {
   const taskId = assertQueueNativeTask(task)
+  const locatedPath = locatedTaskPath(dir, taskId)
   // Kind-prefix guard at the creation boundary: a brand-new disc-* queue file
   // would collide with the discovery namespace; updates to existing disc-*
-  // records (e.g. supersession parking) stay legal.
-  if (taskId.startsWith('disc-') && !existsSync(taskPath(dir, taskId))) {
+  // records (e.g. supersession parking) stay legal in either filename shape.
+  if (taskId.startsWith('disc-') && !locatedPath) {
     throw new Error(`queue_task_id_kind_collision:${taskId}`)
   }
   const paths = statePaths(process.env)
@@ -163,22 +220,41 @@ export function writeTask(dir, task, { expectedRevision = null } = {}) {
     }
     const context = resolveVerifiedCanonicalContext({ stateRoot: paths.root })
     const target = taskPath(dir, taskId)
-    const canonicalRel = 'active/queue/active/' + taskId + '.json'
+    const canonicalRel = 'active/queue/active/' + queueTaskFileName(taskId)
+    const oldCanonicalRel = 'active/queue/active/' + `${taskId}.json`
     const classification = classifyCanonicalPath({ verifiedManifest: context.verifiedManifest, canonicalRel })
+    // Safety valve: if the new rel is baseline-backed but the live record is
+    // still only at the old rel, update the OLD rel in place via the baseline
+    // updater and defer the rename to the governed Phase 2 file/manifest move.
+    const deferToOldRel = classification.classification === 'baseline_backed'
+      && locatedPath !== null && locatedPath !== target
+    const effectiveRel = deferToOldRel ? oldCanonicalRel : canonicalRel
+    const effectiveClassification = deferToOldRel
+      ? classifyCanonicalPath({ verifiedManifest: context.verifiedManifest, canonicalRel: oldCanonicalRel })
+      : classification
+    const effectivePath = deferToOldRel ? locatedPath : target
     const next = {
       ...task,
-      queue: { path: target, updatedAt: nowIso(), revision: (task.queue?.revision ?? 0) + 1 }
+      queue: { path: effectivePath, updatedAt: nowIso(), revision: (task.queue?.revision ?? 0) + 1 }
     }
     const payload = JSON.stringify(next, null, 2)
-    if (existsSync(target)) {
-      const currentRaw = readFileSync(target)
+    if (locatedPath) {
+      const currentRaw = readFileSync(locatedPath)
       const current = JSON.parse(currentRaw.toString('utf8'))
       const revision = expectedRevision ?? task.queue?.revision ?? null
       if (revision !== null && current.queue?.revision !== revision) {
         throw new Error('queue_revision_conflict:' + taskId + ':' + current.queue?.revision)
       }
-      const expectedSha256 = createHash('sha256').update(currentRaw).digest('hex')
-      if (classification.classification === 'baseline_backed') {
+      if (deferToOldRel) {
+        updateBaselineAtomic({
+          stateRoot: paths.root,
+          witnessRoot: context.witnessRoot,
+          verifiedManifest: context.verifiedManifest,
+          canonicalRel: effectiveRel,
+          legacyRel: effectiveClassification.legacyRel,
+          content: payload
+        })
+      } else if (classification.classification === 'baseline_backed') {
         updateBaselineAtomic({
           stateRoot: paths.root,
           witnessRoot: context.witnessRoot,
@@ -187,7 +263,8 @@ export function writeTask(dir, task, { expectedRevision = null } = {}) {
           legacyRel: classification.legacyRel,
           content: payload
         })
-      } else {
+      } else if (existsSync(target)) {
+        const expectedSha256 = createHash('sha256').update(currentRaw).digest('hex')
         updateCanonicalOnlyAtomic({
           stateRoot: paths.root,
           witnessRoot: context.witnessRoot,
@@ -196,6 +273,15 @@ export function writeTask(dir, task, { expectedRevision = null } = {}) {
           content: payload,
           expectedSha256
         })
+      } else {
+        createCanonicalOnlyAtomic({
+          stateRoot: paths.root,
+          witnessRoot: context.witnessRoot,
+          verifiedManifest: context.verifiedManifest,
+          canonicalRel,
+          content: payload
+        })
+        unlinkLocatedTaskFile(locatedPath, taskId)
       }
     } else {
       if (classification.classification === 'baseline_backed') {
@@ -217,8 +303,8 @@ export function writeTask(dir, task, { expectedRevision = null } = {}) {
 
   mkdirSync(dir, { recursive: true })
   const target = taskPath(dir, taskId)
-  if (expectedRevision !== null && existsSync(target)) {
-    const current = JSON.parse(readFileSync(target, 'utf8'))
+  if (expectedRevision !== null && locatedPath) {
+    const current = JSON.parse(readFileSync(locatedPath, 'utf8'))
     if (current.queue?.revision !== expectedRevision) {
       throw new Error('queue_revision_conflict:' + taskId + ':' + current.queue?.revision)
     }
@@ -230,6 +316,9 @@ export function writeTask(dir, task, { expectedRevision = null } = {}) {
   const tmp = target + '.tmp-' + randomUUID()
   writeFileSync(tmp, JSON.stringify(next, null, 2))
   renameSync(tmp, target)
+  if (locatedPath && locatedPath !== target) {
+    unlinkLocatedTaskFile(locatedPath, taskId)
+  }
   return next
 }
 
@@ -934,6 +1023,7 @@ export function repairQueueRecord(dir, taskId, {
 }
 
 export function removeTask(dir, taskId) {
-  const p = taskPath(dir, taskId)
-  if (existsSync(p)) rmSync(p, { force: true })
+  for (const p of resolveQueueTaskPath(dir, taskId)) {
+    if (existsSync(p)) rmSync(p, { force: true })
+  }
 }

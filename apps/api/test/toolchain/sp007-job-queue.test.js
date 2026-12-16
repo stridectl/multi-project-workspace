@@ -18,6 +18,10 @@ import {
   readQueue,
   readTask,
   writeTask,
+  removeTask,
+  queueTaskFileName,
+  queueFileStemAccepts,
+  resolveQueueTaskPath,
   nextPendingJob,
   completeJob,
   selectNextTask,
@@ -133,7 +137,7 @@ test('writeTask is atomic and increments revision', () => {
     assert.equal(a.queue.revision, 1)
     const b = writeTask(dir, { ...a, state: 'planning' }, { expectedRevision: 1 })
     assert.equal(b.queue.revision, 2)
-    const onDisk = JSON.parse(readFileSync(join(dir, 'T1.json'), 'utf8'))
+    const onDisk = JSON.parse(readFileSync(join(dir, 'task-T1.json'), 'utf8'))
     assert.equal(onDisk.state, 'planning')
     assert.equal(onDisk.queue.revision, 2)
     // No temp files left behind.
@@ -741,7 +745,7 @@ test('swarm-queue-closeout CLI resolves the default active queue from isolated S
       costTier: 'local',
       jobs: [{ id: 'j1', type: 'plan', status: 'pending' }]
     })
-    const taskPath = join(queueDir, 'T-DEFAULT-PATH.json')
+    const taskPath = join(queueDir, 'task-T-DEFAULT-PATH.json')
     const before = readFileSync(taskPath, 'utf8')
 
     // The CLI must derive queue/active from SWARM_STATE_DIR; neither directory override is passed.
@@ -1034,7 +1038,8 @@ test('legacy id-keyed queue records normalize on read and preserve registry iden
 
     const written = writeTask(dir, fromReadTask)
     assert.equal(written.taskId, 'legacy-queue-item')
-    const onDisk = JSON.parse(readFileSync(join(dir, 'legacy-queue-item.json'), 'utf8'))
+    const onDisk = JSON.parse(readFileSync(join(dir, 'task-legacy-queue-item.json'), 'utf8'))
+    assert.equal(existsSync(join(dir, 'legacy-queue-item.json')), false, 'legacy bare file migrates on write')
     assert.equal(onDisk.id, undefined)
     assert.equal(onDisk.taskId, 'legacy-queue-item')
     assert.equal(onDisk.provenance.registryId, 'legacy-queue-item')
@@ -1204,4 +1209,150 @@ test('swarm-discover sync routes disc- candidates to writeDiscovery, not createT
       `expected an explicit mapping reason in skipped, got ${JSON.stringify(result.skipped)}`
     )
   } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('naming helpers enforce task- prefix for non-disc ids and never task-disc-*', () => {
+  assert.equal(queueTaskFileName('T-1'), 'task-T-1.json')
+  assert.equal(queueTaskFileName('disc-x'), 'disc-x.json')
+  assert.equal(queueTaskFileName('disc-x').startsWith('task-disc-'), false)
+  assert.equal(queueFileStemAccepts('T-1', 'T-1'), true)
+  assert.equal(queueFileStemAccepts('task-T-1', 'T-1'), true)
+  assert.equal(queueFileStemAccepts('disc-x', 'disc-x'), true)
+  assert.equal(queueFileStemAccepts('task-disc-x', 'disc-x'), false)
+  assert.equal(queueFileStemAccepts('other', 'T-1'), false)
+  assert.deepEqual(resolveQueueTaskPath('/q', 'T-1'), [join('/q', 'task-T-1.json'), join('/q', 'T-1.json')])
+})
+
+test('createTask emits task-<id>.json and queue.path reflects the written path', () => {
+  const dir = tmp()
+  try {
+    const created = createTask(dir, { taskId: 'T-NEW-1', jobs: [{ type: 'plan' }] })
+    assert.equal(existsSync(join(dir, 'task-T-NEW-1.json')), true)
+    assert.equal(existsSync(join(dir, 'T-NEW-1.json')), false)
+    assert.equal(created.queue.path, join(dir, 'task-T-NEW-1.json'))
+    assert.equal(JSON.parse(readFileSync(join(dir, 'task-T-NEW-1.json'), 'utf8')).queue.path, join(dir, 'task-T-NEW-1.json'))
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('legacy bare file is readable and migrates on write with revision +1 exactly; stale CAS still throws', () => {
+  const dir = tmp()
+  try {
+    writeFileSync(join(dir, 'LEGACY-MIG.json'), JSON.stringify({
+      taskId: 'LEGACY-MIG',
+      state: 'queued',
+      priority: 'P2',
+      jobs: [{ id: 'j1', type: 'plan', status: 'pending' }],
+      queue: { path: join(dir, 'LEGACY-MIG.json'), updatedAt: new Date().toISOString(), revision: 3 }
+    }, null, 2))
+    const read = readTask(dir, 'LEGACY-MIG')
+    assert.equal(read.queue.revision, 3)
+    assert.equal(readQueue(dir).length, 1)
+
+    assert.throws(
+      () => writeTask(dir, { ...read, state: 'building' }, { expectedRevision: 2 }),
+      /queue_revision_conflict:LEGACY-MIG:3/
+    )
+    assert.equal(existsSync(join(dir, 'LEGACY-MIG.json')), true, 'failed CAS must not migrate')
+    assert.equal(existsSync(join(dir, 'task-LEGACY-MIG.json')), false)
+
+    const written = writeTask(dir, { ...read, state: 'building' }, { expectedRevision: 3 })
+    assert.equal(written.queue.revision, 4, 'migration write increments revision by exactly 1')
+    assert.equal(written.queue.path, join(dir, 'task-LEGACY-MIG.json'))
+    assert.equal(existsSync(join(dir, 'task-LEGACY-MIG.json')), true)
+    assert.equal(existsSync(join(dir, 'LEGACY-MIG.json')), false, 'legacy bare file removed after successful write')
+    assert.equal(readTask(dir, 'LEGACY-MIG').queue.revision, 4)
+    assert.equal(readTask(dir, 'LEGACY-MIG').state, 'building')
+
+    assert.throws(
+      () => writeTask(dir, { ...written, state: 'done' }, { expectedRevision: 3 }),
+      /queue_revision_conflict:LEGACY-MIG:4/
+    )
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('readQueue dedupes both filename shapes into a single record preferring task- shape', () => {
+  const dir = tmp()
+  try {
+    const bare = {
+      taskId: 'DUPE-1',
+      state: 'queued',
+      priority: 'P2',
+      jobs: [{ id: 'j1', type: 'plan', status: 'pending' }],
+      queue: { path: join(dir, 'DUPE-1.json'), updatedAt: new Date().toISOString(), revision: 1 }
+    }
+    const tasked = {
+      ...bare,
+      state: 'building',
+      queue: { path: join(dir, 'task-DUPE-1.json'), updatedAt: new Date().toISOString(), revision: 2 }
+    }
+    writeFileSync(join(dir, 'DUPE-1.json'), JSON.stringify(bare, null, 2))
+    writeFileSync(join(dir, 'task-DUPE-1.json'), JSON.stringify(tasked, null, 2))
+
+    const tasks = readQueue(dir)
+    assert.equal(tasks.length, 1)
+    assert.equal(tasks[0].taskId, 'DUPE-1')
+    assert.equal(tasks[0].state, 'building', 'task- shape wins over legacy bare shape')
+    assert.equal(tasks[0].queue.revision, 2)
+    assert.equal(readTask(dir, 'DUPE-1').state, 'building')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('existing disc-* records update in place; brand-new disc-* still collides and never writes task-disc-*', () => {
+  const dir = tmp()
+  try {
+    const legacy = {
+      taskId: 'disc-live-1',
+      state: 'queued',
+      priority: 'P2',
+      jobs: [{ id: 'j1', type: 'plan', status: 'pending' }],
+      queue: { path: join(dir, 'disc-live-1.json'), updatedAt: new Date().toISOString(), revision: 1 }
+    }
+    writeFileSync(join(dir, 'disc-live-1.json'), JSON.stringify(legacy, null, 2))
+    const updated = writeTask(dir, { ...legacy, state: 'building' }, { expectedRevision: 1 })
+    assert.equal(updated.queue.revision, 2)
+    assert.equal(updated.queue.path, join(dir, 'disc-live-1.json'))
+    assert.equal(existsSync(join(dir, 'disc-live-1.json')), true)
+    assert.equal(existsSync(join(dir, 'task-disc-live-1.json')), false, 'never task-disc-*')
+    assert.equal(readTask(dir, 'disc-live-1').state, 'building')
+
+    assert.throws(
+      () => createTask(dir, { taskId: 'disc-brand-new-2', jobs: [{ type: 'plan' }] }),
+      /queue_task_id_kind_collision:disc-brand-new-2/
+    )
+    assert.throws(
+      () => writeTask(dir, {
+        taskId: 'disc-brand-new-3',
+        state: 'queued',
+        priority: 'P2',
+        jobs: [{ id: 'j1', type: 'plan', status: 'pending' }]
+      }),
+      /queue_task_id_kind_collision:disc-brand-new-3/
+    )
+    for (const id of ['disc-brand-new-2', 'disc-brand-new-3']) {
+      assert.equal(existsSync(join(dir, `${id}.json`)), false)
+      assert.equal(existsSync(join(dir, `task-${id}.json`)), false, 'never task-disc-*')
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('removeTask clears both filename-shape twins', () => {
+  const dir = tmp()
+  try {
+    createTask(dir, { taskId: 'RM-1', jobs: [{ type: 'plan' }] })
+    writeFileSync(join(dir, 'RM-1.json'), JSON.stringify({
+      taskId: 'RM-1',
+      state: 'queued',
+      priority: 'P2',
+      jobs: [{ id: 'j1', type: 'plan', status: 'pending' }],
+      queue: { path: join(dir, 'RM-1.json'), updatedAt: new Date().toISOString(), revision: 1 }
+    }, null, 2))
+    assert.equal(existsSync(join(dir, 'task-RM-1.json')), true)
+    assert.equal(existsSync(join(dir, 'RM-1.json')), true)
+
+    removeTask(dir, 'RM-1')
+    assert.equal(existsSync(join(dir, 'task-RM-1.json')), false)
+    assert.equal(existsSync(join(dir, 'RM-1.json')), false)
+    assert.equal(readTask(dir, 'RM-1'), null)
+    assert.deepEqual(readQueue(dir), [])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })

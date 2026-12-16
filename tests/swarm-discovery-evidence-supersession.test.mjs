@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { createTask, readTask, writeTask } from '../apps/api/src/toolchain/dispatch/job-queue.js'
+import { readTask, writeTask } from '../apps/api/src/toolchain/dispatch/job-queue.js'
 import { transitionTrioItem } from '../apps/api/src/toolchain/dispatch/trio-workflow.js'
 import { writeDiscovery } from '../apps/api/src/toolchain/dispatch/discovery-registry.js'
 import { planEvidenceSupersession, applyEvidenceSupersession } from '../apps/api/src/toolchain/dispatch/evidence-supersession.js'
@@ -48,8 +48,8 @@ test('trio promotion writes queue-native task (taskId/jobs, no id key)', () => {
       ...dirs
     })
     assert.equal(res.ok, true)
-    const onDisk = JSON.parse(readFileSync(join(dirs.queueActiveDir, 'disc-promote-1.json'), 'utf8'))
-    assert.equal(onDisk.taskId, 'disc-promote-1')
+    const onDisk = JSON.parse(readFileSync(join(dirs.queueActiveDir, 'task-promote-1.json'), 'utf8'))
+    assert.equal(onDisk.taskId, 'promote-1')
     assert.equal(onDisk.id, undefined)
     assert.equal(Array.isArray(onDisk.jobs), true)
     assert.equal(onDisk.jobs.length >= 1, true)
@@ -62,15 +62,17 @@ test('trio promotion writes queue-native task (taskId/jobs, no id key)', () => {
 test('fingerprint mismatch parks stale task as evidence_superseded and seeds linked replacement', () => {
   const dir = mkdtempSync(join(tmpdir(), 'supersession-fp-'))
   try {
-    createTask(dir, {
+    writeFileSync(join(dir, 'disc-unpushed-commits.json'), JSON.stringify({
       taskId: 'disc-unpushed-commits',
       source: 'unpushed',
       priority: 'P1',
       summary: 'unpushed 42eb295',
-      jobs: [{ type: 'plan' }, { type: 'build' }, { type: 'review' }],
+      state: 'queued',
+      jobs: [{ id: 'j1', type: 'plan', status: 'pending' }, { id: 'j2', type: 'build', status: 'pending' }, { id: 'j3', type: 'review', status: 'pending' }],
       evidence: { discoveryKey: 'git_unpushed', headSha: '42eb295' },
-      provenance: { discoveryKey: 'git_unpushed' }
-    })
+      provenance: { discoveryKey: 'git_unpushed' },
+      queue: { path: join(dir, 'disc-unpushed-commits.json'), updatedAt: new Date().toISOString(), revision: 1 }
+    }, null, 2))
     // add fingerprint to stored task
     const current = readTask(dir, 'disc-unpushed-commits')
     writeTask(dir, {
@@ -120,12 +122,14 @@ test('fingerprint mismatch parks stale task as evidence_superseded and seeds lin
 test('same fingerprint is unchanged (no park/seed)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'supersession-same-'))
   try {
-    createTask(dir, {
+    writeFileSync(join(dir, 'disc-dirty-tracked.json'), JSON.stringify({
       taskId: 'disc-dirty-tracked',
       source: 'dirty_tree',
       summary: 'dirty',
-      jobs: [{ type: 'plan' }, { type: 'build' }, { type: 'review' }]
-    })
+      state: 'queued',
+      jobs: [{ id: 'j1', type: 'plan', status: 'pending' }, { id: 'j2', type: 'build', status: 'pending' }, { id: 'j3', type: 'review', status: 'pending' }],
+      queue: { path: join(dir, 'disc-dirty-tracked.json'), updatedAt: new Date().toISOString(), revision: 1 }
+    }, null, 2))
     const current = readTask(dir, 'disc-dirty-tracked')
     const fp = { version: 2, hash: 'samehashsamehash', source: 'dirty_tree', discoveryKey: 'disc-dirty-tracked' }
     writeTask(dir, { ...current, evidenceFingerprint: fp, evidence: { discoveryKey: 'disc-dirty-tracked' } }, { expectedRevision: current.queue.revision })

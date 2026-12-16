@@ -25,7 +25,7 @@ import {
   scanSplitBrainHazards,
   scanWorkspaceProgressive
 } from '../apps/api/src/toolchain/dispatch/split-brain-scanner.js'
-import { createTask, readQueue, queueStats } from '../apps/api/src/toolchain/dispatch/job-queue.js'
+import { createTask, readQueue, queueStats, resolveQueueTaskPath } from '../apps/api/src/toolchain/dispatch/job-queue.js'
 import { rankTasks, scoreTask } from '../apps/api/src/toolchain/dispatch/task-prioritizer.js'
 import { createWorkItem } from '../apps/api/src/toolchain/dispatch/case-task-lifecycle.js'
 import { readCases, writeCase } from '../apps/api/src/toolchain/dispatch/case-registry.js'
@@ -688,8 +688,8 @@ export function reconcileStaleDiscoveredTasks(queueDir, candidates, { apply = fa
     if (!liveIds.has(taskId) && !liveKeys.has(key)) {
       expired.push(taskId)
       if (apply) {
-        const src = join(queueDir, `${taskId}.json`)
-        if (existsSync(src)) {
+        const src = resolveQueueTaskPath(queueDir, taskId).find((p) => existsSync(p))
+        if (src) {
           mkdirSync(archiveDir, { recursive: true })
           renameSync(src, join(archiveDir, `${taskId}.json`))
         }

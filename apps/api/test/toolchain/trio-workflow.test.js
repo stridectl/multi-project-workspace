@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createTrioItem } from '../../src/toolchain/dispatch/case-task-lifecycle.js'
@@ -42,7 +42,7 @@ test('trio-workflow: dry-run never mutates stores; apply executes full discovery
     assert.equal(dry.mode, 'dry-run')
     assert.equal(dry.after.kind, 'task')
     assert.ok(getDiscovery(dirs.discoveriesDir, 'TRIO-1'))
-    assert.equal(existsSync(join(dirs.queueActiveDir, 'TRIO-1.json')), false)
+    assert.equal(existsSync(join(dirs.queueActiveDir, 'task-TRIO-1.json')), false)
 
     // Apply discovery -> task
     const toTask = transitionTrioItem({
@@ -55,12 +55,12 @@ test('trio-workflow: dry-run never mutates stores; apply executes full discovery
     })
     assert.equal(toTask.mode, 'applied')
     assert.equal(getDiscovery(dirs.discoveriesDir, 'TRIO-1'), null)
-    assert.equal(existsSync(join(dirs.queueActiveDir, 'TRIO-1.json')), true)
+    assert.equal(existsSync(join(dirs.queueActiveDir, 'task-TRIO-1.json')), true)
     assert.equal(findTrioItem('TRIO-1', dirs)?.kind, 'task')
 
     // Promotion must land a queue-native, executable record: no legacy id, real
     // jobs, and a revision a later tick can CAS against.
-    const promoted = JSON.parse(readFileSync(join(dirs.queueActiveDir, 'TRIO-1.json'), 'utf8'))
+    const promoted = JSON.parse(readFileSync(join(dirs.queueActiveDir, 'task-TRIO-1.json'), 'utf8'))
     assert.equal(Object.prototype.hasOwnProperty.call(promoted, 'id'), false)
     assert.ok(Array.isArray(promoted.jobs) && promoted.jobs.length > 0, 'promotion must emit executable jobs')
     assert.ok(Number.isInteger(promoted.queue?.revision) && promoted.queue.revision >= 1, 'queue write must stamp a revision')
@@ -75,7 +75,7 @@ test('trio-workflow: dry-run never mutates stores; apply executes full discovery
       ...dirs
     })
     assert.equal(toCase.after.kind, 'case')
-    assert.equal(existsSync(join(dirs.queueActiveDir, 'TRIO-1.json')), false)
+    assert.equal(existsSync(join(dirs.queueActiveDir, 'task-TRIO-1.json')), false)
     assert.equal(readCase(dirs.casesDir, 'TRIO-1')?.options.length, 2)
 
     // Apply case -> task
@@ -90,7 +90,7 @@ test('trio-workflow: dry-run never mutates stores; apply executes full discovery
     assert.equal(backToTask.after.kind, 'task')
     assert.equal(backToTask.after.selectedOption.id, 'opt-2')
     assert.equal(readCase(dirs.casesDir, 'TRIO-1'), null)
-    assert.equal(existsSync(join(dirs.queueActiveDir, 'TRIO-1.json')), true)
+    assert.equal(existsSync(join(dirs.queueActiveDir, 'task-TRIO-1.json')), true)
 
     // Apply task -> discovery
     const backToDisc = transitionTrioItem({
@@ -101,7 +101,7 @@ test('trio-workflow: dry-run never mutates stores; apply executes full discovery
       ...dirs
     })
     assert.equal(backToDisc.after.kind, 'discovery')
-    assert.equal(existsSync(join(dirs.queueActiveDir, 'TRIO-1.json')), false)
+    assert.equal(existsSync(join(dirs.queueActiveDir, 'task-TRIO-1.json')), false)
     assert.equal(getDiscovery(dirs.discoveriesDir, 'TRIO-1')?.state, 'open_discovery')
 
     // Apply discovery -> case -> discovery
@@ -221,7 +221,47 @@ test('trio-workflow: authority-negative stamp, contentHash, permissionClass/scop
     assert.equal(verified.demotedTo, 'case')
     assert.equal(verified.after.kind, 'case')
     assert.equal(readCase(dirs.casesDir, 'SCOPE-1')?.options.length, 2)
-    assert.equal(existsSync(join(dirs.queueActiveDir, 'SCOPE-1.json')), false)
+    assert.equal(existsSync(join(dirs.queueActiveDir, 'task-SCOPE-1.json')), false)
+  } finally {
+    rmSync(dirs.root, { recursive: true, force: true })
+  }
+})
+
+test('trio-workflow: dual-shape task reads, list dedupes preferring task-, stem-derived id strips task-', () => {
+  const dirs = makeDirs()
+  try {
+    mkdirSync(dirs.queueActiveDir, { recursive: true })
+    const job = [{ id: 'j1', type: 'plan', status: 'pending' }]
+    writeFileSync(join(dirs.queueActiveDir, 'DUPE-T.json'), JSON.stringify({
+      taskId: 'DUPE-T', state: 'queued', summary: 'bare', jobs: job, queue: { revision: 1 }
+    }), 'utf8')
+    writeFileSync(join(dirs.queueActiveDir, 'task-DUPE-T.json'), JSON.stringify({
+      taskId: 'DUPE-T', state: 'queued', summary: 'task-shape', jobs: job, queue: { revision: 2 }
+    }), 'utf8')
+    writeFileSync(join(dirs.queueActiveDir, 'task-NOID.json'), JSON.stringify({
+      state: 'queued', summary: 'no id fields', jobs: job
+    }), 'utf8')
+    writeFileSync(join(dirs.queueActiveDir, 'LEGACY-T.json'), JSON.stringify({
+      taskId: 'LEGACY-T', state: 'queued', summary: 'legacy bare', jobs: job, queue: { revision: 1 }
+    }), 'utf8')
+
+    const listed = listTrioItems(dirs)
+    assert.equal(listed.counts.tasks, 3, 'both DUPE-T shapes dedupe to one record')
+    const dupe = listed.tasks.find((t) => t.taskId === 'DUPE-T')
+    assert.equal(dupe.summary, 'task-shape', 'task- shape wins in listing')
+    assert.ok(listed.tasks.some((t) => t.id === 'NOID' && t.taskId === 'NOID'), 'stem-derived id strips one task- prefix')
+    assert.equal(findTrioItem('LEGACY-T', dirs)?.kind, 'task', 'legacy bare shape readable by id lookup')
+
+    // Demoting the deduped task removes both filename-shape files.
+    transitionTrioItem({
+      id: 'DUPE-T',
+      toKind: 'discovery',
+      reason: 'root_cause_disproved',
+      apply: true,
+      ...dirs
+    })
+    assert.equal(existsSync(join(dirs.queueActiveDir, 'DUPE-T.json')), false)
+    assert.equal(existsSync(join(dirs.queueActiveDir, 'task-DUPE-T.json')), false)
   } finally {
     rmSync(dirs.root, { recursive: true, force: true })
   }

@@ -5,7 +5,7 @@
  * with the three canonical stores:
  * - discoveries: `discoveries.sqlite` (`discovery-registry.js`)
  * - cases:       `cases.sqlite` (`case-registry.js`)
- * - tasks:       `active/queue/active/<id>.json`
+ * - tasks:       `active/queue/active/task-<id>.json` (legacy `<id>.json` readable)
  *
  * Guarantees:
  * - Dry-run by default (`apply: false`): never mutates disk unless explicitly requested.
@@ -17,7 +17,12 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFile
 import { join } from 'node:path'
 import { statePaths } from '../../../../../scripts/swarm-state-paths.mjs'
 import { appendLifecycleTransition } from './lifecycle-audit.js'
-import { writeTask as writeQueueTask } from './job-queue.js'
+import {
+  queueFileStemAccepts,
+  queueTaskFileName,
+  resolveQueueTaskPath,
+  writeTask as writeQueueTask
+} from './job-queue.js'
 import {
   deleteDiscovery,
   getDiscovery,
@@ -67,7 +72,7 @@ function assertSafeId(id) {
 }
 
 function taskFilePath(queueActiveDir, id) {
-  return join(queueActiveDir, `${assertSafeId(id)}.json`)
+  return join(queueActiveDir, queueTaskFileName(assertSafeId(id)))
 }
 
 function toQueueNative(record) {
@@ -96,31 +101,49 @@ function toQueueNative(record) {
 
 function readTasks(queueActiveDir) {
   if (!queueActiveDir || !existsSync(queueActiveDir)) return []
-  const out = []
+  const entries = []
   for (const name of readdirSync(queueActiveDir).sort()) {
     if (!name.endsWith('.json')) continue
     try {
       const raw = JSON.parse(readFileSync(join(queueActiveDir, name), 'utf8'))
       if (!raw || typeof raw !== 'object') continue
-      const id = String(raw.taskId || raw.id || name.replace(/\.json$/, ''))
-      out.push({
-        ...raw,
+      const stem = name.replace(/\.json$/, '')
+      const stemDerivedId = stem.startsWith('task-') ? stem.slice('task-'.length) : stem
+      const id = String(raw.taskId || raw.id || stemDerivedId)
+      entries.push({
+        stem,
         id,
-        taskId: raw.taskId || id,
-        kind: raw.kind || 'task',
-        state: raw.state || 'queued'
+        accepted: queueFileStemAccepts(stem, id),
+        isTaskShape: stem === `task-${id}` && !id.startsWith('disc-'),
+        record: {
+          ...raw,
+          id,
+          taskId: raw.taskId || id,
+          kind: raw.kind || 'task',
+          state: raw.state || 'queued'
+        }
       })
     } catch {
       // ignore malformed JSON files during read-only listing
     }
   }
-  return out
+  const acceptedIds = new Set(entries.filter((e) => e.accepted).map((e) => e.id))
+  const byId = new Map()
+  for (const entry of entries) {
+    if (!entry.accepted && acceptedIds.has(entry.id)) continue
+    const existing = byId.get(entry.id)
+    if (!existing || (entry.isTaskShape && !existing.isTaskShape)) {
+      byId.set(entry.id, entry)
+    }
+  }
+  return [...byId.values()].map((e) => e.record)
 }
 
 function readTask(queueActiveDir, id) {
   const safeId = assertSafeId(id)
-  const file = taskFilePath(queueActiveDir, safeId)
-  if (!existsSync(file)) return null
+  const file = [taskFilePath(queueActiveDir, safeId), ...resolveQueueTaskPath(queueActiveDir, safeId)]
+    .find((candidate) => existsSync(candidate))
+  if (!file) return null
   const raw = JSON.parse(readFileSync(file, 'utf8'))
   return {
     ...raw,
@@ -137,10 +160,15 @@ function writeTask(queueActiveDir, record) {
 }
 
 function deleteTask(queueActiveDir, id) {
-  const file = taskFilePath(queueActiveDir, id)
-  if (!existsSync(file)) return false
-  unlinkSync(file)
-  return true
+  const safeId = assertSafeId(id)
+  let deleted = false
+  for (const file of resolveQueueTaskPath(queueActiveDir, safeId)) {
+    if (existsSync(file)) {
+      unlinkSync(file)
+      deleted = true
+    }
+  }
+  return deleted
 }
 
 function readJsonStore(dir, kind, defaultState) {

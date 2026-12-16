@@ -13,12 +13,11 @@
  *
  * No destructive mutation (no rename/delete). Park uses CAS via parkTask().
  */
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { isReconcilable } from './cas-state.js'
 import { appendLifecycleTransition } from './lifecycle-audit.js'
-import { createTask, parkTask, readQueue, readTask, writeTask } from './job-queue.js'
+import { createTask, parkTask, readQueue, readTask, resolveQueueTaskPath, writeTask } from './job-queue.js'
 
 function audit(auditDir, event) {
   if (!auditDir) return
@@ -225,7 +224,7 @@ export function applyEvidenceSupersession(dir, plan, { apply = false, auditDir =
       continue
     }
     try {
-      if (existsSync(join(dir, `${item.taskId}.json`))) {
+      if (resolveQueueTaskPath(dir, item.taskId).some((p) => existsSync(p))) {
         result.skipped.push({ taskId: item.taskId, reason: 'replacement_exists' })
         continue
       }
