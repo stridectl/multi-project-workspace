@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { canonicalizeAgentPools, canonicalizeAgentTicks, collectDashboardState } from '../src/dashboardState.mjs'
 import { createSwarmServer } from '../src/server.mjs'
 
-const CONTRACT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'scripts', 'env-name-aliases.v2.json')
+const CONTRACT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'scripts', 'env-name-aliases.v4.json')
 const CANONICAL = Object.keys(JSON.parse(readFileSync(CONTRACT, 'utf8')).poolAliases)[0]
 
 function makeFixture() {

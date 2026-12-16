@@ -15,6 +15,7 @@ import {
   ENV_CONTRACT_V1,
   ENV_CONTRACT_V2,
   ENV_CONTRACT_V3,
+  ENV_CONTRACT_V4,
   ENV_CONTRACT_MIGRATION,
   ENV_CONTRACT_VERSION,
   parseEnvContractVersion,
@@ -124,10 +125,10 @@ describe('env contract versioning (v1/v2 migration)', () => {
     return path;
   };
 
-  test('active workspace contract is v2 and reconciled', () => {
-    assert.equal(ENV_CONTRACT_VERSION, 'v2');
-    assert.equal(ENV_CONTRACT_MIGRATION.activeVersion, 'v2');
-    assert.equal(ENV_CONTRACT_MIGRATION.targetVersion, 'v2');
+  test('active workspace contract is v4 and reconciled', () => {
+    assert.equal(ENV_CONTRACT_VERSION, 'v4');
+    assert.equal(ENV_CONTRACT_MIGRATION.activeVersion, 'v4');
+    assert.equal(ENV_CONTRACT_MIGRATION.targetVersion, 'v4');
     assert.equal(ENV_CONTRACT_MIGRATION.dualVersionSupported, true);
     assert.equal(ENV_CONTRACT_MIGRATION.reconciled, true);
   });
@@ -136,6 +137,7 @@ describe('env contract versioning (v1/v2 migration)', () => {
     assert.equal(parseEnvContractVersion({ schemaVersion: ENV_CONTRACT_V1 }), 'v1');
     assert.equal(parseEnvContractVersion({ schemaVersion: ENV_CONTRACT_V2 }), 'v2');
     assert.equal(parseEnvContractVersion({ schemaVersion: ENV_CONTRACT_V3 }), 'v3');
+    assert.equal(parseEnvContractVersion({ schemaVersion: ENV_CONTRACT_V4 }), 'v4');
     assert.equal(parseEnvContractVersion({ schemaVersion: 'workspace-env-name-aliases/v9' }), null);
     assert.equal(parseEnvContractVersion({}), null);
   });
@@ -190,7 +192,7 @@ describe('env contract versioning (v1/v2 migration)', () => {
     assert.equal(resolveEnvContractSource({ env: { SWARM_ENV_CONTRACT_VERSION: 'v3' } }).version, 'v3');
     const selected = selectEnvContractVersion({ env: { SWARM_ENV_CONTRACT_VERSION: 'v3' } });
     assert.equal(selected.active, 'v3');
-    assert.deepEqual(selected.diagnostics, [{ type: 'version_unavailable', requested: 'v3', available: 'v2' }]);
+    assert.deepEqual(selected.diagnostics, [{ type: 'version_unavailable', requested: 'v3', available: 'v4' }]);
   });
 
   test('poolAliases reject duplicate, self, and canonical-colliding aliases', () => {
@@ -209,28 +211,32 @@ describe('env contract versioning (v1/v2 migration)', () => {
     );
   });
 
-  test('selectEnvContractVersion defaults to v2 after reconciliation', () => {
+  test('selectEnvContractVersion defaults to v4 after reconciliation', () => {
     assert.deepEqual(selectEnvContractVersion({ env: {} }), {
-      active: 'v2', available: 'v2', pinned: false, diagnostics: []
+      active: 'v4', available: 'v4', pinned: false, diagnostics: []
     });
   });
 
-  test('workflows can pin v1 (with a diagnostic while the default doc is v2)', () => {
+  test('workflows can pin v1 (with a diagnostic while the default doc is v4)', () => {
     const result = selectEnvContractVersion({ env: { SWARM_ENV_CONTRACT_VERSION: 'v1' } });
     assert.equal(result.active, 'v1');
     assert.equal(result.pinned, true);
-    assert.deepEqual(result.diagnostics, [{ type: 'version_unavailable', requested: 'v1', available: 'v2' }]);
+    assert.deepEqual(result.diagnostics, [{ type: 'version_unavailable', requested: 'v1', available: 'v4' }]);
   });
 
-  test('v2 pin on a v2 document produces no diagnostics', () => {
-    const result = selectEnvContractVersion({ env: { SWARM_ENV_CONTRACT_VERSION: 'v2' } });
-    assert.equal(result.active, 'v2');
+  test('v2 pin on a v4 document reports version_unavailable; v4 pin is clean', () => {
+    const v2pin = selectEnvContractVersion({ env: { SWARM_ENV_CONTRACT_VERSION: 'v2' } });
+    assert.equal(v2pin.active, 'v2');
+    assert.deepEqual(v2pin.diagnostics, [{ type: 'version_unavailable', requested: 'v2', available: 'v4' }]);
+    const result = selectEnvContractVersion({ env: { SWARM_ENV_CONTRACT_VERSION: 'v4' } });
+    assert.equal(result.active, 'v4');
     assert.deepEqual(result.diagnostics, []);
+    assert.equal(resolveEnvContractSource({ env: { SWARM_ENV_CONTRACT_VERSION: 'v4' } }).version, 'v4');
   });
 
   test('invalid pins fall back to the default with a diagnostic', () => {
     const result = selectEnvContractVersion({ env: { SWARM_ENV_CONTRACT_VERSION: 'v9' } });
-    assert.equal(result.active, 'v2');
+    assert.equal(result.active, 'v4');
     assert.equal(result.pinned, false);
     assert.equal(result.diagnostics[0].type, 'invalid_version_pin');
   });
@@ -266,12 +272,13 @@ describe('v2 contract document migration path', () => {
     assert.deepEqual(loaded.contract.aliases, ENV_CONTRACT.aliases);
   });
 
-  test('default resolution uses the reconciled v2 document', () => {
+  test('default resolution uses the reconciled v4 document', () => {
     const source = resolveEnvContractSource({ env: {} });
-    assert.equal(source.version, 'v2');
+    assert.equal(source.version, 'v4');
     const loaded = loadActiveEnvContract({ env: {} });
-    assert.equal(loaded.version, 'v2');
-    assert.equal(loaded.schemaVersion, ENV_CONTRACT_V2);
+    assert.equal(loaded.version, 'v4');
+    assert.equal(loaded.schemaVersion, ENV_CONTRACT_V4);
+    assert.equal(loaded.contract.poolBindings.length, 27);
   });
 
   test('SWARM_ENV_CONTRACT_FILE override wins over the version pin', () => {

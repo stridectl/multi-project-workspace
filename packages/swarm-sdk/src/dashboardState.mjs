@@ -56,7 +56,7 @@ function listJson(dir) {
 }
 
 export function loadPoolContract(env, resolved) {
-  const contractFile = env.SWARM_ENV_CONTRACT_FILE || join(resolved.MPW_DIR, 'scripts', 'env-name-aliases.v2.json')
+  const contractFile = env.SWARM_ENV_CONTRACT_FILE || join(resolved.MPW_DIR, 'scripts', 'env-name-aliases.v4.json')
   const doc = readJson(contractFile)
   const aliasMap = new Map()
   const canonicalPools = []
