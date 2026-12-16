@@ -281,9 +281,9 @@ describe('swarm-trio.mjs / trio-workflow', () => {
       createDiscovery(dirs, 'disc-1', { title: 'Apply Promotion' });
       const res = transitionTrioItem({ id: 'disc-1', toKind: 'task', option: 'Do it', apply: true, ...dirs });
       assert.equal(res.mode, 'applied');
-      assert.ok(existsSync(join(dirs.queueActiveDir, 'disc-1.json')));
+      assert.ok(existsSync(join(dirs.queueActiveDir, 'task-1.json')));
       assert.ok(!existsSync(join(dirs.discoveriesDir, 'disc-1.json')));
-      const task = JSON.parse(readFileSync(join(dirs.queueActiveDir, 'disc-1.json'), 'utf8'));
+      const task = JSON.parse(readFileSync(join(dirs.queueActiveDir, 'task-1.json'), 'utf8'));
       assert.equal(task.kind, 'task');
       assert.equal(task.state, 'queued');
     });
@@ -295,7 +295,7 @@ describe('swarm-trio.mjs / trio-workflow', () => {
       });
       const res = transitionTrioItem({ id: 'case-1', toKind: 'task', optionId: 'opt-1', apply: true, ...dirs });
       assert.equal(res.mode, 'applied');
-      assert.ok(existsSync(join(dirs.queueActiveDir, 'case-1.json')));
+      assert.ok(existsSync(join(dirs.queueActiveDir, 'task-case-1.json')));
       assert.ok(!existsSync(join(dirs.casesDir, 'case-1.json')));
     });
   });
@@ -440,7 +440,7 @@ describe('swarm-trio.mjs / trio-workflow', () => {
         ...dirs
       });
       assert.equal(res.mode, 'applied');
-      const persisted = JSON.parse(readFileSync(join(dirs.queueActiveDir, 'task-4.json'), 'utf8'));
+      const persisted = JSON.parse(readFileSync(join(dirs.queueActiveDir, 'task-task-4.json'), 'utf8'));
       assert.equal(persisted.verifications[0].verdict, 'passed');
     });
 

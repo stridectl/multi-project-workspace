@@ -185,7 +185,7 @@ test('live server serves #342 panel routes with envelope and OpenAPI entries', a
     assert.equal(applied.status, 200)
     assert.equal(appliedBody.ok, true)
     assert.equal(appliedBody.data.applied, true)
-    const onDisk = JSON.parse(readFileSync(join(fx.paths.queueActiveDir, 'TASK-DASH-APPLY.json'), 'utf8'))
+    const onDisk = JSON.parse(readFileSync(join(fx.paths.queueActiveDir, 'task-TASK-DASH-APPLY.json'), 'utf8'))
     assert.equal(onDisk.state, 'queued')
 
     const invalid = await fetch(`${base}/queue/TASK-DASH-342/verdict`, {
