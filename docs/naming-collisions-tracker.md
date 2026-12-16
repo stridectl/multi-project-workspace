@@ -273,4 +273,20 @@ E4 governed stray/dead-session cleanup, E5 session-identity migration.
 
 Worker reliability note (2026-12-16): pi workers aborted 3/3 (`This operation was aborted`, no output) — pi slices redispatched via opencode succeeded; hermes w5 lost commits to a worktree reset (redone via opencode); codex via governed launcher lacks SUBQ_API_KEY in this env. Prefer opencode/hermes pools for unattended slices until pi/codex paths are re-verified.
 
+### Round 3 (2026-12-16 afternoon waves w10–w14 + center items)
+
+| Item | SHA(s) | Notes |
+|---|---|---|
+| X11 mpw env dual-read (w10; worker staged, commit denied by its lane policy — center committed) | mpw `793d953` | GEMINI_API_KEY stripped only for isolated-config lanes; OPENCODE_API_KEY alias under canonical |
+| X11 bridge GEMINI_API_MODEL alias (w11 hermes) | bridge `47157c9` | GEMINI_MODEL wins, alias fallback, fail-closed; doctor names supplying var without leaking values |
+| X9 ephemeral probes (w12; codex died on SUBQ_API_KEY, redone via agy) | agents `4a89b00`+`8094474`+`a706a84` | pi --no-session, fx --no-save (resume wins); **worker-added LIVE_POOL_SPECS stripped at center review** (new live pools are a separate decision; builders kept) |
+| E5 registry tuple identity, code side (w13) | mpw `ce8078a` | `registrySessionKey`/`findRegistrySession` tuple-prefer, bare fallback, empty ids never match; live JSON state migration NOT done (governed, pending) |
+| W6-lite fail-loud flags (w14 hermes) | mpw `5b75f69` | relay/queue-run/overnight reject unknown flags exit 2 (`--help` first; queue-run strict only as main, lenient on import); verified live on all three |
+| W7 co-cli door map (center, checkpoint `6541d1e`) | co-cli `5692bae` + host `~/.local/bin/co-cli-launch` | launcher `--help` exits 0 with three-door map (was: falls through to GUI-hang binary); docs port 5173→5174 truth |
+| W4 verdict | — | Phase A verified already landed: all six read routes HTTP-first to :4100 with consistent `source` labels. Phase B (dual-route `/action`↔`/stop|resume` + desktop migration) remains a separate cycle |
+| Central selfval copy re-schema (center) | state `.bak-naming-20261216` | 105 rows preserved, composite PK + labeled FTS rebuilt; historical cli values untouched |
+| Phase-2 live migration timing | decision 2026-12-16 | **Deferred to tomorrow off-peak** (user decision) — not flip night. Phase-1 dual-read code is live; on-write migration renames gradually meanwhile |
+
+Still remaining: Phase-2 Phase-2 live migration (tomorrow, quiesced) + Phase-3 retire-legacy-read; W4 Phase B; E3 `.opencode` dedup (supervised); swarm-registry live JSON tuple migration (governed state op after w13 code); toolchain regenerate + baseline retire cycle; X7 letter docs (tracker-covered); board #474/#466 close-out.
+
 Still remaining: W4 HTTP convergence + W7 co-cli door map (co-cli guard grant needed), W6 fail-loud flags (swarm children), X7 letter-validator docs, X22 resolver single-source (low), E3 `.opencode` agent dedup (supervised host config), Phase-2 Phase-2/3 live migration, toolchain regenerate/retire-baseline cycle, central selfval copy re-schema (state, governed), swarm-registry tuple ids (E5 state part).
