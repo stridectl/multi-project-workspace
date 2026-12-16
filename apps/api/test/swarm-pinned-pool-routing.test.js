@@ -78,7 +78,7 @@ describe('SWARM-PINNED-POOL-ROUTING-001: resolveTaskQuotaPool', () => {
     const rFallback = resolveTaskQuotaPool({ taskId: 'T-2d', costTier: 'daily' }, { registry: null })
     assert.equal(rFallback.ok, true)
     assert.equal(rFallback.decision, 'auto_routed')
-    assert.equal(rFallback.selectedPool, 'opencode-console-opencode')
+    assert.equal(rFallback.selectedPool, 'opencode-opencode')
   })
 
   it('selects the next available distinct pool after the previous pool turn', () => {

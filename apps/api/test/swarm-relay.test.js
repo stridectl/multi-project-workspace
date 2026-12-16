@@ -196,9 +196,9 @@ test('parseSeedPayload converts relay-discover-report/v1 into tasks and multi-op
     prioritized_work: [{ id: 'W7', priority: 'P2', title: 'Refresh anchor', options: ['refresh'] }], multi_option_cases: [{ id: 'CASE-E', title: 'Relay rotation', options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] }]
   })
   assert.equal(seeds.length, 2)
-  assert.equal(seeds[0].taskId, 'w7')
+  assert.equal(seeds[0].taskId, 'W7')
   assert.equal(seeds[0].options.length, 1)
-  assert.equal(seeds[1].taskId, 'case-e')
+  assert.equal(seeds[1].taskId, 'CASE-E')
   assert.equal(seeds[1].options.length, 2)
 })
 

@@ -55,7 +55,7 @@ test('doctor surfaces inaccessible locations and unmatched sessions; stays backw
 
   const report = runToolchainDoctor({}, { cliEnvironmentInventory: inv })
   assert.ok(report.checks.some((c) => c.area === 'cli-location' && c.level === 'warn' && c.message.includes('/home/dev/.claude/projects')))
-  assert.ok(report.checks.some((c) => c.area === 'cli-session' && c.message.includes('nosuchcli:x')))
+  assert.ok(report.checks.some((c) => c.area === 'cli-session' && c.message.includes('session=x')))
   assert.ok(report.checks.some((c) => c.area === 'cli-cache'))
   assert.equal(report.summary.error, base.summary.error)
   assert.equal(report.readOnly, true)

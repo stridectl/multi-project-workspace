@@ -29,7 +29,7 @@ import {
   resolveTaskQuotaPool,
   spawnWithGroupTimeout,
   writeOvernightReport,
-  TICK_FAILURE_STATUSES
+  RUN_FAILED_TICK_STATUSES
 } from '../apps/api/src/toolchain/dispatch/overnight-supervisor.js'
 import { scanAndCompactLocalSessions } from '../apps/api/src/toolchain/dispatch/session-compactor.js'
 import { createLeaseStore, resolveDispatchStateDir } from '../apps/api/src/toolchain/dispatch/lease-store.js'
@@ -494,7 +494,7 @@ if (mergeCheckEnabled) {
 
 const discoveryFailed = stopReason === 'discovery_failed'
 const runFailed = discoveryFailed
-  || ticks.some((tick) => TICK_FAILURE_STATUSES.has(tick.status))
+  || ticks.some((tick) => RUN_FAILED_TICK_STATUSES.has(tick.status))
   || selfImproveErrors.length > 0
 const report = {
   ok: !runFailed,

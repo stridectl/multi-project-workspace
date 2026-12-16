@@ -71,7 +71,9 @@ function taskFilePath(queueActiveDir, id) {
 }
 
 function toQueueNative(record) {
-  const taskId = assertSafeId(record?.taskId ?? record?.id)
+  // Promotion into the queue strips the discovery namespace prefix: queue
+  // taskIds never occupy disc-* (job-queue write guard); origin stays in provenance.registryId.
+  const taskId = assertSafeId(record?.taskId ?? record?.id).replace(/^disc-/, '')
   const { id: _legacyId, ...rest } = record || {}
   const jobs = Array.isArray(rest.jobs) && rest.jobs.length
     ? rest.jobs
