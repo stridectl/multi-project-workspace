@@ -1,5 +1,5 @@
 import { test, describe } from 'node:test';
-import { writeFileSync, unlinkSync } from 'node:fs';
+import { existsSync, writeFileSync, unlinkSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -83,6 +83,24 @@ describe('scripts/env.mjs', () => {
       const nonExistent = join(tmpdir(), 'non-existent-dir', '.env');
       const result = loadWorkspaceEnv({ env: {}, envFile: nonExistent });
       assert.deepEqual(result, {});
+    });
+
+    test('.env.local wins over .env, process.env wins over both', () => {
+      const localPath = join(ROOT_DIR, '.env.local');
+      assert.equal(existsSync(localPath), false, 'test requires no pre-existing .env.local');
+      writeFileSync(localPath, 'PRECEDENCE_KEY=from-local\nLOCAL_ONLY=yes\n');
+      try {
+        const env = {};
+        const result = loadWorkspaceEnv({ env });
+        assert.equal(result.PRECEDENCE_KEY, 'from-local');
+        assert.equal(result.LOCAL_ONLY, 'yes');
+        assert.equal(env.PRECEDENCE_KEY, 'from-local');
+        const env2 = { PRECEDENCE_KEY: 'from-process' };
+        const result2 = loadWorkspaceEnv({ env: env2 });
+        assert.equal(env2.PRECEDENCE_KEY, 'from-process');
+      } finally {
+        unlinkSync(localPath);
+      }
     });
   });
 

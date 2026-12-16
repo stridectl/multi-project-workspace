@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir, homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
@@ -477,6 +477,22 @@ export function loadWorkspaceEnv({
   envFile = null,
   contract = ENV_CONTRACT
 } = {}) {
+  // Workspace precedence (contract loaderProfiles): process.env > .env.local
+  // > .env > encrypted fallback. .env.local applies first (process wins over
+  // both); .env then only fills keys still undefined.
+  let localValues = {}
+  let localConflicts = []
+  let localCollisions = []
+  if (envFile == null) {
+    const localPath = resolve(ROOT_DIR, '.env.local')
+    if (existsSync(localPath)) {
+      const localResult = loadWorkspaceEnv({ env, envFile: localPath, contract })
+      const { aliasConflicts: lc, collisions: lcol, ...rest } = localResult
+      localValues = rest
+      localConflicts = lc || []
+      localCollisions = lcol || []
+    }
+  }
   let contents
   let path = envFile == null
     ? resolveEnvFilePath('workspace', { baseDir: ROOT_DIR, env, contract })
@@ -497,7 +513,11 @@ export function loadWorkspaceEnv({
       contents = decryptEnv(encrypted, key)
       path = encryptedPath
     } catch (encryptedError) {
-      if (encryptedError.code === 'ENOENT') return {}
+      if (encryptedError.code === 'ENOENT') {
+        return Object.keys(localValues).length || localConflicts.length || localCollisions.length
+          ? { ...localValues, aliasConflicts: localConflicts, collisions: localCollisions }
+          : {}
+      }
       throw encryptedError
     }
   }
@@ -533,8 +553,9 @@ export function loadWorkspaceEnv({
   }
   return {
     ...normalizedFile.values,
-    aliasConflicts: [...normalizedFile.conflicts, ...normalizedProcess.conflicts],
-    collisions
+    ...localValues,
+    aliasConflicts: [...localConflicts, ...normalizedFile.conflicts, ...normalizedProcess.conflicts],
+    collisions: [...localCollisions, ...collisions]
   }
 }
 
