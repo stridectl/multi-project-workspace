@@ -229,3 +229,26 @@ test('Cline and Vibe adapters resolve Linux and Windows locations and pass schem
   assert.equal(wVibe.locations.skills[0].status, 'verified')
   assert.equal(wVibe.locations.config[1].path, 'C:\\Proj\\.vibe')
 })
+
+test('workspace .codex without config.toml is artifacts, not false-verified config (D3)', () => {
+  const base = {
+    platform: 'linux',
+    cwd: '/workspace/proj',
+    env: { HOME: '/home/dev' },
+    canRead: () => true,
+    canWrite: () => false,
+    now: () => Date.parse('2026-11-20T17:00:00Z')
+  }
+  const noCfg = discoverCliLocations({ ...base, fileExists: (p) => p === '/workspace/proj/.codex' })
+  const codexNoCfg = noCfg.clis.find((c) => c.cli === 'codex')
+  assert.equal(codexNoCfg.locations.config.some((l) => l.scope === 'workspace'), false)
+  assert.equal(codexNoCfg.locations.artifacts.some((l) => l.path === '/workspace/proj/.codex' && l.kind === 'artifacts'), true)
+  assertInventorySchema(noCfg, manifestSchema, 'codex workspace docs manifest')
+
+  const withCfg = discoverCliLocations({
+    ...base,
+    fileExists: (p) => p === '/workspace/proj/.codex' || p === '/workspace/proj/.codex/config.toml'
+  })
+  const codexWithCfg = withCfg.clis.find((c) => c.cli === 'codex')
+  assert.equal(codexWithCfg.locations.config.some((l) => l.scope === 'workspace' && l.kind === 'config'), true)
+})

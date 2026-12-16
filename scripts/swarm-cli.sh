@@ -191,6 +191,10 @@ cmd="${1:-help}"
 shift || true
 
 case "$cmd" in
+  version|--version|-V)
+    _sha="$(git -C "$MPW_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    echo "swarm (swarm-cli.sh) contract=workspace-env-name-aliases/v4 mpw=$_sha"
+    exit 0 ;;
   local)        exec node "$MPW_DIR/scripts/local-llama-cli.mjs" "$@" ;;
   remote)       exec node "$MPW_DIR/scripts/remote-gpu-cli.mjs" "$@" ;;
   direct)       exec node "$MPW_DIR/scripts/swarm-direct.mjs" "$@" ;;
@@ -326,7 +330,11 @@ case "$cmd" in
       const taskId = flag("--task", null);
       const category = flag("--category", "self-improvement");
       const sibling = flag("--sibling", null);
-      const quotaPool = flag("--pool", null);
+      // Canonical spelling is --quota-pool; --pool is legacy dual-read (quota-pool wins).
+      const quotaPool = flag("--quota-pool", flag("--pool", null));
+      if (quotaPool !== null && argv.includes("--pool") && !argv.includes("--quota-pool")) {
+        process.stderr.write("swarm checkpoint: --pool is deprecated; use --quota-pool\n");
+      }
       // Gate provenance (generic checkpoint path): --gate-verdict <ACCEPT artifact>
       // records verdictArtifactPath/gateSource in the checkpoint ledger, like the
       // publish-gate path. Env SWARM_GATE_VERDICT_PATH/SWARM_GATE_SOURCE remain honored.
@@ -334,7 +342,7 @@ case "$cmd" in
       const gateSource = flag("--gate-source", process.env.SWARM_GATE_SOURCE || null);
       const gateWindow = flag("--window-id", process.env.SWARM_WINDOW_ID || null);
       const push = argv.includes("--push");
-      const valueFlags = new Set(["-m", "--message", "--task", "--category", "--sibling", "--pool", "--gate-verdict", "--gate-source", "--window-id"]);
+      const valueFlags = new Set(["-m", "--message", "--task", "--category", "--sibling", "--pool", "--quota-pool", "--gate-verdict", "--gate-source", "--window-id"]);
       const files = [];
       for (let i = 0; i < argv.length; i++) {
         if (valueFlags.has(argv[i])) { i++; continue; }
@@ -673,7 +681,10 @@ case "$cmd" in
       // Metadata-only freshness check across sibling CLI locations (read-only, no secrets, mergeNativeArtifacts=false)
       const home = process.env.HOME;
       const dirs = {
+        // Dual-watch: ~/.hermes/findings has no producer today (silent-skip);
+        // the real workspace findings live in Code/.hermes/findings (D2).
         hermes: path.join(home, ".hermes/findings"),
+        "hermes[Code]": path.join(home, "Code/.hermes/findings"),
         opencode: path.join(home, ".config/opencode"),
         colab: path.join(home, ".config/colab-cli"),
         local_llama: path.join(home, ".local/state/local-llama-cli/sessions"),
