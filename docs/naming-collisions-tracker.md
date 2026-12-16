@@ -76,3 +76,56 @@ Entry poll (`swarm-tick-notify`) is frozen until Boundary-4 flip is verified.
 | 5. Field/flag convergence | From Phase 1 findings: canonical field names at producers (pool, status), dual-read at consumers, CLI flag parity (`--pool`/`--quota-pool`/`--gateway`) | all | One schema/format at a time; goldens updated deliberately |
 | 6. Conventions & prune | `<repo>:<branch>` prose convention in AGENTS.md; same-SHA alias branch prune per cluster with explicit list; new-dispatch worktree home frozen to `<repo>/.worktrees/` | workspace docs | Branch deletion needs per-cluster go-ahead; no remote deletes |
 | 7. Close-out | Full gates all repos; tracker rows all DONE/DISPOSITIONED; MM-NAMING-AXES marked superseded-by-SYSTEM; #466 closure proposal | workspace | Lifecycle-closure six gates evidenced per phase above |
+
+## Expanded sweep (~/Code beyond the 6 repos, board #474, 2026-12-16)
+
+Rule (MM-NAMING-SYSTEM): progressive/gradual only — dual-read (canonical +
+legacy accepted) + writers emit canonical; retire legacy spellings only after
+readers-verified completion; persisted keys migrate with `.bak-naming-*`
+backups + rollback. No big-bang renames.
+
+### Dotdir configs (auditor ses_d8231bc6, verified by center)
+
+| # | Collision | Severity | Backward-compatible fix |
+|---|---|---|---|
+| D1 | Dispatch skill prose: retired `pi-free`, invented `free-cli-opencode`, `llama-local`, direct `codex exec -s danger-full-access -C ~/Code` bypassing `codex-worktree` | LIVE (instruction) | Docs-only prose fix to canonical bindings + governed launcher (zero code risk) |
+| D2 | `swarm-cli.sh` wakeup watches `~/.hermes/findings` (nonexistent, silent skip); real findings live in `Code/.hermes/findings` | LIVE | Dual-watch both trees, label hits by tree (`hermes[Code]`); retire HOME expectation only after a producer exists |
+| D3 | `Code/.codex/` README-only dir registered by codex-adapter as workspace `kind:'config'` (false verified) | LIVE | Adapter reports `kind:'docs'` unless `config.toml` present; README header "not CODEX_HOME" |
+| D4 | `.opencode` agent ids defined twice (json block + md frontmatter), divergent permission sets; `explore`/`general`/`swarm-*` = 3 names, 1 role | LIVE | Add json-only allows to md files, verify resolved dump, delete json `agents` block (md sole source); drift-check until removal |
+| D5 | `*/.hermes/*` deny globs block legitimate `Code/.hermes/{findings,plans}` reads | LIVE | Narrow: allow-read Code findings/plans before broad deny |
+| D6 | co-cli split-brain: backend CONFIG_DIR `Code/.co-cli` vs sessions hardcoded `~/.co-cli` | LIVE | Dual-read sessions (workspace first, home fallback read-only), write workspace only, backup first |
+| D7 | `.swarm-policy` launchers not on PATH; toolchain manifest probes retired `co-cli.sh`, omits `opencode` | DEFINED | PATH symlinks (additive); manifest `cli:` alias field; dual-probe one cycle then retire baseline manifest |
+
+Verified clean: no model/provider/plugin keys in `Code/.opencode`; single
+`SKILL.md` workspace-wide; `Code/.codex/` has no config keys.
+
+### Stray worktrees + session leaks (auditor ses_d8231bc6-3, read-only census)
+
+| Item | Evidence | Disposition |
+|---|---|---|
+| `wt-linked-worktree-hooks-20261212` (mpw) | clean, patch-equivalent merged (`1110641`), `git cherry -` | governed `worktree remove` + branch delete (separate approval) |
+| `agents-pr-scheduler-…-20261212` | clean, all 4 commits cherry `-`, equivalents on main; remote branch live | same + remote branch delete (governed) |
+| `mpw-wish-protocol-doc` | clean, UNIQUE 25-line docs commit `ec8b7f1`, never pushed | cherry-pick onto master first, then remove — never delete as-is |
+| hermes store | 351 sessions; 122 across 111 dead `implementer-*` cwds; auto-archive/prune coded but OFF (config unset) | `hermes sessions archive` dead ids (reversible); optionally enable `auto_archive` (governed config change) |
+| opencode store | 399 sessions, 0 archived; 1 dead daily-burn session + 3 dead `worktree` rows; 353 sessions rooted at `/home` (launch-cwd cause) | delete the 1 dead session via own CLI; fix launchers to pass worktree cwd; no bulk delete |
+| pi store | 52 files; 2 dead daily-burn dirs (1 file each) | archive-move to backup tar (no pi delete CLI) |
+| agy store | 229 conversations; ~16 dead-cwd | `agy conversations clean` scoped to dead URIs |
+| codex store | 30 rollouts persist; launcher lacks `--ephemeral` | add `--ephemeral` to governed launcher (policy edit); retention decision separate |
+| central self-validation copy | 105 rows, old single-column PK schema, retired `pi-free` clis | re-schema to `(session_id, cli)` or retire copy; dual-read `core-<cli>-*` ids until readers-verified |
+| swarm registry | 7 empty `sessionId` (name = de-facto key); dead opencode/codex pins | axis-qualified `{cli, sessionId}` dual-read; classify empties `noname:…`; drop dead pins after export |
+| Cross-store id shapes | bare `ses_*`, `local-*`, bare UUIDs ambiguous without `cli` field (C1-C3) | writers emit labeled `cli=<v>\|session=<v>`; readers dual-read legacy until readback-verified, then retire |
+
+### Expanded phases (activate in order, each with the standard gate)
+
+| Phase | Scope | Compatibility rule |
+|---|---|---|
+| E1. Instruction/docs (zero-risk) | Skill prose D1, README headers D3, tracker rows | Prose only; no behavior change |
+| E2. Dual-read code paths | D2 dual-watch, D3 adapter honesty, D6 co-cli sessions, D7 manifest aliases | Legacy input accepted; canonical preferred; legacy visible in output |
+| E3. Single-source config | D4 agent dedup, D5 permission narrowing | Resolved-dump equivalence before/after |
+| E4. Governed cleanup | Stray worktrees (patch-equivalent first, unique docs cherry-picked), dead session residue via each tool's own CLI | Archive-before-delete; backups; per-tool CLI only |
+| E5. Identity migration | Labeled session composites, central selfval re-schema, swarm registry tuple ids, codex `--ephemeral` | Dual-read → readback verify → retire legacy spellings |
+| E6. Archive/root disposition | From archive auditor (pending): live/frozen/scratch per area | Frozen stays frozen; nothing revived without dual-read review |
+
+Archive/root auditor still outstanding at time of writing; its rows append
+here when it lands. Entry poll remains frozen until Boundary-4 flip verified
+(Phase 0 above).
