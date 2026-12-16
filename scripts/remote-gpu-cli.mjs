@@ -183,7 +183,8 @@ const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(new URL(i
 if (isMain) {
   if (argv.includes('--help') || argv.includes('-h')) {
     process.stdout.write(`Usage: node scripts/remote-gpu-cli.mjs [options]
-  -m, --model, --lane <auto|colab|kaggle|kaggle-tpu|kaggle-ai-models|lightning>
+  --lane <auto|colab|kaggle|kaggle-tpu|kaggle-ai-models|lightning>
+      (-m/--model accepted as deprecated lane alias; --lane is canonical)
       --colab-transport <cli|ssh|papermill>  Colab transport (default: cli)
       --lightning-state <gpu|cpu_only|unavailable>  Lightning Studios lane (default: unavailable)
       --ssh-target <user@host>               SSH target for --colab-transport ssh
@@ -234,7 +235,16 @@ if (isMain) {
     if (a === '--json') opts.json = true
     else if (a === '--execute') opts.execute = true
     else if (a === '--dry-run') opts.execute = false
-    else if (a === '--lane' || a === '--model' || a === '-m') opts.lane = argv[++i]
+    else if (a === '--lane') opts.lane = argv[++i]
+    else if (a === '--model' || a === '-m') {
+      // Dual-read: --model/-m historically set the lane here (unlike every
+      // other swarm CLI where they mean a model id). Canonical is --lane.
+      if (!opts._laneAliasWarned) {
+        process.stderr.write('swarm remote: --model/-m is a deprecated lane alias; use --lane\n')
+        opts._laneAliasWarned = true
+      }
+      opts.lane = argv[++i]
+    }
     else if (a === '--colab-state') opts.colabState = argv[++i]
     else if (a === '--kaggle-state') opts.kaggleState = argv[++i]
     else if (a === '--lightning-state') opts.lightningState = argv[++i]

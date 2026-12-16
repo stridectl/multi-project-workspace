@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { selectRemoteGpuLane, buildRemoteGpuCommand, evaluateRemoteGpuTrigger } from '../../../../scripts/remote-gpu-cli.mjs'
 
@@ -46,6 +46,22 @@ test('remote-gpu-cli.mjs --dry-run --json enforces Colab -> Kaggle fallback with
   assert.strictEqual(parsed.selection.fallbackUsed, true)
   assert.strictEqual(parsed.model.quotaPool, 'kaggle-gpu')
   assert.strictEqual(parsed.cliArtifactBoundary.mergeNativeArtifacts, false)
+})
+
+test('--model/-m remain deprecated lane aliases (dual-read) with a stderr warning', () => {
+  const run = spawnSync(process.execPath,
+    [CLI_PATH, '--model', 'kaggle', '--kaggle-state', 'gpu', '--dry-run', '--json'],
+    { encoding: 'utf8' })
+  assert.strictEqual(run.status, 0)
+  assert.match(run.stderr, /deprecated lane alias/)
+  const parsed = JSON.parse(run.stdout)
+  assert.strictEqual(parsed.selection.lane, 'kaggle')
+
+  const canonical = spawnSync(process.execPath,
+    [CLI_PATH, '--lane', 'kaggle', '--kaggle-state', 'gpu', '--dry-run', '--json'],
+    { encoding: 'utf8' })
+  assert.strictEqual(canonical.status, 0)
+  assert.doesNotMatch(canonical.stderr, /deprecated lane alias/)
 })
 
 test('buildRemoteGpuCommand supports Colab ssh and papermill transports', () => {
