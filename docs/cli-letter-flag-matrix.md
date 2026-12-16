@@ -15,7 +15,7 @@ before relying on any short flag.
 | **agy** | `--print` | - (long only) | - (long only) | `-c` continue, `-i` prompt-interactive, `-r` conversation |
 | **vibe** | `--prompt` | - (long only) | - | `-c` continue, `-v` version |
 | **copilot** | `--prompt` | - (long only) | `--silent` | `-i` interactive, `-n` name, `-r` resume, `-C` directory |
-| **pi** | `--print` | - (long only) | - | - |
+| **pi** | `--print` | - (long only) | - | `-c` continue, `-r` resume, `-n` name, `-t` tools, `-nt` no-tools, `-nbt` no-builtin-tools |
 | **codex** | `--profile` | `--model` | `--sandbox` | `-c` config, `-i` image, `-C` cd, `-a` ask-for-approval |
 | **aider** | - | `--message` | - | `-c` config, `-v` verbose |
 
