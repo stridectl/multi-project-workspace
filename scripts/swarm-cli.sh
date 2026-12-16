@@ -381,7 +381,18 @@ case "$cmd" in
       const paths = statePaths();
       const root = paths.root;
       const reg = JSON.parse(fs.readFileSync(paths.sessionsRegistryPath, "utf8"));
-      const pools = new Set(reg.sessions.map(s => s.quotaPool)).size;
+      const _aliasMap = new Map(); const _canon = new Set();
+      try {
+        const doc = JSON.parse(fs.readFileSync("'$MPW_DIR'/scripts/env-name-aliases.v2.json", "utf8"));
+        for (const [c, ns] of Object.entries(doc.poolAliases || {})) { _canon.add(c); for (const a of ns || []) _aliasMap.set(a, c); }
+      } catch {}
+      const canonPool = (n) => {
+        if (!n) return n;
+        if (_aliasMap.has(n)) return _aliasMap.get(n);
+        if (n.startsWith("opencode-console-")) { const cand = n.slice("opencode-console-".length) + "-opencode"; if (_canon.has(cand)) return cand; }
+        return n;
+      };
+      const pools = new Set(reg.sessions.map(s => canonPool(s.quotaPool))).size;
       const idle = reg.sessions.filter(s => s.status === "idle" || s.status === "active").length;
       const qDir = paths.queueActiveDir;
       const cDir = paths.casesDir;
@@ -490,9 +501,20 @@ case "$cmd" in
       const lp = paths.poolCallsPath;
       const cutoff = Date.now() - 5 * 3600 * 1000;
       const counts = {};
+      const _aliasMap2 = new Map(); const _canon2 = new Set();
+      try {
+        const doc2 = JSON.parse(fs.readFileSync("'$MPW_DIR'/scripts/env-name-aliases.v2.json", "utf8"));
+        for (const [c, ns] of Object.entries(doc2.poolAliases || {})) { _canon2.add(c); for (const a of ns || []) _aliasMap2.set(a, c); }
+      } catch {}
+      const canonPool2 = (n) => {
+        if (!n) return n;
+        if (_aliasMap2.has(n)) return _aliasMap2.get(n);
+        if (n.startsWith("opencode-console-")) { const cand = n.slice("opencode-console-".length) + "-opencode"; if (_canon2.has(cand)) return cand; }
+        return n;
+      };
       if (fs.existsSync(lp)) {
         for (const l of fs.readFileSync(lp, "utf8").trim().split(/\r?\n/).filter(Boolean)) {
-          try { const r = JSON.parse(l); if (r.atMs >= cutoff) counts[r.quotaPool] = (counts[r.quotaPool] || 0) + 1; } catch {}
+          try { const r = JSON.parse(l); if (r.atMs >= cutoff) { const p = canonPool2(r.quotaPool); counts[p] = (counts[p] || 0) + 1; } } catch {}
         }
       }
       const rp = path.join(ov, "overnight-report.json");
