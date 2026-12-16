@@ -11,6 +11,9 @@ A local-first Node/Vite/Python monorepo that unifies Git-tracked task, file, and
 | **Web Board** | `apps/web` | `http://127.0.0.1:5173` | Vite frontend; proxies `/api` and `/satellite` |
 | **Node API & Control Plane** | `apps/api` | `http://127.0.0.1:3001` | Express API, SQLite stores, resource scheduler, `agentBus`, and `swarmRunner` |
 | **Python Satellite** | `apps/python` | `http://127.0.0.1:3002` | `uv`-managed analytics satellite reading the same SQLite database |
+| **Swarm API front door** | `packages/swarm-sdk` (`swarm serve`) | `http://127.0.0.1:4100` | Proxies API :3001, satellite :3002, co-cli :4097; serves the Workbench |
+| **Co-CLI backend** | `../co-cli/backend` | `http://127.0.0.1:4097` | Swarm steering console backend (frontend dev port 5174) |
+| **Curl AI Bridge** | `../curl-ai-bridge` | `http://127.0.0.1:8090` (default) | Provider/metering bridge (llama-server keeps :8080) |
 | **SQLite Store** | `apps/api/data/workspace.sqlite` | Local file | Shared relocatable state for tasks, files, folders, worktrees, quotas, and agent runs |
 
 All services bind to `127.0.0.1` by default.

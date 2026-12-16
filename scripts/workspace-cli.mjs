@@ -1147,11 +1147,12 @@ async function dispatch(argv) {
         ['git-context', 'check'],
         ['tools', 'check'],
         ['environment', 'check'],
-        ['ai-doctor.mjs', ...doctorArgs]
+        ['ai-doctor.mjs', ...doctorArgs],
+        ['check-systemd-units.mjs']
       ]
       for (const step of steps) {
         try {
-          if (step[0] === 'ai-doctor.mjs') {
+          if (step[0] === 'ai-doctor.mjs' || step[0] === 'check-systemd-units.mjs') {
             const code = await runNodeScript('ai-doctor.mjs', step.slice(1))
             if (code !== 0) statusCode = 1
           } else {

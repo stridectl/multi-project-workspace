@@ -1,0 +1,42 @@
+#!/usr/bin/env node
+/**
+ * Warn-only drift check: entry/systemd/*.{service,timer} (repo source of
+ * truth) vs ~/.config/systemd/user/ (installed). Missing or differing units
+ * are reported; exit code stays 0 (drift is a warning, not a gate failure,
+ * until a drift-free baseline is enforced).
+ */
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, resolve, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const repoSystemdDir = resolve(here, '..', '..', 'entry', 'systemd')
+const installedDir = join(homedir(), '.config', 'systemd', 'user')
+
+if (!existsSync(repoSystemdDir)) {
+  console.log('[warn] check-systemd-units: entry/systemd not found, skipping')
+  process.exit(0)
+}
+
+let drift = 0
+for (const name of readdirSync(repoSystemdDir).sort()) {
+  if (!/\.(service|timer)$/.test(name)) continue
+  const repoPath = join(repoSystemdDir, name)
+  const installedPath = join(installedDir, name)
+  if (!existsSync(installedPath)) {
+    console.log(`[warn] systemd unit not installed: ${name}`)
+    drift += 1
+    continue
+  }
+  const repoText = readFileSync(repoPath, 'utf8')
+  const installedText = readFileSync(installedPath, 'utf8')
+  if (repoText !== installedText) {
+    console.log(`[warn] systemd unit drift (repo != installed): ${name}`)
+    drift += 1
+  }
+}
+console.log(drift === 0
+  ? '[ok] check-systemd-units: repo and installed units match'
+  : `[warn] check-systemd-units: ${drift} drifted/missing unit(s)`)
+process.exit(0)
