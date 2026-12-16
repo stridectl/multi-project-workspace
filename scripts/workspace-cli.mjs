@@ -13,8 +13,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
-  rmSync,
-  writeFileSync
+  rmSync
 } from 'node:fs'
 import { connect } from 'node:net'
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
@@ -312,6 +311,7 @@ function printHelp() {
   log(row('stop', 'Stop processes on the dev service ports'))
   log(row('restart', 'Stop, then start all services'))
   log(row('status', 'Show tool versions and service port state'))
+  log(row('bootstrap', 'Init portable state tree and check entrypoints'))
   log(`\n${C.bold}User files${C.reset}`)
   log(row('repos list', 'List registered repository roots'))
   log(row('repos add <path>', 'Register a repository root for tracking'))
@@ -347,13 +347,15 @@ function printHelp() {
   log(row('--new-env "KEY=value"', 'Add or update one .env value'))
   log(row('env set KEY=value ...', 'Add or update .env values'))
   log(row('env get KEY', 'Read one .env value'))
-  log(row('env list', 'Show .env contents'))
+  log(row('env list [--env]', 'List profiles, or .env contents with --env'))
   log(row('env encrypt [src] [dst]', 'Encrypt .env into .env.enc'))
   log(row('maintain', 'Run tracking scans and self-check'))
   log(row('backup', 'Back up the SQLite database'))
   log(row('env-encrypt [src] [dst]', 'Encrypt a .env file into .env.enc'))
-  log(row('status', 'Show tools, ports, and tracking counts'))
   log(`\n${C.bold}Tasks${C.reset}`)
+  log(row('task create <title>', 'Create a task'))
+  log(row('task done <id>', 'Mark a task done'))
+  log(row('task list', 'List tasks'))
   log(row('task worktree <id>', 'Show the worktree linked to a task'))
   log(row('task worktree create <id>', 'Create and link an isolated task worktree'))
   log(row('task worktree remove <id>', 'Remove the linked worktree and unlink the task'))
@@ -366,6 +368,8 @@ function printHelp() {
   log(row('ai ask [--model ID] ...', 'Ask the running API a direct AI question'))
   log(row('ai model [rotate|study]', 'Rotate or study OpenCode models daily'))
   log(row('ai swarm [SUBCMD] ...', 'Plan, run, or inspect a low-quota multi-agent swarm'))
+  log(row('ai quota [...]', 'Inspect or sync 5-hour and weekly AI quota'))
+  log(row('ai harvest [...]', 'Harvest session handoffs into SQLite'))
   log(row('doctor', 'Alias for ai doctor'))
   log(`\n${C.bold}Dependencies${C.reset}`)
   log(row('install', 'Install npm dependencies and sync the Python project'))
@@ -381,6 +385,7 @@ function printHelp() {
   log(row('test:api, test:node', 'Run Node API tests only'))
   log(row('test:python', 'Run Python tests only'))
   log(row('check', 'Run lint and tests'))
+  log(row('self-check', 'Run lint, tests, build, tracking checks, and ai doctor'))
   log(row('clean', 'Remove frontend build output and Python caches'))
   log(`\n${C.bold}Examples${C.reset}`)
   log('  ./workspace dev')
@@ -842,62 +847,6 @@ async function aiModel(args) {
   )
 }
 
-function isSecretKey(key) {
-  return /(KEY|TOKEN|SECRET|PASSWORD)/.test(key)
-}
-
-function envSet(assignments) {
-  if (assignments.length === 0) fail('Usage: ./workspace env set KEY=value [KEY=value ...]', 2)
-  const lines = existsSync(ENV_FILE) ? readFileSync(ENV_FILE, 'utf8').split(/\r?\n/) : []
-  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
-  for (const assignment of assignments) {
-    const separator = assignment.indexOf('=')
-    if (separator <= 0) fail(`Invalid assignment: ${assignment}`, 2)
-    const key = assignment.slice(0, separator)
-    const value = assignment.slice(separator + 1)
-    const index = lines.findIndex((line) => line.trimStart().startsWith(`${key}=`))
-    if (index >= 0) {
-      lines[index] = `${key}=${value}`
-    } else {
-      lines.push(`${key}=${value}`)
-    }
-    success(`Set ${key} in .env`)
-  }
-  writeFileSync(ENV_FILE, `${lines.join('\n')}\n`)
-  return 0
-}
-
-function envGet(key) {
-  if (!key) fail('Usage: ./workspace env get KEY', 2)
-  if (!existsSync(ENV_FILE)) fail('.env does not exist.')
-  const matches = readFileSync(ENV_FILE, 'utf8')
-    .split(/\r?\n/)
-    .filter((line) => line.trimStart().startsWith(`${key}=`))
-  if (matches.length === 0) return 0
-  if (isSecretKey(key)) {
-    log(`${key}=***`)
-  } else {
-    log(matches[matches.length - 1])
-  }
-  return 0
-}
-
-function envList() {
-  if (!existsSync(ENV_FILE)) {
-    info('.env does not exist.')
-    return 0
-  }
-  for (const line of readFileSync(ENV_FILE, 'utf8').split(/\r?\n/)) {
-    const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$/)
-    if (match && isSecretKey(match[1])) {
-      log(`${match[1]}=***`)
-    } else {
-      log(line)
-    }
-  }
-  return 0
-}
-
 async function envEncrypt(args) {
   const uvBin = requireUv()
   const source = args[0] ?? '.env'
@@ -1236,18 +1185,6 @@ async function dispatch(argv) {
       return envEncrypt(rest)
     case 'backup':
       return backupDatabase()
-    case 'env': {
-      const subcommand = rest[0] ?? 'list'
-      if (subcommand === 'set') return envSet(rest.slice(1))
-      if (subcommand === 'get') return envGet(rest[1])
-      if (subcommand === 'list') return envList()
-      if (subcommand === 'encrypt') return envEncrypt(rest.slice(1))
-      fail(
-        `Unknown env subcommand: ${subcommand}\nUsage: ./workspace env [set|get|list|encrypt]`,
-        2
-      )
-      break
-    }
     case 'help':
     case '-h':
     case '--help':

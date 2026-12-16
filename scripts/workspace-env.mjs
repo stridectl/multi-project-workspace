@@ -1,5 +1,5 @@
 // Objective: Manage declarative workspace profiles, agy plugin state, scoped env checks, Python venv binding, and local inference status.
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -10,6 +10,7 @@ export const ROOT_DIR = path.resolve(__dirname, '..')
 const EXAMPLE_PROFILES_PATH = path.join(ROOT_DIR, 'config', 'workspace-profiles.example.json')
 const LOCAL_PROFILES_PATH = path.join(ROOT_DIR, 'config', 'workspace-profiles.local.json')
 const STATE_PATH = path.join(ROOT_DIR, '.workspace-env.json')
+const ENV_FILE = path.join(ROOT_DIR, '.env')
 
 function readJsonSafe(filePath, fallback = null) {
   try {
@@ -289,6 +290,98 @@ export function formatEnvStatus(snapshot) {
   return lines.join('\n')
 }
 
+function isSecretKey(key) {
+  return /(KEY|TOKEN|SECRET|PASSWORD)/.test(key)
+}
+
+function setEnvValues(assignments) {
+  if (assignments.length === 0) {
+    console.error('Usage: ./workspace env set KEY=value [KEY=value ...]')
+    process.exit(2)
+  }
+  const lines = fs.existsSync(ENV_FILE) ? fs.readFileSync(ENV_FILE, 'utf8').split(/\r?\n/) : []
+  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
+  for (const assignment of assignments) {
+    const separator = assignment.indexOf('=')
+    if (separator <= 0) {
+      console.error(`Invalid assignment: ${assignment}`)
+      process.exit(2)
+    }
+    const key = assignment.slice(0, separator)
+    const value = assignment.slice(separator + 1)
+    const index = lines.findIndex((line) => line.trimStart().startsWith(`${key}=`))
+    if (index >= 0) {
+      lines[index] = `${key}=${value}`
+    } else {
+      lines.push(`${key}=${value}`)
+    }
+    console.log(`Set ${key} in .env`)
+  }
+  fs.writeFileSync(ENV_FILE, `${lines.join('\n')}\n`)
+}
+
+function getEnvValue(key) {
+  if (!key) {
+    console.error('Usage: ./workspace env get KEY')
+    process.exit(2)
+  }
+  if (!fs.existsSync(ENV_FILE)) {
+    console.error('.env does not exist.')
+    process.exit(1)
+  }
+  const matches = fs.readFileSync(ENV_FILE, 'utf8')
+    .split(/\r?\n/)
+    .filter((line) => line.trimStart().startsWith(`${key}=`))
+  if (matches.length === 0) return
+  if (isSecretKey(key)) {
+    console.log(`${key}=***`)
+  } else {
+    console.log(matches[matches.length - 1])
+  }
+}
+
+function printDotEnvContents() {
+  if (!fs.existsSync(ENV_FILE)) {
+    console.log('.env does not exist.')
+    return
+  }
+  for (const line of fs.readFileSync(ENV_FILE, 'utf8').split(/\r?\n/)) {
+    const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$/)
+    if (match && isSecretKey(match[1])) {
+      console.log(`${match[1]}=***`)
+    } else {
+      console.log(line)
+    }
+  }
+}
+
+function spawnInherited(command, args, env) {
+  return new Promise((resolvePromise) => {
+    const child = spawn(command, args, {
+      cwd: ROOT_DIR,
+      env,
+      stdio: 'inherit',
+      shell: process.platform === 'win32',
+    })
+    child.on('error', (cause) => {
+      console.error(`Could not start ${command}: ${cause.message}`)
+      resolvePromise(1)
+    })
+    child.on('close', (code) => resolvePromise(code ?? 1))
+  })
+}
+
+async function encryptEnvFile(args) {
+  const uvBin = process.env.UV || 'uv'
+  const source = args[0] ?? '.env'
+  const destination = args[1] ?? '.env.enc'
+  return spawnInherited(
+    uvBin,
+    ['run', '--project', 'apps/python', 'python', path.join(ROOT_DIR, 'scripts', 'encrypt_env.py'), source, destination],
+    { ...process.env, WORKSPACE_ENV_KEY: process.env.WORKSPACE_ENV_KEY || '' },
+  )
+}
+
 async function main() {
   const args = process.argv.slice(2)
   const sub = args[0] || 'status'
@@ -300,7 +393,10 @@ async function main() {
     console.log(
       'Usage:\n' +
         '  ./workspace env status [--json]\n' +
-        '  ./workspace env list [--json]\n' +
+        '  ./workspace env list [--json] [--env]\n' +
+        '  ./workspace env set KEY=value [KEY=value ...]\n' +
+        '  ./workspace env get KEY\n' +
+        '  ./workspace env encrypt [src] [dst]\n' +
         '  ./workspace env use <profile> [--dry-run] [--json]\n' +
         '  ./workspace env check [--strict] [--json]',
     )
@@ -308,6 +404,10 @@ async function main() {
   }
 
   if (sub === 'list') {
+    if (args.includes('--env')) {
+      printDotEnvContents()
+      return
+    }
     const { defaultProfile, profiles } = loadProfiles()
     const active = getActiveProfileName()
     if (json) {
@@ -335,6 +435,29 @@ async function main() {
       console.log(formatEnvStatus(result.snapshot))
     }
     return
+  }
+
+  if (sub === 'set') {
+    setEnvValues(args.slice(1))
+    return
+  }
+
+  if (sub === 'get') {
+    getEnvValue(args.find((a, idx) => idx > 0 && !a.startsWith('-')))
+    return
+  }
+
+  if (sub === 'encrypt') {
+    process.exitCode = await encryptEnvFile(args.slice(1))
+    return
+  }
+
+  if (sub !== 'status' && sub !== 'check') {
+    console.error(
+      `Unknown env subcommand: ${sub}\n` +
+        'Usage: ./workspace env [status|list|use <profile>|check|set|get|encrypt]',
+    )
+    process.exit(2)
   }
 
   const snapshot = getEnvSnapshot()
