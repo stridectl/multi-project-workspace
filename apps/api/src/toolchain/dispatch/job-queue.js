@@ -117,14 +117,9 @@ function assertQueueNativeTask(task) {
     throw new Error(`queue_record_identity_invalid:id_present:${String(task.id)}`)
   }
   const taskId = String(task?.taskId ?? '')
-  // The `disc-` prefix is the discovery namespace. A queue task must never occupy
-  // it: the queue filename namespace is shared with discovery ids, so a disc- task
-  // would be indistinguishable from a discovery record and discovery sync would
-  // mistake it for a candidate. Reject at the write boundary instead; existing
-  // disc-* files remain readable through readTask/readQueue (read paths unchanged).
-  if (taskId.startsWith('disc-')) {
-    throw new Error(`queue_task_id_kind_collision:${taskId}`)
-  }
+  // The `disc-` prefix is the discovery namespace; new queue files must never
+  // occupy it (enforced in writeTask at the creation boundary — existing
+  // disc-* records remain readable and updatable in place).
   if (!/^[A-Za-z0-9._-]+$/.test(taskId) || taskId === '.' || taskId === '..') {
     throw new Error('queue_task_id_invalid')
   }
@@ -154,6 +149,12 @@ function assertQueueNativeTask(task) {
  */
 export function writeTask(dir, task, { expectedRevision = null } = {}) {
   const taskId = assertQueueNativeTask(task)
+  // Kind-prefix guard at the creation boundary: a brand-new disc-* queue file
+  // would collide with the discovery namespace; updates to existing disc-*
+  // records (e.g. supersession parking) stay legal.
+  if (taskId.startsWith('disc-') && !existsSync(taskPath(dir, taskId))) {
+    throw new Error(`queue_task_id_kind_collision:${taskId}`)
+  }
   const paths = statePaths(process.env)
   const canonicalMode = paths.layout === 'canonical'
   if (canonicalMode) {

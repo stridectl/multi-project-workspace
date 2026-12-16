@@ -68,7 +68,9 @@ function normalizeCandidate(c) {
 }
 
 export function replacementTaskId(discoveryKey, fingerprintHashValue) {
-  const safeKey = String(discoveryKey || 'disc').replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 80)
+  // Replacement is a QUEUE task: strip the discovery namespace prefix so the
+  // seeded id never collides with disc-* discovery identity.
+  const safeKey = String(discoveryKey || 'disc').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^disc-/, '').slice(0, 80)
   const short = String(fingerprintHashValue || '').slice(0, 8) || createHash('sha256').update(String(discoveryKey)).digest('hex').slice(0, 8)
   return `${safeKey}-${short}`
 }

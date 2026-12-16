@@ -357,8 +357,9 @@ test('#431: syncDiscoveredToQueue does not duplicate a replacement task seeded b
     const newFp = 'bbbb2222'
 
     // replacementTaskId() in evidence-supersession.js: `${safeKey}-${short}` where
+    // safeKey strips the disc- discovery prefix (queue tasks never occupy it),
     // short = fingerprintHashValue.slice(0, 8)
-    const replacementId = `${discoveryKey}-${newFp.slice(0, 8)}`
+    const replacementId = `${discoveryKey.replace(/^disc-/, '')}-${newFp.slice(0, 8)}`
 
     // Seed the existing task with the old fingerprint so supersession has something to park.
     const { writeFileSync: wfs } = await import('node:fs')

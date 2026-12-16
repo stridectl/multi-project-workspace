@@ -19,7 +19,7 @@ test('actual v1.1 planner output normalizes and passes through executor dry-run'
   assert.equal(normalized.executable, true)
   assert.equal(normalized.plan.schemaVersion, 'v1.1')
   assert.equal(normalized.plan.sessionId, 'warm')
-  assert.equal(normalized.plan.compositeKey, 'agy:warm')
+  assert.equal(normalized.plan.compositeKey, 'cli=agy|session=warm')
   assert.equal(normalized.plan.leaseTtlMs, plannerPlan.selectedSession.lease.ttlMs)
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-int-adapter-'))
   try {

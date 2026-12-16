@@ -26,12 +26,12 @@ function verifyMatrix(inv, platform) {
   assertInventorySchema(inv.cliLocations, manifestSchema, `${platform} manifest`)
   assertInventorySchema(inv.sessionCorrelations, correlationSchema, `${platform} correlations`)
   const byKey = new Map(inv.sessionCorrelations.correlations.map((c) => [c.compositeKey, c]))
-  for (const cli of CLIS) assert.equal(byKey.get(`${cli}:${cli}-1`).cliMatched, true)
-  assert.equal(byKey.get('ghost:g1').cliMatched, false)
+  for (const cli of CLIS) assert.equal(byKey.get(`cli=${cli}|session=${cli}-1`).cliMatched, true)
+  assert.equal(byKey.get('cli=ghost|session=g1').cliMatched, false)
 
   const report = runToolchainDoctor({}, { cliEnvironmentInventory: inv })
   assert.equal(report.readOnly, true)
-  assert.ok(report.checks.some((c) => c.area === 'cli-session' && c.message.includes('ghost:g1')))
+  assert.ok(report.checks.some((c) => c.area === 'cli-session' && c.message.includes('session=g1')))
   return report
 }
 
@@ -99,6 +99,6 @@ test('mixed cacheState: warm_observed no cli-cache warning, unknown has one', ()
   })
   const cache = runToolchainDoctor({}, { cliEnvironmentInventory: inv }).checks.filter((c) => c.area === 'cli-cache')
   assert.equal(cache.length, 1)
-  assert.ok(cache[0].message.includes('agy:cold'))
-  assert.ok(!cache.some((c) => c.message.includes('agy:warm')))
+  assert.ok(cache[0].message.includes('session=cold'))
+  assert.ok(!cache.some((c) => c.message.includes('session=warm')))
 })

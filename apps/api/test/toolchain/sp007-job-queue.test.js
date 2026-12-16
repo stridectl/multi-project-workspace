@@ -1117,8 +1117,9 @@ test('disc- taskIds are rejected by createTask and writeTask with the kind-colli
     assert.equal(existsSync(join(dir, 'disc-new-finding.json')), false, 'rejected create must not write a file')
     assert.deepEqual(readQueue(dir), [], 'rejected create must not leave a queued record')
 
-    // writeTask is a write path too: it refuses a disc- id before touching the
-    // target, including an in-place update of an existing disc-* record.
+    // writeTask enforces the guard only at creation: updating an existing
+    // disc-* record in place (e.g. supersession parking) stays legal, while
+    // writeTask creating a brand-new disc-* file is rejected.
     const legacy = {
       taskId: 'disc-old-stale',
       state: 'queued',
@@ -1128,13 +1129,19 @@ test('disc- taskIds are rejected by createTask and writeTask with the kind-colli
       queue: { path: join(dir, 'disc-old-stale.json'), updatedAt: new Date().toISOString(), revision: 1 }
     }
     writeFileSync(join(dir, 'disc-old-stale.json'), JSON.stringify(legacy, null, 2))
-    const before = readFileSync(join(dir, 'disc-old-stale.json'), 'utf8')
 
-    const updateErr = captureError(() => writeTask(dir, { ...legacy, state: 'building' }))
-    assert.match(updateErr.message, /queue_task_id_kind_collision:disc-old-stale/)
-    assert.equal(updateErr.message, 'queue_task_id_kind_collision:disc-old-stale')
-    assert.equal(readFileSync(join(dir, 'disc-old-stale.json'), 'utf8'), before, 'rejected write must not mutate the disc-* record')
-    assert.equal(readTask(dir, 'disc-old-stale').state, 'queued')
+    writeTask(dir, { ...legacy, state: 'building' })
+    assert.equal(readTask(dir, 'disc-old-stale').state, 'building')
+
+    const writeErr = captureError(() => writeTask(dir, {
+      taskId: 'disc-brand-new',
+      state: 'queued',
+      priority: 'P2',
+      costTier: 'daily',
+      jobs: [{ id: 'j1', type: 'plan', status: 'pending' }]
+    }))
+    assert.equal(writeErr.message, 'queue_task_id_kind_collision:disc-brand-new')
+    assert.equal(existsSync(join(dir, 'disc-brand-new.json')), false, 'rejected write must not create a file')
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
