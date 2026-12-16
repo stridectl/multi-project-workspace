@@ -544,13 +544,14 @@ test('OpenCode joins the prompt with newlines and parses text events', async () 
   assert.equal(calls.length, 1)
   assert.equal(calls[0].command, 'opencode')
   assert.equal(calls[0].args[0], 'run')
+  assert.equal(calls[0].args[1], '--standalone')
   assert.equal(calls[0].args[calls[0].args.indexOf('--model') + 1], 'big-pickle')
   assert.equal(calls[0].args[calls[0].args.indexOf('--agent') + 1], 'general')
   assert.equal(calls[0].options.timeoutMs, 300000)
 
   // The prompt joins messages with real newlines, and the parser splits the
   // CLI's newline-separated events - both regressions of escaped backslashes.
-  const prompt = calls[0].args[1]
+  const prompt = calls[0].args[2]
   assert.equal(prompt, 'system: Be brief.\n\nuser: Draft a task')
 })
 
