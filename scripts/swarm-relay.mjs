@@ -922,27 +922,45 @@ export function nextFreeModelsForSibling(sibling, pool, primaryModel) {
 export function buildSiblingCommand(sibling, { prompt, model = null, cwd = null, readOnly = true, usageJson = false, resumeSessionId = null } = {}) {
   const override = process.env[envBinName(sibling)]
   const workdir = cwd || process.cwd()
+  const resumeId = resumeSessionId ? String(resumeSessionId) : null
+  const hasOverride = Boolean(override && override.trim())
+  const isCodexResume = !hasOverride && sibling === 'codex' && resumeId !== null
   let base
-  if (override && override.trim()) base = parseCommandOverride(override)
-  else if (sibling === 'hermes') base = ['hermes', '-z']
-  else if (sibling === 'kilo') base = ['kilo', 'run']
-  else if (sibling === 'opencode') base = ['opencode', 'run', '--standalone', ...(!model ? ['--model', 'opencode/deepseek-v4.1-flash-free'] : []), ...(usageJson ? ['--format', 'json'] : []), ...(resumeSessionId ? ['-s', String(resumeSessionId)] : [])]
+  if (hasOverride) base = parseCommandOverride(override)
+  else if (sibling === 'hermes') base = ['hermes', ...(resumeId ? ['--resume', resumeId] : []), '-z']
+  else if (sibling === 'kilo') base = ['kilo', 'run', ...(resumeId ? ['--session', resumeId] : [])]
+  else if (sibling === 'opencode') base = ['opencode', 'run', '--standalone', ...(!model ? ['--model', 'opencode/deepseek-v4.1-flash-free'] : []), ...(usageJson ? ['--format', 'json'] : []), ...(resumeId ? ['-s', resumeId] : [])]
   else if (sibling === 'ai-ask-cloudflare') base = [process.execPath, resolve(new URL('./swarm-direct.mjs', import.meta.url).pathname), '--provider', 'ai-ask-cloudflare', '--prompt']
   else if (['ai-ask-gemini', 'ai-ask-openrouter', 'ai-ask-groq', 'ai-ask-nvidia'].includes(sibling)) base = [process.execPath, resolve(new URL('./swarm-direct.mjs', import.meta.url).pathname), '--provider', sibling, '--prompt']
   else if (sibling === 'direct-graphn') base = [process.execPath, resolve(new URL('./swarm-direct.mjs', import.meta.url).pathname), '--provider', 'graphn', '--prompt']
   else if (sibling === 'direct-vercel') base = [process.execPath, resolve(new URL('./swarm-direct.mjs', import.meta.url).pathname), '--provider', 'vercel', '--prompt']
   else if (sibling === 'local') base = [process.execPath, resolve(new URL('./local-llama-cli.mjs', import.meta.url).pathname), '--model', '1.5b', '--prompt']
-  else if (sibling === 'copilot') base = ['copilot', ...(readOnly ? ['--deny-tool', 'write', '--deny-tool', 'shell'] : ['--allow-all-tools']), '-p']
+  else if (sibling === 'copilot') base = ['copilot', ...(readOnly ? ['--deny-tool', 'write', '--deny-tool', 'shell'] : ['--allow-all-tools']), ...(resumeId ? [`--resume=${resumeId}`] : []), '-p']
   else if (sibling === 'gemini-api') base = ['gemini-api', 'generate']
-  else if (sibling === 'agy') base = ['agy', '-p']
-  else if (sibling === 'cline') base = ['cline', '--cwd', workdir, '--json', ...(readOnly ? ['--plan'] : ['--yolo'])]
+  else if (sibling === 'agy') base = ['agy', ...(resumeId ? ['--conversation', resumeId] : []), '-p']
+  else if (sibling === 'cline') base = ['cline', '--cwd', workdir, '--json', ...(readOnly ? ['--plan'] : ['--yolo']), ...(resumeId ? ['--id', resumeId] : [])]
   // vibe write: relay siblings run inside isolated worktrees (external sandbox
   // evidence), so --auto-approve is emitted alongside --trust (workdir trust
   // alone does not approve tools). codex write: never bare exec — that would
   // inherit the machine `danger-full-access` default; pin workspace-write.
-  else if (sibling === 'vibe') base = ['vibe', '--workdir', workdir, '--output', 'json', ...(readOnly ? ['--agent', 'ask'] : ['--trust', '--auto-approve']), '-p']
-  else if (sibling === 'codex') base = ['codex', 'exec', ...(readOnly ? ['--sandbox', 'read-only'] : ['--sandbox', 'workspace-write'])]
-  else base = [sibling]
+  else if (sibling === 'vibe') base = ['vibe', '--workdir', workdir, '--output', 'json', ...(readOnly ? ['--agent', 'ask'] : ['--trust', '--auto-approve']), ...(resumeId ? ['--resume', resumeId] : []), '-p']
+  // codex exec resume: sandbox/model flags do not apply to exec resume in this builder.
+  else if (sibling === 'codex') base = isCodexResume ? ['codex', 'exec', 'resume', resumeId] : ['codex', 'exec', ...(readOnly ? ['--sandbox', 'read-only'] : ['--sandbox', 'workspace-write'])]
+  else {
+    // X24 (#474): dual-read — the bare fallback is still accepted this cycle,
+    // but never silently; name the override env var that wires the sibling.
+    process.stderr.write(`swarm-relay: warning: unknown sibling '${sibling}' using bare fallback [${sibling}, <prompt>]; set ${envBinName(sibling)} to override\n`)
+    base = [sibling]
+  }
+
+  // X13 (#474): never silently drop resumeSessionId. Siblings with no native
+  // resume flag (gemini-api / ai-ask-* / local / direct-*), unknown bare
+  // fallbacks, and env-override argv (whose shape this builder does not own)
+  // warn loudly instead of dropping the id.
+  const resumeSupported = new Set(['opencode', 'agy', 'hermes', 'copilot', 'vibe', 'kilo', 'cline', 'codex'])
+  if (resumeId && (hasOverride || !resumeSupported.has(sibling))) {
+    process.stderr.write(`swarm-relay: warning: resume unsupported for sibling '${sibling}' - resumeSessionId ignored\n`)
+  }
 
   if (base[0] === 'opencode') {
     const rest = base.slice(1)
@@ -951,7 +969,7 @@ export function buildSiblingCommand(sibling, { prompt, model = null, cwd = null,
     base = base.filter((token) => token !== 'serve')
   }
   const args = [...base.slice(1)]
-  if (model && MODEL_FLAG_CLIS.has(sibling)) {
+  if (model && MODEL_FLAG_CLIS.has(sibling) && !isCodexResume) {
     const modelArgs = [MODEL_FLAG[sibling] || MODEL_FLAG.__default, String(model)]
     // Some CLIs consume the next token as the prompt value (-p/-z), so the
     // model flag must be inserted before that flag, not appended after it.

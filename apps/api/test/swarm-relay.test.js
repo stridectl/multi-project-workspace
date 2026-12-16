@@ -190,6 +190,140 @@ test('buildSiblingCommand wires cline, vibe and codex with measured headless arg
   assert.deepEqual(unknown.args, ['hello'])
 })
 
+function captureRelayStderr(fn) {
+  const originalWrite = process.stderr.write
+  let text = ''
+  process.stderr.write = (chunk) => { text += String(chunk); return true }
+  try {
+    return { result: fn(), text }
+  } finally {
+    process.stderr.write = originalWrite
+  }
+}
+
+test('buildSiblingCommand emits native resume shapes before the prompt (X13, #474)', () => {
+  const cwd = '/tmp/relay-wiring'
+  const id = 'sess-123'
+
+  // opencode already emitted -s; shape unchanged (default model precedes it).
+  const opencodeCmd = buildSiblingCommand('opencode', { prompt: 'hello', resumeSessionId: id })
+  assert.equal(opencodeCmd.command, 'opencode')
+  assert.deepEqual(opencodeCmd.args, ['run', '--standalone', '--model', 'opencode/deepseek-v4.1-flash-free', '-s', id, 'hello'])
+
+  const agyCmd = buildSiblingCommand('agy', { prompt: 'hello', resumeSessionId: id })
+  assert.equal(agyCmd.command, 'agy')
+  assert.deepEqual(agyCmd.args, ['--conversation', id, '-p', 'hello'])
+  assert.deepEqual(
+    buildSiblingCommand('agy', { prompt: 'hello', model: 'm/y', resumeSessionId: id }).args,
+    ['--conversation', id, '--model', 'm/y', '-p', 'hello']
+  )
+
+  const hermesCmd = buildSiblingCommand('hermes', { prompt: 'hello', resumeSessionId: id })
+  assert.deepEqual(hermesCmd.args, ['--resume', id, '-z', 'hello'])
+  assert.deepEqual(
+    buildSiblingCommand('hermes', { prompt: 'hello', model: 'm/x', resumeSessionId: id }).args,
+    ['--resume', id, '-m', 'm/x', '-z', 'hello']
+  )
+
+  assert.deepEqual(
+    buildSiblingCommand('copilot', { prompt: 'hello', resumeSessionId: id }).args,
+    ['--deny-tool', 'write', '--deny-tool', 'shell', `--resume=${id}`, '-p', 'hello']
+  )
+  assert.deepEqual(
+    buildSiblingCommand('copilot', { prompt: 'hello', model: 'gpt-4.1', readOnly: false, resumeSessionId: id }).args,
+    ['--allow-all-tools', `--resume=${id}`, '--model', 'gpt-4.1', '-p', 'hello']
+  )
+
+  assert.deepEqual(
+    buildSiblingCommand('vibe', { prompt: 'hello', cwd, resumeSessionId: id }).args,
+    ['--workdir', cwd, '--output', 'json', '--agent', 'ask', '--resume', id, '-p', 'hello']
+  )
+  assert.deepEqual(
+    buildSiblingCommand('vibe', { prompt: 'hello', cwd, readOnly: false, resumeSessionId: id }).args,
+    ['--workdir', cwd, '--output', 'json', '--trust', '--auto-approve', '--resume', id, '-p', 'hello']
+  )
+
+  const kiloCmd = buildSiblingCommand('kilo', { prompt: 'hello', resumeSessionId: id })
+  assert.equal(kiloCmd.command, 'kilo')
+  assert.deepEqual(kiloCmd.args, ['run', '--session', id, 'hello'])
+
+  assert.deepEqual(
+    buildSiblingCommand('cline', { prompt: 'hello', cwd, resumeSessionId: id }).args,
+    ['--cwd', cwd, '--json', '--plan', '--id', id, 'hello']
+  )
+  assert.deepEqual(
+    buildSiblingCommand('cline', { prompt: 'hello', cwd, readOnly: false, resumeSessionId: id }).args,
+    ['--cwd', cwd, '--json', '--yolo', '--id', id, 'hello']
+  )
+
+  // codex: resume is the exec subcommand; sandbox/model flags do not apply.
+  const codexCmd = buildSiblingCommand('codex', { prompt: 'hello', model: 'gpt-5-codex', readOnly: false, resumeSessionId: id })
+  assert.equal(codexCmd.command, 'codex')
+  assert.deepEqual(codexCmd.args, ['exec', 'resume', id, 'hello'])
+  assert.deepEqual(
+    buildSiblingCommand('codex', { prompt: 'hello', resumeSessionId: id }).args,
+    ['exec', 'resume', id, 'hello']
+  )
+
+  // Supported resume shapes are quiet: no stderr warning.
+  const quiet = captureRelayStderr(() => buildSiblingCommand('agy', { prompt: 'hello', resumeSessionId: id }))
+  assert.equal(quiet.text, '')
+})
+
+test('buildSiblingCommand warns instead of silently dropping resumeSessionId for unsupported siblings (X13, #474)', () => {
+  const id = 'sess-123'
+  for (const sibling of ['gemini-api', 'ai-ask-cloudflare', 'ai-ask-gemini', 'ai-ask-openrouter', 'ai-ask-groq', 'ai-ask-nvidia', 'local', 'direct-graphn', 'direct-vercel']) {
+    const { result, text } = captureRelayStderr(() => buildSiblingCommand(sibling, { prompt: 'hello', resumeSessionId: id }))
+    assert.match(text, /resume unsupported/)
+    assert.ok(text.includes(`'${sibling}'`), `warning must name sibling ${sibling}: ${text}`)
+    assert.equal(text.trim().split('\n').length, 1, `warning for ${sibling} must be one line`)
+    assert.equal(result.args[result.args.length - 1], 'hello')
+    assert.ok(!result.args.some((arg) => String(arg).includes(id)), `${sibling} must not emit a resume flag: ${result.args.join(' ')}`)
+  }
+
+  // Env-override argv is left unchanged, but a resume id is never silently dropped.
+  const envName = 'SWARM_RELAY_HERMES_BIN'
+  const previous = process.env[envName]
+  try {
+    process.env[envName] = 'hermes-custom -z'
+    const overridden = captureRelayStderr(() => buildSiblingCommand('hermes', { prompt: 'hello', resumeSessionId: id }))
+    assert.deepEqual(overridden.result, { command: 'hermes-custom', args: ['-z', 'hello'] })
+    assert.match(overridden.text, /resume unsupported for sibling 'hermes'/)
+  } finally {
+    if (previous === undefined) delete process.env[envName]
+    else process.env[envName] = previous
+  }
+})
+
+test('buildSiblingCommand warns loudly on unknown bare fallback but still returns [prompt] (X24, #474)', () => {
+  const bare = captureRelayStderr(() => buildSiblingCommand('llm7', { prompt: 'hello' }))
+  assert.equal(bare.result.command, 'llm7')
+  assert.deepEqual(bare.result.args, ['hello'])
+  assert.match(bare.text, /unknown sibling 'llm7'/)
+  assert.match(bare.text, /SWARM_RELAY_LLM7_BIN/)
+  assert.equal(bare.text.trim().split('\n').length, 1)
+
+  // Bare fallback + resume: both warnings fire, argv is still the bare [prompt].
+  const bareResume = captureRelayStderr(() => buildSiblingCommand('llm7', { prompt: 'hello', resumeSessionId: 'sess-123' }))
+  assert.deepEqual(bareResume.result.args, ['hello'])
+  assert.match(bareResume.text, /unknown sibling 'llm7'/)
+  assert.match(bareResume.text, /SWARM_RELAY_LLM7_BIN/)
+  assert.match(bareResume.text, /resume unsupported for sibling 'llm7'/)
+
+  // Env override path unchanged: wired sibling, no bare warning.
+  const envName = 'SWARM_RELAY_LLM7_BIN'
+  const previous = process.env[envName]
+  try {
+    process.env[envName] = 'llm7-custom --flag'
+    const overridden = captureRelayStderr(() => buildSiblingCommand('llm7', { prompt: 'hello' }))
+    assert.deepEqual(overridden.result, { command: 'llm7-custom', args: ['--flag', 'hello'] })
+    assert.equal(overridden.text, '')
+  } finally {
+    if (previous === undefined) delete process.env[envName]
+    else process.env[envName] = previous
+  }
+})
+
 test('parseSeedPayload converts relay-discover-report/v1 into tasks and multi-option cases', () => {
   const seeds = parseSeedPayload({
     schema: 'relay-discover-report/v1',
