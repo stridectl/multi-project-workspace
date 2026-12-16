@@ -34,6 +34,7 @@ export function discoverOpenCodeLocations({
   locations.plugins.push(check({ path: p.join(configBase, 'plugins'), kind: 'plugins', scope: 'user' }))
   locations.mcp.push(check({ path: p.join(configBase, 'opencode.json'), kind: 'mcp', scope: 'user' }))
   locations.cache.push(check({ path: dataBase, kind: 'cache', scope: 'user' }))
+  locations.sessions.push(check({ path: dataBase, kind: 'sessions', scope: 'user' }))
 
   return createCliManifest({ cli: 'opencode', version, platform, locations, observedAt })
 }

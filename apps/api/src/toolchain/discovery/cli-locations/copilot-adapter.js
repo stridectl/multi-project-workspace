@@ -32,6 +32,7 @@ export function discoverCopilotLocations({
     check({ path: p.join(cwd, '.github', 'copilot-instructions.md'), kind: 'skills', scope: 'workspace' })
   )
   locations.mcp.push(check({ path: p.join(copilotRoot, 'mcp-config.json'), kind: 'mcp', scope: 'user' }))
+  locations.sessions.push(check({ path: p.join(copilotRoot, 'sessions'), kind: 'sessions', scope: 'user' }))
 
   return createCliManifest({ cli: 'copilot', version, platform, locations, observedAt })
 }

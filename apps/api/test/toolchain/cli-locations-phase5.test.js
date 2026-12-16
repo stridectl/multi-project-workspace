@@ -17,6 +17,7 @@ test('Ubuntu fixture discovers AGY, Claude, and Codex locations with verified/no
     '/home/dev/.gemini/config',
     '/home/dev/.gemini/config/skills',
     '/home/dev/.gemini/antigravity-cli/brain',
+    '/home/dev/.gemini/antigravity-cli/conversations',
     '/home/dev/.claude',
     '/home/dev/.codex/sessions'
   ])
@@ -24,6 +25,7 @@ test('Ubuntu fixture discovers AGY, Claude, and Codex locations with verified/no
     '/home/dev/.gemini/config',
     '/home/dev/.gemini/config/skills',
     '/home/dev/.gemini/antigravity-cli/brain',
+    '/home/dev/.gemini/antigravity-cli/conversations',
     '/home/dev/.codex/sessions'
   ])
 
@@ -45,6 +47,9 @@ test('Ubuntu fixture discovers AGY, Claude, and Codex locations with verified/no
   assert.equal(agy.discovery.verified, true)
   assert.equal(agy.locations.skills[0].status, 'verified')
   assert.equal(agy.locations.artifacts[0].status, 'verified')
+  assert.equal(agy.locations.sessions[0].path, '/home/dev/.gemini/antigravity-cli/conversations')
+  assert.equal(agy.locations.sessions[0].kind, 'sessions')
+  assert.equal(agy.locations.sessions[0].status, 'verified')
 
   const claude = manifest.clis.find((c) => c.cli === 'claude')
   assert.equal(claude.locations.config[0].exists, true)
@@ -147,7 +152,9 @@ test('P5.3 OpenCode, Hermes, and Copilot adapters resolve Linux and Windows path
     '/home/dev/.config/opencode/opencode.json',
     '/home/dev/.hermes/config.yaml',
     '/home/dev/.hermes/hermes-agent',
+    '/home/dev/.local/share/opencode',
     '/home/dev/.copilot',
+    '/home/dev/.copilot/sessions',
     '/workspace/proj/.github/copilot-instructions.md'
   ])
   const linuxManifest = discoverCliLocations({
@@ -161,8 +168,18 @@ test('P5.3 OpenCode, Hermes, and Copilot adapters resolve Linux and Windows path
   })
   assertInventorySchema(linuxManifest, manifestSchema, 'Linux P5.3 manifest')
   assert.equal(linuxManifest.clis.find((c) => c.cli === 'opencode').locations.mcp[0].status, 'verified')
+  const linuxOpencode = linuxManifest.clis.find((c) => c.cli === 'opencode')
+  assert.equal(linuxOpencode.locations.cache[0].path, '/home/dev/.local/share/opencode')
+  assert.equal(linuxOpencode.locations.cache[0].kind, 'cache')
+  assert.equal(linuxOpencode.locations.sessions[0].path, '/home/dev/.local/share/opencode')
+  assert.equal(linuxOpencode.locations.sessions[0].kind, 'sessions')
+  assert.equal(linuxOpencode.locations.sessions[0].status, 'verified')
   assert.equal(linuxManifest.clis.find((c) => c.cli === 'hermes').locations.config[0].status, 'verified')
   assert.equal(linuxManifest.clis.find((c) => c.cli === 'copilot').locations.skills[1].status, 'verified')
+  const linuxCopilot = linuxManifest.clis.find((c) => c.cli === 'copilot')
+  assert.equal(linuxCopilot.locations.sessions[0].path, '/home/dev/.copilot/sessions')
+  assert.equal(linuxCopilot.locations.sessions[0].kind, 'sessions')
+  assert.equal(linuxCopilot.locations.sessions[0].status, 'verified')
 
   const winExisting = new Set([
     'C:\\Users\\dev\\AppData\\Roaming\\opencode',
@@ -186,6 +203,12 @@ test('P5.3 OpenCode, Hermes, and Copilot adapters resolve Linux and Windows path
   assert.equal(winManifest.clis.find((c) => c.cli === 'opencode').locations.config[0].status, 'verified')
   assert.equal(winManifest.clis.find((c) => c.cli === 'hermes').locations.config[0].status, 'verified')
   assert.equal(winManifest.clis.find((c) => c.cli === 'copilot').locations.config[1].status, 'verified')
+  const winOpencode = winManifest.clis.find((c) => c.cli === 'opencode')
+  assert.equal(winOpencode.locations.cache[0].path, 'C:\\Users\\dev\\AppData\\Local\\opencode')
+  assert.equal(winOpencode.locations.sessions[0].path, 'C:\\Users\\dev\\AppData\\Local\\opencode')
+  assert.equal(winOpencode.locations.sessions[0].kind, 'sessions')
+  assert.equal(winManifest.clis.find((c) => c.cli === 'copilot').locations.sessions[0].path, 'C:\\Users\\dev\\.copilot\\sessions')
+  assert.equal(winManifest.clis.find((c) => c.cli === 'copilot').locations.sessions[0].kind, 'sessions')
 })
 
 test('Cline and Vibe adapters resolve Linux and Windows locations and pass schema', () => {
@@ -251,4 +274,33 @@ test('workspace .codex without config.toml is artifacts, not false-verified conf
   })
   const codexWithCfg = withCfg.clis.find((c) => c.cli === 'codex')
   assert.equal(codexWithCfg.locations.config.some((l) => l.scope === 'workspace' && l.kind === 'config'), true)
+})
+
+test('X25 real session stores honour XDG_DATA_HOME, GEMINI_HOME, and COPILOT_HOME', () => {
+  const manifest = discoverCliLocations({
+    platform: 'linux',
+    cwd: '/workspace/proj',
+    env: {
+      HOME: '/home/dev',
+      XDG_DATA_HOME: '/custom/data',
+      GEMINI_HOME: '/custom/gemini',
+      COPILOT_HOME: '/custom/copilot'
+    },
+    fileExists: () => false,
+    canRead: () => false,
+    canWrite: () => false,
+    now: () => Date.parse('2026-11-20T18:00:00Z')
+  })
+  assertInventorySchema(manifest, manifestSchema, 'X25 session stores manifest')
+  const opencode = manifest.clis.find((c) => c.cli === 'opencode')
+  assert.equal(opencode.locations.cache[0].path, '/custom/data/opencode')
+  assert.equal(opencode.locations.cache[0].kind, 'cache')
+  assert.equal(opencode.locations.sessions[0].path, '/custom/data/opencode')
+  assert.equal(opencode.locations.sessions[0].kind, 'sessions')
+  const agy = manifest.clis.find((c) => c.cli === 'agy')
+  assert.equal(agy.locations.sessions[0].path, '/custom/gemini/antigravity-cli/conversations')
+  assert.equal(agy.locations.sessions[0].kind, 'sessions')
+  const copilot = manifest.clis.find((c) => c.cli === 'copilot')
+  assert.equal(copilot.locations.sessions[0].path, '/custom/copilot/sessions')
+  assert.equal(copilot.locations.sessions[0].kind, 'sessions')
 })

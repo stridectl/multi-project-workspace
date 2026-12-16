@@ -26,6 +26,7 @@ export function discoverAgyLocations({
   locations.plugins.push(check({ path: p.join(geminiRoot, 'config', 'plugins'), kind: 'plugins', scope: 'user' }))
   locations.mcp.push(check({ path: p.join(agyDataRoot, 'mcp'), kind: 'mcp', scope: 'user' }))
   locations.artifacts.push(check({ path: p.join(agyDataRoot, 'brain'), kind: 'artifacts', scope: 'user' }))
+  locations.sessions.push(check({ path: p.join(agyDataRoot, 'conversations'), kind: 'sessions', scope: 'user' }))
 
   return createCliManifest({ cli: 'agy', version, platform, locations, observedAt })
 }
