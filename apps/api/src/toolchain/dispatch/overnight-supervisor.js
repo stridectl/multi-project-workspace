@@ -334,7 +334,7 @@ export function resolveTaskQuotaPool(task, {
       }
     }
     // No registry means no availability data to rotate through. Use one neutral compatibility default.
-    const selectedPool = 'opencode-console-opencode'
+    const selectedPool = 'opencode-opencode'
     return {
       ok: true,
       requestedPool: null,

@@ -62,7 +62,7 @@ function loadRegistry(registryPath) {
     .filter((s) => String(s.role || '').includes('fallback') && s.model && s.sessionId)
     .map((s) => ({
       model: s.model,
-      quotaPool: s.cli,
+      quotaPool: s.quotaPool ?? null,
       provider: s.provider ?? null,
       gateway: s.gateway ?? null,
       sessionId: s.sessionId ?? s.session_id ?? null
@@ -80,13 +80,14 @@ function loadRegistry(registryPath) {
 // finer-grained pool. Resolve from the registry session when the caller omits --quota-pool.
 function resolveQuotaPool({ quotaPoolArg, role, cli, model, sessions }) {
   if (quotaPoolArg) return { pool: quotaPoolArg, source: 'explicit' }
-  // Prefer a session bound to the requested role, then cli+model, then cli alone.
-  const byRole = sessions.find((s) => s.role === role && s.quotaPool)
-  if (byRole) return { pool: byRole.quotaPool, source: 'registry' }
+  // Prefer exact cli+model, then cli alone; role-only borrowing is last
+  // (a role-mate's pool on another cli must not override exact bindings).
   const byCliModel = sessions.find((s) => s.cli === cli && s.model === model && s.quotaPool)
   if (byCliModel) return { pool: byCliModel.quotaPool, source: 'registry' }
   const byCli = sessions.find((s) => s.cli === cli && s.quotaPool)
   if (byCli) return { pool: byCli.quotaPool, source: 'registry' }
+  const byRole = sessions.find((s) => s.role === role && s.quotaPool)
+  if (byRole) return { pool: byRole.quotaPool, source: 'registry' }
   return { pool: null, source: 'unresolved' }
 }
 
@@ -286,7 +287,7 @@ async function main() {
       const ck = f?.compositeKey
       if (!ck) return acc
       const sid = ck.includes(':') ? ck.slice(ck.indexOf(':') + 1) : null
-      const match = registry.sessions.find((s) => s.sessionId && ck.includes(s.sessionId))
+      const match = sid ? registry.sessions.find((s) => s.sessionId === sid) : null
       const qp = match?.quotaPool
       if (!qp) return acc
       const at = f?.startedAt ?? null

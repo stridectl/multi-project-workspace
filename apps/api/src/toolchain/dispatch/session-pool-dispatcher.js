@@ -247,7 +247,7 @@ function resolveV10({
     .map((cand, index) => ({ cand, index, model: norm(cand?.model) }))
     .filter(({ model }) => model && !unavailable.has(model) && model !== want.model)
     .map((c) => {
-      const candPool = norm(c.cand.quotaPool) ?? norm(c.cand.provider) ?? primaryPool
+      const candPool = norm(c.cand.quotaPool) ?? primaryPool
       return { ...c, candPool, independent: candPool !== primaryPool, health: HEALTH_RANK[pools.get(candPool)?.health || 'unknown'] }
     })
     .sort((a, b) => Number(!a.independent) - Number(!b.independent) || a.health - b.health || a.index - b.index)
@@ -561,7 +561,7 @@ function resolveV11({
     .map((cand, index) => ({ cand, index, model: norm(cand?.model) }))
     .filter(({ model }) => model && model !== want.model)
     .map((c) => {
-      const candPool = norm(c.cand.quotaPool) ?? norm(c.cand.provider) ?? primaryPool
+      const candPool = norm(c.cand.quotaPool) ?? primaryPool
       const explicit = Boolean(c.cand.quotaPool)
       return {
         ...c,

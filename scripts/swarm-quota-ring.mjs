@@ -154,7 +154,11 @@ export function readLiveSqliteQuota({ databasePath = null, env = process.env } =
       const t = String(target || '')
       if (t.includes('claude')) return 'claude-agy'
       if (t.includes('argon')) return 'gemini-agy'
-      if (t.startsWith('agy@') || t === 'agy') return 'gemini-agy'
+      if (t.startsWith('agy@') || t === 'agy') {
+        const rest = t.slice(3).replace(/^@/, '')
+        return (!rest || rest.includes('gemini')) ? 'gemini-agy' : null
+      }
+      if (t.startsWith('gemini-api-paid')) return null // paid tier has no ring budget pool (visible exclusion)
       if (t.startsWith('gemini-api')) return 'gemini-api'
       if (t.includes('console-google')) return 'opencode-console-google'
       if (t.startsWith('opencode')) return 'opencode-opencode'

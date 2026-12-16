@@ -68,7 +68,7 @@ function poolTargetMap() {
   if (_poolTargetMap) return _poolTargetMap
   const map = new Map()
   try {
-    const doc = JSON.parse(readFileSync(new URL('../../../../../scripts/env-name-aliases.v2.json', import.meta.url), 'utf8'))
+    const doc = JSON.parse(readFileSync(new URL('../../../../../scripts/env-name-aliases.v4.json', import.meta.url), 'utf8'))
     for (const [canonical, aliases] of Object.entries(doc.poolAliases || {})) {
       map.set(canonical, canonical)
       for (const alias of aliases || []) map.set(alias, canonical)

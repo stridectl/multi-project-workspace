@@ -383,7 +383,7 @@ case "$cmd" in
       const reg = JSON.parse(fs.readFileSync(paths.sessionsRegistryPath, "utf8"));
       const _aliasMap = new Map(); const _canon = new Set();
       try {
-        const doc = JSON.parse(fs.readFileSync("'$MPW_DIR'/scripts/env-name-aliases.v2.json", "utf8"));
+        const doc = JSON.parse(fs.readFileSync("'$MPW_DIR'/scripts/env-name-aliases.v4.json", "utf8"));
         for (const [c, ns] of Object.entries(doc.poolAliases || {})) { _canon.add(c); for (const a of ns || []) _aliasMap.set(a, c); }
       } catch {}
       const canonPool = (n) => {
@@ -503,7 +503,7 @@ case "$cmd" in
       const counts = {};
       const _aliasMap2 = new Map(); const _canon2 = new Set();
       try {
-        const doc2 = JSON.parse(fs.readFileSync("'$MPW_DIR'/scripts/env-name-aliases.v2.json", "utf8"));
+        const doc2 = JSON.parse(fs.readFileSync("'$MPW_DIR'/scripts/env-name-aliases.v4.json", "utf8"));
         for (const [c, ns] of Object.entries(doc2.poolAliases || {})) { _canon2.add(c); for (const a of ns || []) _aliasMap2.set(a, c); }
       } catch {}
       const canonPool2 = (n) => {

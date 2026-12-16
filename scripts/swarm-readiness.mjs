@@ -102,7 +102,8 @@ function nativeAuth(cli, home, provider = null, pool = null) {
       : { state: 'unknown', detail: 'OpenCode auth store not confirmed' }
   }
   if (cli === 'hermes') {
-    const authProvider = String(provider || '').toLowerCase().includes('nous') ? 'nous' : provider
+    const loweredProvider = String(provider || '').toLowerCase()
+    const authProvider = (loweredProvider === 'nous' || loweredProvider === 'nous-hermes') ? 'nous' : provider
     if (!authProvider) return { state: 'unknown', detail: 'Hermes auth provider is not pinned' }
     const r = spawnSync('hermes', ['auth', 'status', authProvider], { encoding: 'utf8', timeout: 10000 })
     const s = (r.stdout || '') + (r.stderr || '')
