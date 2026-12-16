@@ -251,3 +251,26 @@ flags, W7 co-cli `--help` door map, W8 ai-ask symlink, X7 letter validators,
 X9 ephemeral emission, X11 env-key per-consumer dual-read (Phase 3), X13-X25
 residuals, toolchain dual-probe/regenerate/retire cycle, E3 agent dedup,
 E4 governed stray/dead-session cleanup, E5 session-identity migration.
+
+### Round 2 (2026-12-16, swarm-dispatched waves; all pushed unless noted)
+
+| Item | SHA(s) | Notes |
+|---|---|---|
+| W2 `--lane` alias + W8 ai-ask symlink | mpw `4883c96` | `--model/-m` deprecated dual-read in `swarm remote`; broken `~/.local/bin/ai-ask` symlink unlinked |
+| W1 wish-doc cherry-pick (w1) | mpw `6496207` | `ec8b7f1` preserved onto master (+25 lines); stray worktree+branch then removed |
+| X25 session-store registration (w3) | mpw `3bc3f09` | opencode dual-emit cache+sessions; agy conversations; copilot sessions |
+| W5 dead-env-case port (w5; hermes attempt lost to a worktree reset, redone by opencode) | mpw `5c03535` | set/get/encrypt ported to workspace-env.mjs (masking preserved); `env list --env` keeps former dead behavior reachable; help omissions + dup status fixed |
+| X13+X24 relay resume/bare-fallback (w6) | mpw `0642c67` | native resume per sibling, unsupported warned, codex `exec resume` shape |
+| Phase-2 queue namespacing Phase 1 (w9 + center goldens) | mpw `ea8c953`, `a0064cd`, `f36d7f8` (lane-artifact cleanup), `8e55504` | `task-<id>.json` dual-read + on-write migration; disc bare forever; **design: auditor option (b)** — Phase 2 live migration (quiesced, sha-manifest) + Phase 3 retire-legacy-read still pending |
+| X16 model emission (w4; pi attempt aborted, redone by opencode) | agents `5bcbbb1` | aider pool_probe + pi/fx evergreen emit configured model; residual: pool_probe aider still `--yes` abbreviation |
+| Axis-clean self-validation port (w2; pi aborted, redone by opencode) | agents `502a292` | `src/self_validation.py` + 17 tests; `.scratchpad/` deleted after merge |
+| E5-agents composite decoders (w7; pi aborted, redone by opencode) | agents `5dd2b58` | `parse_session_key`/`normalize_session_key` dual-read; wired index_session + record_session_exit |
+| Toolchain dual-probe + cli field (w8 hermes) | .swarm-policy `bc9b74f` + `e8b5d11` (LOCAL ONLY — repo has no remote) | probes incl opencode/kiro-cli/co-cli-launch (co-cli.sh kept dual); 18 additive `cli:` entries; schema optional |
+| **CORRECTION: codex `--ephemeral` does not exist in codex-cli 0.177.4** | .swarm-policy `e8b5d11` | Executor-audit help claim was wrong (verified `codex exec --help` + `codex --help`: no flag). Launcher change reverted with explanatory comment; rollouts persist until a supporting version. Skill template's `codex exec --ephemeral` example is likewise broken on this version |
+| X9 ephemeral probes (w12; codex attempt died on missing SUBQ_API_KEY in governed env, redispatched via agy) | pending | pi --no-session + fx --no-save (probes only); codex excluded per correction above |
+| X11 env dual-read (w10 mpw, w11 bridge) | pending | gemini-api strip-only-when-keyring; OPENCODE_API_KEY alias; bridge GEMINI_API_MODEL alias |
+| E4 center cleanups (user-approved) | — | Removed: mpw linked-hooks stray, wish stray, agents PR stray **+ remote pr branch deleted**; root `setup.py`→`co-cli-v12-generator.py.txt` (+banner), `vercel-projects.json`→`.error-20261213.json`, orphan `package-lock.json`; hermes: 126 dead-cwd sessions archived (per-exact-cwd, live workers excluded); opencode: 9 dead sessions deleted via CLI; pi: 5 dead dirs tarred (`tmp/opencode/pi-dead-sessions-20261216.tar.gz`) + removed; agy: 19 dead conversations deleted (11.2 MB) |
+
+Worker reliability note (2026-12-16): pi workers aborted 3/3 (`This operation was aborted`, no output) — pi slices redispatched via opencode succeeded; hermes w5 lost commits to a worktree reset (redone via opencode); codex via governed launcher lacks SUBQ_API_KEY in this env. Prefer opencode/hermes pools for unattended slices until pi/codex paths are re-verified.
+
+Still remaining: W4 HTTP convergence + W7 co-cli door map (co-cli guard grant needed), W6 fail-loud flags (swarm children), X7 letter-validator docs, X22 resolver single-source (low), E3 `.opencode` agent dedup (supervised host config), Phase-2 Phase-2/3 live migration, toolchain regenerate/retire-baseline cycle, central selfval copy re-schema (state, governed), swarm-registry tuple ids (E5 state part).
