@@ -119,7 +119,7 @@ test('SP-002 quotaPool is part of the affinity/routing key', () => {
   const sessions = [ses('a', { quotaPool: 'pool-a' }), ses('b', { quotaPool: 'pool-b' })]
   const plan = resolveDispatchTarget({ sessions, request: { ...request, quotaPool: 'pool-b' }, now })
   assert.equal(plan.selectedSession.sessionId, 'b')
-  assert.ok(plan.routingKey.endsWith('|pool-b'))
+  assert.ok(plan.routingKey.endsWith('quotaPool=pool-b'))
   const none = resolveDispatchTarget({ sessions, request: { ...request, quotaPool: 'pool-z' }, now })
   assert.equal(none.action, 'create_session')
 })

@@ -35,6 +35,16 @@ export function quotaPoolOf(entity, cliFallback = null) {
 
 
 
+/** Labeled routing key (MM-NAMING-SYSTEM): axis=value segments, '*' for null. */
+function routingKeyFor(w) {
+  const seg = (k, v) => `${k}=${v ?? '*'}`
+  return [
+    seg('role', w.role), seg('repository', w.repository), seg('cli', w.cli),
+    seg('gateway', w.gateway), seg('provider', w.provider), seg('model', w.model),
+    seg('quotaPool', w.quotaPool)
+  ].join('|')
+}
+
 function rolesOf(session) {
   const list = Array.isArray(session.roles) ? session.roles : []
   const all = [...list, session.role].map(norm).filter(Boolean)
@@ -165,9 +175,7 @@ function resolveV10({
     workItem: norm(request.workItem)
   }
   const decidedAt = new Date(nowMs).toISOString()
-  const routingKey = [want.role, want.repository, want.cli, want.gateway, want.provider, want.model, want.quotaPool]
-    .map((v) => v ?? '*')
-    .join('|')
+  const routingKey = routingKeyFor(want)
   const unavailable = new Set(unavailableModels.map(String))
   const pool = [...sessions, ...fallbackCandidates.filter((c) => c && c.sessionId)]
   const pools = assessQuotaPools(quotaObservations, nowMs, quotaObservationMaxAgeMs)
@@ -324,9 +332,7 @@ function resolveV11({
     quotaPool: norm(request.quotaPool),
     workItem: norm(request.workItem)
   }
-  const routingKey = [want.role, want.repository, want.cli, want.gateway, want.provider, want.model, want.quotaPool]
-    .map((v) => v ?? '*')
-    .join('|')
+  const routingKey = routingKeyFor(want)
   const reasons = []
   const warnings = new Set()
   const addReason = (r) => { if (!reasons.includes(r)) reasons.push(r) }
