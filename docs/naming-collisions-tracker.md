@@ -234,3 +234,20 @@ copilot sessions; no location adapter for pi/aider/fx/kilo/gemini-api.
 CLI audit complete (parts 1-3). Batch 1 fixes landed in `30b1c0e` (D2/D3/W1/W3);
 X1-X12 + W2/W4-W9 + toolchain probe/retire sequence remain as phased dual-read
 work under E2/E5. Entry poll remains frozen until Boundary-4 flip verified.
+
+### CLI-audit fix batches landed 2026-12-16 (all pushed, gates green)
+
+| Batch | SHA(s) | Content | Gate |
+|---|---|---|---|
+| mpw batch1 | `30b1c0e` | D2 wakeup dual-watch, D3 codex-adapter honesty, W3 `swarm --version`, W1 checkpoint `--quota-pool` dual-read | self-check 0 |
+| mpw batch2 | `7453a10`, `407d067` | X1 modelClient `--standalone`; X2 relay codex `workspace-write` pin; X3 cline `--plan` default; X4 vibe `--auto-approve`; X5 hermes `-m`; X8 copilot `--model` emit; X10 help-verify alias groups | self-check 0 |
+| agents | `0b88a02` | X6 fx `ask` shape (TTY skip dropped), X2 evergreen codex pin, X15 aider `--yes-always` | 2738 unittest + 22 pytest |
+| stridectl | `a2dae9d` | X1 opencode backend `--standalone` | 344 tests + typecheck |
+| co-cli | `d0d8e62` (checkpoint `b6caa91`) | D6 sessions dual-read: workspace `sessions_file()` primary, home fallback read-only, writes migrate; `~/.co-cli/sessions.json.bak-naming-20261216` taken; firewall grant+checkpoint flow followed; backend not restarted (GUI-owned; dual-reads on next start) | smoke 42 OK + ai-verify OK + /health |
+
+Remaining CLI-audit work (phased, dual-read first): W2 `--lane` alias, W4
+`/api/swarm/*` convergence, W5 dead `env` case + help omissions, W6 fail-loud
+flags, W7 co-cli `--help` door map, W8 ai-ask symlink, X7 letter validators,
+X9 ephemeral emission, X11 env-key per-consumer dual-read (Phase 3), X13-X25
+residuals, toolchain dual-probe/regenerate/retire cycle, E3 agent dedup,
+E4 governed stray/dead-session cleanup, E5 session-identity migration.
