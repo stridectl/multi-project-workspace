@@ -15,7 +15,15 @@ export function resolveEnv(env = process.env) {
   const apiUrl = env.SWARM_API_URL || 'http://127.0.0.1:4100/api/swarm'
   const windowSec = Number(env.SWARM_WINDOW_SEC || 300) || 300
   const horizonMs = Number(env.SWARM_HORIZON_MS || 18000000) || 18000000
-  const stopFile = join(stateDir, 'overnight', 'STOP_SWARM')
+  // Unified stop sources (MM-NAMING-SYSTEM): canonical ledger/STOP_SWARM,
+  // legacy overnight/STOP_SWARM, agents kill-switch file, env override.
+  const stopFiles = [
+    join(stateDir, 'ledger', 'STOP_SWARM'),
+    join(stateDir, 'overnight', 'STOP_SWARM'),
+    join(stateDir, 'active', 'overnight', 'kill-switch'),
+    join(stateDir, 'active', 'overnight', 'STOP_SWARM'),
+  ]
+  const stopFile = stopFiles[0]
   return {
     MPW_DIR: mpwDir,
     SWARM_WORKSPACE_ROOT: workspaceRoot,
@@ -25,7 +33,7 @@ export function resolveEnv(env = process.env) {
     SWARM_WINDOW_SEC: windowSec,
     SWARM_HORIZON_MS: horizonMs,
     NODE_VERSION: process.version,
-    killSwitch: existsSync(stopFile) ? 'ARMED' : 'clear'
+    killSwitch: env.SWARM_KILL_SWITCH === '1' || stopFiles.some((f) => existsSync(f)) ? 'ARMED' : 'clear'
   }
 }
 
