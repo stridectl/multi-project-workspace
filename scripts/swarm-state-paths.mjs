@@ -27,6 +27,37 @@ export function statePath(env = process.env, ...segments) {
   return join(resolveStateRoot(env), ...segments)
 }
 
+/**
+ * #474 E5 dual-read identity for swarm-sessions.json records.
+ * Bare sessionId is ambiguous across CLIs, so the axis-qualified key is
+ * `cli=<cli>|session=<sessionId>`; a missing cli reads as 'noname'.
+ * Empty sessionIds stay empty (never invented): such rows never match.
+ */
+export function registrySessionKey(record) {
+  const cli = record?.cli != null && String(record.cli) ? String(record.cli) : 'noname'
+  const rawId = record?.sessionId ?? record?.session_id
+  const sessionId = rawId != null ? String(rawId) : ''
+  return `cli=${cli}|session=${sessionId}`
+}
+
+/**
+ * Prefer the (cli, sessionId) tuple when cli is present; bare sessionId
+ * still accepted as legacy fallback. Returns null for empty sessionIds.
+ */
+export function findRegistrySession(sessions, record) {
+  if (!Array.isArray(sessions)) return null
+  const rawId = record?.sessionId ?? record?.session_id
+  if (rawId == null || String(rawId) === '') return null
+  const sessionId = String(rawId)
+  const cli = record?.cli != null && String(record.cli) ? String(record.cli) : null
+  if (cli) {
+    const tupleKey = registrySessionKey({ cli, sessionId })
+    const tuple = sessions.find((s) => s && registrySessionKey(s) === tupleKey)
+    if (tuple) return tuple
+  }
+  return sessions.find((s) => s && String(s.sessionId ?? s.session_id ?? '') === sessionId) || null
+}
+
 /** Every well-known state location, derived once from the same root. */
 export const STATE_LAYOUTS = Object.freeze(['legacy', 'canonical'])
 

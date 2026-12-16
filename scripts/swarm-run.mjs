@@ -17,10 +17,10 @@ import {
   resolveDispatchTarget,
   exitCodeForPlans
 } from '../apps/api/src/toolchain/dispatch/session-pool-dispatcher.js'
-import { compositeKeyFor, normalizeCompositeKey, sessionIdOfCompositeKey } from '../apps/api/src/toolchain/dispatch/composite-key.js'
+import { normalizeCompositeKey, sessionIdOfCompositeKey } from '../apps/api/src/toolchain/dispatch/composite-key.js'
 import { createLeaseStore, resolveDispatchStateDir } from '../apps/api/src/toolchain/dispatch/lease-store.js'
 import { acquireOrchestratorLock, releaseOrchestratorLock } from './swarm-orchestrator-lock.mjs'
-import { statePaths } from './swarm-state-paths.mjs'
+import { statePaths, findRegistrySession } from './swarm-state-paths.mjs'
 import { normalizeExecutionRequest } from '../apps/api/src/toolchain/dispatch/execution-request-adapter.js'
 import { runDispatch } from '../apps/api/src/toolchain/dispatch/dispatch-executor.js'
 import { resolveGateConfig, evaluateResourceGate } from '../apps/api/src/toolchain/dispatch/resource-gate.js'
@@ -62,6 +62,7 @@ function loadRegistry(registryPath) {
   const fallbackCandidates = sessions
     .filter((s) => String(s.role || '').includes('fallback') && s.model && s.sessionId)
     .map((s) => ({
+      cli: s.cli ?? null,
       model: s.model,
       quotaPool: s.quotaPool ?? null,
       provider: s.provider ?? null,
@@ -129,7 +130,7 @@ async function runGate({ gate, ctx, sessionPolicy, pinned }) {
   // not by role: the same worker owns plan, build and publish. Falls back to the full pool
   // only when the caller passes no pin (rotation already decided by the caller).
   const matchedPinnedSession = sessionPolicy === 'pinned' && pinned?.sessionId
-    ? ctx.registry.sessions.find((s) => s.sessionId === pinned.sessionId) || null
+    ? findRegistrySession(ctx.registry.sessions, pinned) || null
     : null
   if (sessionPolicy === 'pinned' && pinned?.sessionId && !matchedPinnedSession) {
     return { action: 'blocked', outcome: 'blocked', reasons: [`unknown_pinned_session:${pinned.sessionId}`] }
@@ -288,9 +289,9 @@ async function main() {
       const ck = f?.compositeKey
       if (!ck) return acc
       const sid = sessionIdOfCompositeKey(ck)
+      const cliSeg = /^cli=([^|]*)\|session=/.exec(normalizeCompositeKey(ck) || '')?.[1] || null
       const match = sid
-        ? registry.sessions.find((s) => normalizeCompositeKey(compositeKeyFor(s.cli, s.sessionId)) === normalizeCompositeKey(ck))
-          || (!ck.includes(':') && !ck.includes('|') ? registry.sessions.find((s) => s.sessionId === sid) : null)
+        ? findRegistrySession(registry.sessions, { cli: cliSeg, sessionId: sid })
         : null
       const qp = match?.quotaPool
       if (!qp) return acc
@@ -351,7 +352,7 @@ async function main() {
     const effectiveSessionId = sessionId || (sessionPolicy === 'pinned' ? pinned?.sessionId : null) || null
     if (effectiveSessionId) {
       const regSessions = Array.isArray(registry?.sessions) ? registry.sessions : []
-      const matched = regSessions.find((s) => s && s.sessionId === effectiveSessionId)
+      const matched = findRegistrySession(regSessions, { cli: sessionId ? cli : (pinned?.cli || cli), sessionId: effectiveSessionId })
       if (!matched) {
         results.push({ gate: gateDef.key, action: 'blocked', reasons: [`unknown_pinned_session:${effectiveSessionId}`] })
         continue
