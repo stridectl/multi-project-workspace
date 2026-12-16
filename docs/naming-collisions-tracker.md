@@ -167,5 +167,32 @@ from probe lists; `build-manifest.py` discards `local_bin_entries`).
 | Duplicate version surfaces ×3 (`tools[]` / `npm_global_packages` / `uv_distributions` / `host{}`), unconstrained tool-name grammar, split verdicts (`codex` presence-only vs pkg version) | corrected:31-82,134-600; schema:8,13 | Schema tightening LAST as separate cycle (bump const + `$id`); no code consumer reads baseline filename — retirement safe once corrected-only reads evidenced |
 | Two divergent inventories: TC manifest (only `verify-tools.py` reads it) vs mpw live discovery (`ai-cli-discovery.js` probes 15 incl missing claude/cline) | `verify-tools.py:14`; `apps/api/src/routes/tools.js:20-37` | TC stays host-inventory; mpw doctor remains live-scan authority; cross-link in docs, do not merge |
 
-Executor-CLI invocation audit and workspace-CLI surface audit still
-outstanding; their rows append here when they land.
+### Workspace CLI surfaces (swarm / workspace / stridectl / co-cli / entry)
+
+Entrypoints: `swarm` → `entry/swarm` → `mpw/scripts/swarm-cli.sh` (~45 verbs;
+`core|scale-gate` delegate to agents `core.py`); `./workspace` →
+`scripts/workspace-cli.mjs` (no PATH binary; help is a subset of dispatch —
+`self-check|bootstrap|ai quota|harvest|task create|done|list` hidden);
+`stridectl` (+ alias `stride`, same dist) → Ink TUI default on bare run;
+`co-cli` = THREE doors: `/usr/bin/co-cli` Tauri GUI (ignores `--help`, hangs
+probes), `co-cli-launch` wrapper (backend :4097 + GUI, takes no flags),
+backend HTTP :4097 (+ `co.py` web door :5174).
+
+| # | Collision | Evidence | Fix (dual-read first) |
+|---|---|---|---|
+| W1 | `--pool` vs `--quota-pool` per subcommand; wrong spelling silently swallowed (`startsWith("--") continue`) | `swarm-cli.sh:329,341`; `swarm-queue-run.mjs:249`; `swarm-overnight.mjs:377` | Canonical `--quota-pool` everywhere; accept `--pool` legacy (quota-pool wins, stderr warn); fail-loud unknown flags in swarm children (pattern exists `workspace-cli.mjs:482`) |
+| W2 | `--model` = model everywhere except `swarm remote` where it means lane; `--gateway` flag does not exist anywhere | `remote-gpu-cli.mjs:186,237` vs `local-llama-cli.mjs:96` | `remote`: `--lane` canonical, `--model` deprecated alias + warn; docs state no `--gateway` flag (axis is contract-only) |
+| W3 | `--version` absent on swarm (exit 1) + workspace (exit 2); only stridectl has it | `swarm-cli.sh:798`; `workspace-cli.mjs:1256`; `stridectl/src/index.tsx:223` | Additive first-arg `--version` (contract schema + git sha / version const), exit 0 |
+| W4 | `/api/swarm/*` implemented THREE times (:4100 canonical SDK, :4097 co-cli re-impl with CLI fallback + `/action` mutations, :3001 `swarmLive.js` duplicates) — same path, different payload/mutation per port | `swarm-sdk server.mjs:251-459`; `co_backend.py:627-692`; `swarmLive.js:119-187` | Phase A: :4097 read handlers thin-proxy to :4100 (keep `source` field); Phase B: dual-route `/action` + `/stop|/resume` until desktop migrates; document :3001-only routes |
+| W5 | Verb overloads: `doctor` (swarm's mutates refs via `git fetch`!), `status` ×3 scopes, `run` ×3, `ask` ×2 flags sets, `session` ×4 stores, `env` + unreachable second `case 'env'` in workspace-cli | `swarm-cli.sh:495-549`; `workspace-cli.mjs:1009` vs `:1239` | Docs spelling table canonical; remove dead case after `workspace-env.mjs` parity check; help omissions fixed (`relocate|health`, hidden workspace verbs) |
+| W6 | Mutation spellings mixed: `--execute` vs `--apply`/`--dry-run` vs `--simulate` vs immediate-mutate; wrong spelling silently stays dry-run | `swarm-lesson-sync.mjs:119-121`; `swarm-relay.mjs:1247` | Fail-loud unknown flags (W1 fix covers); canonical pairing table in docs |
+| W7 | `co-cli --help` hangs agent probes in GUI loop; port docs drift 5173 vs code 5174; 3 version spellings | `/usr/bin/co-cli` probe; `co.py:46`; `co-cli/AGENTS.md:2` | `co-cli-launch --help` prints three-door map exit 0; docs port → code truth |
+| W8 | Broken `ai-ask` PATH symlink (target missing); stray 11 MB `.new.tar.gz` in `~/.local/bin` | `ls -l ~/.local/bin/ai-ask`; relay uses `swarm-direct --provider ai-ask-*` internally | Delete/repair symlink (nothing resolves it); remove stray tarball |
+| W9 | `swarm self-check` unknown (only `swarm core self-check` = agents scope ≠ `./workspace self-check` gate) | `workspace-cli.mjs:1124`; `core.py:693` | Verb alias `swarm self-check` → `core self-check`, documented scope |
+
+Non-findings (keep subsystem-native, do NOT unify): stridectl `ProviderId`
+keystore vocabulary, co-cli chat-pool names, `--provider` direct-endpoint set
+in `swarm direct` (dual-read `--endpoint` alias only).
+
+Executor-CLI invocation audit still outstanding; its rows append here when
+it lands.
