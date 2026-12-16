@@ -179,12 +179,12 @@ test('a valid ACCEPT verdict closes the review job', () => {
 test('selectNextTask rotates across pools by last use', () => {
   const dir = tmp()
   try {
-    const a = seed(dir, 'T1', { pinned: { sessionId: 's1', compositeKey: 'poolA:s1' } })
-    const b = seed(dir, 'T2', { pinned: { sessionId: 's2', compositeKey: 'poolB:s2' } })
+    const a = seed(dir, 'T1', { pinned: { sessionId: 's1', compositeKey: 'agy:s1', quotaPool: 'poolA' } })
+    const b = seed(dir, 'T2', { pinned: { sessionId: 's2', compositeKey: 'agy:s2', quotaPool: 'poolB' } })
     const tasks = [a, b]
     const first = selectNextTask(tasks, { lastUsedByPool: {} })
     assert.ok(first, 'a task with a pending job should be selectable')
-    const firstPool = first.pinned.compositeKey.split(':')[0]
+    const firstPool = first.pinned.quotaPool
     const second = selectNextTask(tasks, { lastUsedByPool: { [firstPool]: 5 } })
     assert.notEqual(second.taskId, first.taskId)
   } finally { rmSync(dir, { recursive: true, force: true }) }
