@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { checkExecutionCwdGate, resolveRepositoryRoot } from '../../src/toolchain/dispatch/repository-root.js'
 import { createLeaseStore } from '../../src/toolchain/dispatch/lease-store.js'
-import { completeJob, createTask, readTask, writeTask } from '../../src/toolchain/dispatch/job-queue.js'
+import { completeJob, createTask, queueTaskFileName, readTask, writeTask } from '../../src/toolchain/dispatch/job-queue.js'
 import { drainVerdictInbox, verdictInboxDir } from '../../src/toolchain/dispatch/verdict-inbox.js'
 import { acquireOrchestratorLock, orchestratorLockPath, releaseOrchestratorLock } from '../../../../scripts/swarm-orchestrator-lock.mjs'
 import { installOwnedLeaseSignalCleanup } from '../../../../scripts/swarm-queue-run.mjs'
@@ -575,7 +575,7 @@ test('queue-run dry-run with explicit plan verdict preserves task and verdict by
         { id: 'build', type: 'build', status: 'pending', attempts: 0 }
       ]
     })
-    const taskPath = join(queueDir, `${taskId}.json`)
+    const taskPath = join(queueDir, queueTaskFileName(taskId))
     const taskBytes = readFileSync(taskPath)
     const taskMtime = statSync(taskPath).mtimeMs
     const verdictFile = join(root, 'operator-verdict.json')
@@ -619,7 +619,7 @@ test('queue-run dry-run runJob outcome does not persist the completed task', () 
       state: 'queued',
       jobs: [{ id: 'plan', type: 'plan', status: 'pending', attempts: 0 }]
     })
-    const taskPath = join(queueDir, `${taskId}.json`)
+    const taskPath = join(queueDir, queueTaskFileName(taskId))
     const taskBytes = readFileSync(taskPath)
     const taskMtime = statSync(taskPath).mtimeMs
     const wrapper = join(root, 'dry-wrapper.mjs')

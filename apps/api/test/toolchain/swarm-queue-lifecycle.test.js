@@ -167,7 +167,7 @@ test('swarm-queue-lifecycle.mjs repair surfaces anomalies and restores a legacy 
     const applied = run(['--apply', '--accept-missing-revision'])
     assert.equal(applied.status, 0, applied.stderr)
     assert.equal(JSON.parse(applied.stdout).applied, true)
-    const record = JSON.parse(readFileSync(join(dir, 'LEGACY-9.json'), 'utf8'))
+    const record = JSON.parse(readFileSync(join(dir, 'task-LEGACY-9.json'), 'utf8'))
     assert.equal(record.id, undefined)
     assert.equal(record.taskId, 'LEGACY-9')
     assert.deepEqual(record.jobs.map((j) => j.type), ['plan', 'build', 'review'])
