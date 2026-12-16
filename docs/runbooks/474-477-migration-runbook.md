@@ -61,7 +61,9 @@ Consequences:
 
 ### 2.3 Baseline manifest
 
-- Dump the `SWARM_STATE_*` environment from the unit into the execution report.
+- Dump the `SWARM_STATE_*` environment from the unit into the execution report,
+  and export the same values in the working shell before using
+  `$SWARM_MIGRATION_MANIFEST_ROOT` (section 4 shows the extraction).
 - For every top-level JSON file record: name, sha256, size, mtime.
 - Persist the manifest with the governed migration artifacts under
   `$SWARM_MIGRATION_MANIFEST_ROOT` (plus a copy in the execution report) - not
@@ -75,14 +77,16 @@ Q="$SWARM_STATE_DIR/active/queue/active"
 journal="rename-journal-$(date -u +%Y%m%dT%H%M%SZ).tsv"
 for f in "$Q"/*.json; do
   id=$(basename "$f" .json)
-  case "$id" in disc-*) continue;; esac
+  case "$id" in disc-*|task-*) continue;; esac   # already migrated/bare by design
   target="$Q/task-$id.json"
-  [ -e "$target" ] && { echo "STOP twin exists: $target"; exit 1; }
+  if [ -e "$target" ]; then echo "STOP twin exists: $target"; exit 1; fi
   sha_before=$(sha256sum "$f" | cut -d' ' -f1)
   mv -- "$f" "$target"          # same filesystem: atomic rename
+  sync -d -- "$Q"              # make the rename durable before journaling it
   sha_after=$(sha256sum "$target" | cut -d' ' -f1)
   [ "$sha_before" = "$sha_after" ] || { echo "STOP hash mismatch: $id"; exit 1; }
   printf '%s\t%s\t%s\n' "$id" "task-$id.json" "$sha_before" >> "$journal"
+  sync -- "$journal"
 done
 ```
 
@@ -107,7 +111,9 @@ The journal is append-only and is the rollback source.
 
 Stop the timer again, reverse the journal entries
 (`task-<id>.json` -> `<id>.json`), verify hashes, restart. Lossless: content is
-never modified by the rename.
+never modified by the rename. If a run stopped mid-way, roll back from the
+journal before rerunning. The loop skips `task-*` files, so a resumed run also
+cannot double-prefix an already renamed record.
 
 ## 3. #474 Phase-3: retire the legacy read fallback (code, separate worktree)
 
@@ -116,7 +122,7 @@ After Phase-2 is verified, in `apps/api/src/toolchain/dispatch/job-queue.js`:
 - `resolveQueueTaskPath` - drop the second `<id>.json` candidate.
 - `locatedTaskPath` - locate only the canonical path.
 - `readTask` - single-path read.
-- `deleteTask` - single-path delete; no legacy unlink path.
+- `removeTask` - single-path delete; no legacy unlink path.
 - `readQueue` - remove the twin/mismatch skip logic.
 - `queueFileStemAccepts` - accept only `task-<id>` for tasks; `disc-*` stays
   bare. Keep the `disc-*` branch in `queueTaskFileName`.
@@ -131,13 +137,18 @@ Capture command (no `--write-report`; prints only):
 
 ```bash
 cd /home/sunilkr/Code/multi-project-workspace
+# The shell default is the legacy layout. Export the live unit values first.
+eval "$(systemctl --user show swarm-cadence.service -p Environment --value \
+  | tr ' ' '\n' | grep -E '^(SWARM_STATE_DIR|SWARM_STATE_LAYOUT|SWARM_MIGRATION_[A-Z_]*)=' \
+  | sed 's/^/export /')"
 node scripts/registry-reconciliation-preview.mjs
 ```
 
-Baseline fingerprint:
-`8ba0368becc099c51f4e749b2d1271e29f31caf85ac21b8ebf84a9e32de4dac8`
+The printed fingerprint is **provenance only, never a baseline**. The report
+hashes `capturedAt` (`registry-reconciliation.js` `buildRegistryReconciliationReport`),
+so it changes on every run. Compare `counts` and `conflictCounts` instead.
 
-Counts snapshot:
+Counts snapshot (captured with the canonical unit environment):
 
 ```json
 {
@@ -153,35 +164,37 @@ Counts snapshot:
   "selectedCasesWithoutPromotion": 20,
   "casePromotions": 0,
   "appCaseProjectionRows": 0,
-  "findingsCases": 31,
-  "findingsState": {"decided": 8, "resolved": 21, "blocked": 1, "retired": 1},
+  "findingsCases": 40,
+  "findingsState": {"decided": 8, "resolved": 30, "blocked": 1, "retired": 1},
   "caseIdentityOverlap": 7,
   "governedOnly": 18,
-  "findingsOnly": 24,
+  "findingsOnly": 33,
   "jobs": 0,
   "workItems": 0,
-  "queueActive": 30
+  "queueActive": 56
 }
 ```
 
 Registry identity evidence (read-only):
 
-- `sessions/swarm-sessions.json`: 27 sessions, all stored as separate `cli` +
-  `sessionId` fields; 0 legacy `<cli>:<sid>` keys and 0 labeled
-  `cli=...|session=...` keys.
+- `sessions/swarm-sessions.json`: 27 rows. 20 carry a `cli` + `sessionId` tuple,
+  7 have an empty `sessionId` and are left untouched, and one legacy row still
+  carries a stored `compositeKey` (the #477 migration target). There are no
+  `<cli>:<sid>` keys and no labeled `cli=...|session=...` keys.
 - `registries/jobs` and `registries/work-items`: 0 records (work-items is
   empty); no composite-style keys found.
 
 Execution notes for 2026-12-17 10:30:
 
 - `./ai-guard.sh` for the required scope first; STOP on DENIED.
-- Re-run the preview and diff the fingerprint. Any change means the baseline
-  moved and must be explained before migrating.
+- Re-run the preview under the unit environment and compare `counts` and
+  `conflictCounts` with the snapshot. Any change must be explained before
+  migrating.
 - Back up `sessions/` and `registries/` JSON with checksums before any write.
 - Perform only governed state writes through the migration path; never edit the
   JSON state by hand outside it.
-- Record the post-migration preview fingerprint and counts in the execution
-  report.
+- Record the post-migration preview counts in the execution report. Include the
+  fingerprint only as a run identifier, with its capture time.
 
 ## 5. Boundaries
 
