@@ -14,6 +14,7 @@ import {
   ENV_CONTRACT,
   ENV_CONTRACT_V1,
   ENV_CONTRACT_V2,
+  ENV_CONTRACT_V3,
   ENV_CONTRACT_MIGRATION,
   ENV_CONTRACT_VERSION,
   parseEnvContractVersion,
@@ -134,7 +135,8 @@ describe('env contract versioning (v1/v2 migration)', () => {
   test('parseEnvContractVersion tags v1, v2 and unknown documents', () => {
     assert.equal(parseEnvContractVersion({ schemaVersion: ENV_CONTRACT_V1 }), 'v1');
     assert.equal(parseEnvContractVersion({ schemaVersion: ENV_CONTRACT_V2 }), 'v2');
-    assert.equal(parseEnvContractVersion({ schemaVersion: 'workspace-env-name-aliases/v3' }), null);
+    assert.equal(parseEnvContractVersion({ schemaVersion: ENV_CONTRACT_V3 }), 'v3');
+    assert.equal(parseEnvContractVersion({ schemaVersion: 'workspace-env-name-aliases/v9' }), null);
     assert.equal(parseEnvContractVersion({}), null);
   });
 
@@ -164,9 +166,31 @@ describe('env contract versioning (v1/v2 migration)', () => {
 
   test('unknown schema versions are rejected', () => {
     assert.throws(
-      () => validateEnvContract({ ...ENV_CONTRACT, schemaVersion: 'workspace-env-name-aliases/v3' }),
+      () => validateEnvContract({ ...ENV_CONTRACT, schemaVersion: 'workspace-env-name-aliases/v9' }),
       /schema_version/
     );
+  });
+
+  test('v3 documents validate tuple pool bindings', () => {
+    const binding = { pool: 'vercel', cli: 'aider', gateway: 'vercel', aggregator: 'vercel', legacy: 'vercel-aider' };
+    const v3Doc = {
+      ...ENV_CONTRACT, schemaVersion: ENV_CONTRACT_V3,
+      migration: { reconciled: false, removedAliases: [] },
+      poolBindings: [binding]
+    };
+    assert.equal(validateEnvContract(v3Doc).version, 'v3');
+    assert.throws(
+      () => validateEnvContract({ ...v3Doc, poolBindings: [binding, { ...binding }] }),
+      /duplicate_pool_binding/
+    );
+    assert.throws(
+      () => validateEnvContract({ ...v3Doc, poolBindings: [{ ...binding, cli: 'a|b' }] }),
+      /invalid_pool_binding_value/
+    );
+    assert.equal(resolveEnvContractSource({ env: { SWARM_ENV_CONTRACT_VERSION: 'v3' } }).version, 'v3');
+    const selected = selectEnvContractVersion({ env: { SWARM_ENV_CONTRACT_VERSION: 'v3' } });
+    assert.equal(selected.active, 'v3');
+    assert.deepEqual(selected.diagnostics, [{ type: 'version_unavailable', requested: 'v3', available: 'v2' }]);
   });
 
   test('selectEnvContractVersion defaults to v2 after reconciliation', () => {

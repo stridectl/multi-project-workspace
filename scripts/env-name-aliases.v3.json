@@ -1,0 +1,339 @@
+{
+  "schemaVersion": "workspace-env-name-aliases/v3",
+  "migration": {
+    "reconciled": false,
+    "reconciledFrom": "workspace-env-name-aliases/v2",
+    "removedAliases": [],
+    "reconciledAt": "2026-12-16T02:00:00.000Z",
+    "reconcileNote": "Additive v3: poolBindings register each pool as a (pool,cli,gateway,aggregator) tuple under native axis names (noname:<axis>:<class> where no native name exists). Legacy composite ids remain poolAliases canonicals/display joins for input compatibility; v2 remains the default contract until the v4 breaking flip. See MM-NAMING-SYSTEM."
+  },
+  "poolAliases": {
+    "mistral-vibe": [
+      "free"
+    ],
+    "opencode-opencode": [
+      "opencode",
+      "free-cli-opencode",
+      "console-opencode",
+      "opencode-console-opencode"
+    ],
+    "openai-codex": [
+      "chatgpt-codex"
+    ],
+    "groq-opencode": [
+      "groq",
+      "console-groq"
+    ],
+    "nvidia-opencode": [
+      "nvidia-nim",
+      "console-nvidia"
+    ],
+    "openrouter-opencode": [
+      "openrouter",
+      "console-openrouter"
+    ],
+    "vercel-aider": [
+      "vercel",
+      "vercel-ai-gateway",
+      "aider"
+    ],
+    "nous-hermes": [
+      "hermes",
+      "nous-hermes-free"
+    ],
+    "cloudflare-direct": [
+      "cloudflare-worker",
+      "cloudflare-workers-ai"
+    ],
+    "cline-pi": [
+      "cline",
+      "cline-free",
+      "cline-pi-free"
+    ],
+    "kilo-pi": [
+      "kilo",
+      "kilo-pi-free"
+    ],
+    "radius-pi": [
+      "radius"
+    ],
+    "gemini-agy": [
+      "agy-gemini"
+    ],
+    "claude-agy": [
+      "agy-claude-gpt"
+    ],
+    "gemini-api": [],
+    "github-copilot": [],
+    "vercel-fx": [],
+    "kaggle-remote": [
+      "kaggle",
+      "kaggle-ai-models",
+      "kaggle-tpu"
+    ],
+    "colab-remote": [
+      "colab",
+      "remote-gpu"
+    ],
+    "openrouter-direct": [],
+    "groq-direct": [],
+    "nvidia-direct": [],
+    "kilo-direct": [],
+    "cline-direct": [],
+    "vercel-direct": []
+  },
+  "canonicalKeys": {
+    "cloudflare": [
+      "CLOUDFLARE_API_TOKEN",
+      "CLOUDFLARE_ACCOUNT_ID",
+      "CLOUDFLARE_API_MODEL"
+    ],
+    "swarmState": [
+      "SWARM_STATE_DIR",
+      "SWARM_STATE_LAYOUT",
+      "SWARM_MIGRATION_MANIFEST_ROOT",
+      "SWARM_MIGRATION_WITNESS_ROOT",
+      "SWARM_MIGRATION_GENERATION",
+      "DISPATCH_STATE_DIR"
+    ]
+  },
+  "loaderProfiles": {
+    "workspace": {
+      "defaultFile": ".env",
+      "relativeTo": "workspaceRoot",
+      "precedence": [
+        "process.env",
+        ".env.local",
+        ".env",
+        "discovery"
+      ],
+      "encryptedFallback": ".env.enc"
+    },
+    "cloudflare": {
+      "defaultFile": ".env",
+      "relativeTo": "loaderDirectory",
+      "precedence": [
+        "process.env",
+        ".env"
+      ],
+      "keyGroup": "cloudflare"
+    },
+    "bridge": {
+      "defaultFile": ".env",
+      "relativeTo": "repositoryRoot",
+      "selector": "BRIDGE_ENV_FILE",
+      "selectorRelativeTo": "repositoryRoot",
+      "precedence": [
+        "process.env",
+        ".env"
+      ]
+    },
+    "swarmState": {
+      "defaultFile": null,
+      "relativeTo": "processEnv",
+      "precedence": [
+        "process.env"
+      ],
+      "canonicalKeys": "swarmState"
+    }
+  },
+  "aliases": {
+    "SWARM_DEFAULT_PROJECT": [
+      "WORKSPACE_DEFAULT_PROJECT"
+    ],
+    "SWARM_STATE_DIR": [
+      "SWARM_STATE_ROOT"
+    ]
+  },
+  "poolBindings": [
+    {
+      "pool": "groq",
+      "cli": "opencode",
+      "gateway": "opencode",
+      "aggregator": "groq",
+      "legacy": "groq-opencode"
+    },
+    {
+      "pool": "nvidia",
+      "cli": "opencode",
+      "gateway": "opencode",
+      "aggregator": "nvidia",
+      "legacy": "nvidia-opencode"
+    },
+    {
+      "pool": "openrouter",
+      "cli": "opencode",
+      "gateway": "opencode",
+      "aggregator": "console-openrouter",
+      "legacy": "openrouter-opencode"
+    },
+    {
+      "pool": "opencode",
+      "cli": "opencode",
+      "gateway": "opencode",
+      "aggregator": "opencode",
+      "legacy": "opencode-opencode"
+    },
+    {
+      "pool": "cline",
+      "cli": "pi",
+      "gateway": "pi",
+      "aggregator": "cline",
+      "legacy": "cline-pi"
+    },
+    {
+      "pool": "kilo",
+      "cli": "pi",
+      "gateway": "pi",
+      "aggregator": "kilo",
+      "legacy": "kilo-pi"
+    },
+    {
+      "pool": "radius",
+      "cli": "pi",
+      "gateway": "radius",
+      "aggregator": "radius",
+      "legacy": "radius-pi"
+    },
+    {
+      "pool": "nous",
+      "cli": "hermes",
+      "gateway": "nous",
+      "aggregator": "nous",
+      "legacy": "nous-hermes"
+    },
+    {
+      "pool": "vercel",
+      "cli": "aider",
+      "gateway": "vercel",
+      "aggregator": "vercel",
+      "legacy": "vercel-aider"
+    },
+    {
+      "pool": "vercel",
+      "cli": "fx",
+      "gateway": "vercel",
+      "aggregator": "vercel",
+      "legacy": "vercel-fx"
+    },
+    {
+      "pool": "github",
+      "cli": "copilot",
+      "gateway": "github-copilot",
+      "aggregator": "github",
+      "legacy": "github-copilot"
+    },
+    {
+      "pool": "openai",
+      "cli": "codex",
+      "gateway": "noname:gateway:api-direct",
+      "aggregator": "openai",
+      "legacy": "openai-codex"
+    },
+    {
+      "pool": "mistral",
+      "cli": "vibe",
+      "gateway": "mistral-hosted",
+      "aggregator": "zai",
+      "legacy": "mistral-vibe"
+    },
+    {
+      "pool": "gemini",
+      "cli": "agy",
+      "gateway": "noname:gateway:direct",
+      "aggregator": "google-antigravity",
+      "legacy": "gemini-agy"
+    },
+    {
+      "pool": "claude",
+      "cli": "agy",
+      "gateway": "noname:gateway:direct",
+      "aggregator": "anthropic",
+      "legacy": "claude-agy"
+    },
+    {
+      "pool": "cloudflare",
+      "cli": "noname:cli:rest",
+      "gateway": "cloudflare",
+      "aggregator": "cloudflare",
+      "legacy": "cloudflare-direct"
+    },
+    {
+      "pool": "noname:pool:api-quota",
+      "cli": "noname:cli:api-sdk",
+      "gateway": "noname:gateway:api-direct",
+      "aggregator": "gemini-api",
+      "legacy": "gemini-api"
+    },
+    {
+      "pool": "colab",
+      "cli": "noname:cli:remote-execution",
+      "gateway": "noname:gateway:remote-platform",
+      "aggregator": "noname:aggregator:remote-platform",
+      "legacy": "colab-remote"
+    },
+    {
+      "pool": "kaggle",
+      "cli": "noname:cli:remote-execution",
+      "gateway": "noname:gateway:remote-platform",
+      "aggregator": "noname:aggregator:remote-platform",
+      "legacy": "kaggle-remote"
+    },
+    {
+      "pool": "openrouter",
+      "cli": "noname:cli:api-sdk",
+      "gateway": "noname:gateway:api-direct",
+      "aggregator": "openrouter",
+      "legacy": "openrouter-direct"
+    },
+    {
+      "pool": "groq",
+      "cli": "noname:cli:api-sdk",
+      "gateway": "noname:gateway:api-direct",
+      "aggregator": "groq",
+      "legacy": "groq-direct"
+    },
+    {
+      "pool": "nvidia",
+      "cli": "noname:cli:api-sdk",
+      "gateway": "noname:gateway:api-direct",
+      "aggregator": "nvidia",
+      "legacy": "nvidia-direct"
+    },
+    {
+      "pool": "kilo",
+      "cli": "noname:cli:api-sdk",
+      "gateway": "noname:gateway:api-direct",
+      "aggregator": "kilo",
+      "legacy": "kilo-direct"
+    },
+    {
+      "pool": "cline",
+      "cli": "noname:cli:api-sdk",
+      "gateway": "noname:gateway:api-direct",
+      "aggregator": "cline",
+      "legacy": "cline-direct"
+    },
+    {
+      "pool": "vercel",
+      "cli": "noname:cli:api-sdk",
+      "gateway": "noname:gateway:api-direct",
+      "aggregator": "vercel",
+      "legacy": "vercel-direct"
+    },
+    {
+      "pool": "huggingface",
+      "cli": "noname:cli:none",
+      "gateway": "noname:gateway:none",
+      "aggregator": "noname:aggregator:none",
+      "legacy": "huggingface"
+    },
+    {
+      "pool": "noname:pool:script-execution",
+      "cli": "noname:cli:script-runtime",
+      "gateway": "noname:gateway:local",
+      "aggregator": "noname:aggregator:none",
+      "legacy": "script"
+    }
+  ]
+}

@@ -17,7 +17,8 @@ export const DEFAULT_DATABASE_PATH = resolve(ROOT_DIR, 'apps/api/data/workspace.
 // loadable for legacy documents and pinned_v1 consumers.
 export const ENV_CONTRACT_V1 = 'workspace-env-name-aliases/v1'
 export const ENV_CONTRACT_V2 = 'workspace-env-name-aliases/v2'
-export const ENV_CONTRACT_SUPPORTED_VERSIONS = Object.freeze([ENV_CONTRACT_V1, ENV_CONTRACT_V2])
+export const ENV_CONTRACT_V3 = 'workspace-env-name-aliases/v3'
+export const ENV_CONTRACT_SUPPORTED_VERSIONS = Object.freeze([ENV_CONTRACT_V1, ENV_CONTRACT_V2, ENV_CONTRACT_V3])
 export const DEFAULT_ENV_CONTRACT_VERSION = 'v2'
 
 export const ENV_CONTRACT = Object.freeze(
@@ -35,6 +36,7 @@ export const ENV_NAME_ALIASES = Object.freeze(ENV_CONTRACT.aliases)
 
 export const ENV_CONTRACT_FILE_V1 = new URL('./env-name-aliases.json', import.meta.url)
 export const ENV_CONTRACT_FILE_V2 = new URL('./env-name-aliases.v2.json', import.meta.url)
+export const ENV_CONTRACT_FILE_V3 = new URL('./env-name-aliases.v3.json', import.meta.url)
 
 /**
  * Pick which contract document governs loading for this process.
@@ -52,7 +54,7 @@ export function resolveEnvContractSource({ env = process.env } = {}) {
   const pin = parseEnvContractVersionPin(env.SWARM_ENV_CONTRACT_VERSION)
   const diagnostics = []
   if (!pin.valid && pin.requested) {
-    diagnostics.push({ type: 'invalid_version_pin', value: pin.requested, allowed: ['v1', 'v2'] })
+    diagnostics.push({ type: 'invalid_version_pin', value: pin.requested, allowed: ['v1', 'v2', 'v3'] })
   }
   if (pin.valid && pin.requested === 'v1') {
     try {
@@ -68,6 +70,15 @@ export function resolveEnvContractSource({ env = process.env } = {}) {
       return Object.freeze({ path: ENV_CONTRACT_FILE_V2, version: 'v2', reason: 'pinned_v2_document', diagnostics })
     } catch {
       diagnostics.push({ type: 'version_unavailable', requested: 'v2', available: 'v2-default' })
+    }
+  }
+  if (pin.valid && pin.requested === 'v3') {
+    // Additive tuple bindings (MM-NAMING-SYSTEM); v2 stays default until v4.
+    try {
+      readFileSync(ENV_CONTRACT_FILE_V3, 'utf8')
+      return Object.freeze({ path: ENV_CONTRACT_FILE_V3, version: 'v3', reason: 'pinned_v3_document', diagnostics })
+    } catch {
+      diagnostics.push({ type: 'version_unavailable', requested: 'v3', available: 'v2-default' })
     }
   }
   return Object.freeze({
@@ -94,6 +105,7 @@ export function parseEnvContractVersion(contract) {
   const version = contract?.schemaVersion
   if (version === ENV_CONTRACT_V1) return 'v1'
   if (version === ENV_CONTRACT_V2) return 'v2'
+  if (version === ENV_CONTRACT_V3) return 'v3'
   return null
 }
 
@@ -112,13 +124,35 @@ function _validateMigrationBlock(migration, issues) {
   }
 }
 
+function _validatePoolBindings(bindings, issues) {
+  if (!Array.isArray(bindings)) {
+    issues.push('pool_bindings_not_array')
+    return
+  }
+  const fields = ['pool', 'cli', 'gateway', 'aggregator', 'legacy']
+  const seenFlat = new Set()
+  const seenLegacy = new Set()
+  bindings.forEach((b, i) => {
+    if (!b || typeof b !== 'object' || fields.some((f) => typeof b[f] !== 'string' || !b[f].trim())) {
+      issues.push(`invalid_pool_binding:${i}`)
+      return
+    }
+    if (fields.slice(0, 4).some((f) => /[|=]/.test(b[f]))) issues.push(`invalid_pool_binding_value:${i}`)
+    const flat = `pool=${b.pool}|cli=${b.cli}|gateway=${b.gateway}|aggregator=${b.aggregator}`
+    if (seenFlat.has(flat)) issues.push(`duplicate_pool_binding:${flat}`)
+    seenFlat.add(flat)
+    if (seenLegacy.has(b.legacy)) issues.push(`duplicate_legacy_binding:${b.legacy}`)
+    seenLegacy.add(b.legacy)
+  })
+}
+
 export function validateEnvContract(contract) {
   const issues = []
   const envName = /^[A-Za-z_][A-Za-z0-9_]*$/
   const version = parseEnvContractVersion(contract)
   if (!version) issues.push('schema_version')
-  if (version === 'v2') {
-    // v2 documents must declare their migration state; v1 documents keep the
+  if (version === 'v2' || version === 'v3') {
+    // v2+ documents must declare their migration state; v1 documents keep the
     // pre-migration shape where the block is absent.
     _validateMigrationBlock(contract.migration, issues)
     // Optional poolAliases group: canonical pool -> [legacy pool names].
@@ -140,6 +174,7 @@ export function validateEnvContract(contract) {
         }
       }
     }
+    if (version === 'v3') _validatePoolBindings(contract.poolBindings, issues)
   }
   const ownedNames = new Map()
   for (const [canonical, aliases] of Object.entries(contract?.aliases || {})) {
@@ -219,6 +254,7 @@ function parseEnvContractVersionPin(raw) {
   if (!requested) return { requested: null, valid: true }
   if (requested === '1' || requested === 'v1') return { requested: 'v1', valid: true }
   if (requested === '2' || requested === 'v2') return { requested: 'v2', valid: true }
+  if (requested === '3' || requested === 'v3') return { requested: 'v3', valid: true }
   return { requested: raw, valid: false }
 }
 
@@ -232,7 +268,7 @@ export function selectEnvContractVersion({ contract = ENV_CONTRACT, env = proces
   const available = parseEnvContractVersion(contract)
   const pin = parseEnvContractVersionPin(env.SWARM_ENV_CONTRACT_VERSION)
   const diagnostics = []
-  if (!pin.valid) diagnostics.push({ type: 'invalid_version_pin', value: pin.requested, allowed: ['v1', 'v2'] })
+  if (!pin.valid) diagnostics.push({ type: 'invalid_version_pin', value: pin.requested, allowed: ['v1', 'v2', 'v3'] })
   let active
   if (pin.valid && pin.requested) {
     active = pin.requested
