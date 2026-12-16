@@ -1,7 +1,8 @@
 # Workspace `.env` loader contract
 
 The canonical variable names and declared legacy aliases live in
-[`scripts/env-name-aliases.json`](../../scripts/env-name-aliases.json). Update
+[`scripts/env-name-aliases.v4.json`](../../scripts/env-name-aliases.v4.json)
+(the active default; v1–v3 remain loadable by pin). Update
 that file when a name is renamed; loaders must not invent local aliases.
 The same file declares loader profiles: root directory, default filename,
 selector variable, key group, and source precedence. This is where path and

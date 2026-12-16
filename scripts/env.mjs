@@ -98,7 +98,7 @@ export function resolveEnvContractSource({ env = process.env } = {}) {
   })
 }
 
-/** Load the contract document that governs this process (v1 or v2). */
+/** Load the contract document that governs this process (v1–v4, default v4). */
 export function loadActiveEnvContract({ env = process.env } = {}) {
   const source = resolveEnvContractSource({ env })
   const loaded = loadEnvContract(source.path, { env })
@@ -299,8 +299,8 @@ export function selectEnvContractVersion({ contract = ENV_CONTRACT, env = proces
       diagnostics.push({ type: 'version_unavailable', requested: pin.requested, available })
     }
   } else {
-    // v1 governs until reconciliation completes; v2 documents still load for
-    // migrated workflows via loadEnvContract.
+    // v4 governs (default); older documents still load for pinned workflows
+    // via loadEnvContract.
     active = DEFAULT_ENV_CONTRACT_VERSION
   }
   return Object.freeze({ active, available, pinned: Boolean(pin.valid && pin.requested), diagnostics })
@@ -568,7 +568,7 @@ export function resolveDefaultProject(env = process.env) {
  *
  * State-root, layout, migration-authority and dispatch-state variables resolve
  * through here so entrypoints agree on one canonical spelling, one legacy
- * alias table (from env-name-aliases.json), and one diagnostics shape. Never
+ * alias table (from the active env-name-aliases contract), and one diagnostics shape. Never
  * read SWARM_STATE_* / SWARM_MIGRATION_* variables directly in entrypoints:
  * add a field here and consume it, so a correction lands in exactly one place.
  */

@@ -55,8 +55,15 @@ function listJson(dir) {
   }
 }
 
+const CONTRACT_PIN_FILES = Object.freeze({
+  v1: 'env-name-aliases.json', v2: 'env-name-aliases.v2.json',
+  v3: 'env-name-aliases.v3.json', v4: 'env-name-aliases.v4.json'
+})
+
 export function loadPoolContract(env, resolved) {
-  const contractFile = env.SWARM_ENV_CONTRACT_FILE || join(resolved.MPW_DIR, 'scripts', 'env-name-aliases.v4.json')
+  const pin = String(env.SWARM_ENV_CONTRACT_VERSION || '').trim().toLowerCase().replace(/^v/, '')
+  const contractFile = env.SWARM_ENV_CONTRACT_FILE
+    || join(resolved.MPW_DIR, 'scripts', CONTRACT_PIN_FILES[`v${pin}`] || 'env-name-aliases.v4.json')
   const doc = readJson(contractFile)
   const aliasMap = new Map()
   const canonicalPools = []
