@@ -1,5 +1,5 @@
-# DRAFT ONLY — DO NOT INSTALL OR ACTIVATE WITHOUT SEPARATE E3-ACTIVATE AUTHORIZATION
-# Target path when authorized: ~/.config/systemd/user/swarm-health-summary.service
+# Installed at ~/.config/systemd/user/swarm-health-summary.service (verified 2026-12-16).
+# Canonical repo copy; the live unit is authoritative at runtime.
 #
 # Opt-in daily read-only health summary delivery service.
 # - Independent of 15-minute swarm-overnight.timer idle-tick suppression.
