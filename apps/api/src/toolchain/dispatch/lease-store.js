@@ -3,6 +3,7 @@ import { createHash, randomUUID as nodeRandomUUID } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { parseIsoStrict } from './portability.js'
+import { normalizeCompositeKey } from './composite-key.js'
 
 export const DEFAULT_GRACE_MS = 30 * 1000
 export const DEFAULT_RUN_RETENTION_MS = 24 * 60 * 60 * 1000
@@ -272,7 +273,9 @@ export function createLeaseStore({
     }
   }
 
-  const acquireLease = ({ compositeKey, holder, ttlMs }) => acquireFile('lease', compositeKey, { holder, ttlMs, reentry: true })
+  // Normalize at the store boundary: legacy `cli:session` and labeled
+  // `cli=..|session=..` spellings of one session lease one file (MM-NAMING-SYSTEM).
+  const acquireLease = ({ compositeKey, holder, ttlMs }) => acquireFile('lease', normalizeCompositeKey(compositeKey), { holder, ttlMs, reentry: true })
 
   /**
    * Single-flight run record. On EEXIST the existing record decides (Hermes REVISE fix 1):

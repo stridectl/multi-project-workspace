@@ -46,7 +46,7 @@ export function caseToWorkItem(caseRow) {
     unblocksCount: 0,
     replanCount: 0,
     costTier: 'daily',
-    pinned: { compositeKey: `case:${caseRow.case_id}` },
+    pinned: { entityKind: 'case', entityId: String(caseRow.case_id) },
     _caseBoost: boost
   }
 }
@@ -66,7 +66,7 @@ export function taskToWorkItem(taskRow) {
     unblocksCount: 0,
     replanCount: Number(taskRow.replan_count || 0) || 0,
     costTier: 'daily',
-    pinned: { compositeKey: `task:${taskRow.id}` }
+    pinned: { entityKind: 'task', entityId: String(taskRow.id) }
   }
 }
 
@@ -97,9 +97,9 @@ export function projectSchedule({ tasks = [], cases = [], poolBudgets = {}, last
   // Bottlenecked items cannot be admitted next — demote below the actionable set
   // while keeping their order among themselves (rankTasks is the base ordering).
   const ranked = rankTasks(annotated.map(({ bottleneck, ...rest }) => ({ ...rest, blocker: rest.blocker || bottleneck })), { lastUsedByPool })
-  const byId = new Map(annotated.map((i) => [i.pinned.compositeKey, i]))
+  const byId = new Map(annotated.map((i) => [`${i.pinned.entityKind}:${i.pinned.entityId}`, i]))
   const plan = ranked.map((item, idx) => {
-    const full = byId.get(item.pinned.compositeKey) || item
+    const full = byId.get(`${item.pinned.entityKind}:${item.pinned.entityId}`) || item
     return {
       rank: idx + 1,
       kind: full.kind,

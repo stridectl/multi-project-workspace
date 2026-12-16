@@ -20,7 +20,11 @@ function nowIso() {
 }
 
 function jobPath(dir, jobId) {
-  return join(String(dir), `${jobId}.json`)
+  const id = String(jobId)
+  if (!/^[A-Za-z0-9._-]+$/.test(id) || id === '.' || id === '..') {
+    throw new Error(`invalid_job_id:${id}`)
+  }
+  return join(String(dir), `${id}.json`)
 }
 
 /** Read every job in the registry, deterministically ordered by jobId. */

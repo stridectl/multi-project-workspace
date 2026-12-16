@@ -45,7 +45,7 @@ describe('swarm-schedule: work-item conversion', () => {
       unblocksCount: 0,
       replanCount: 0,
       costTier: 'daily',
-      pinned: { compositeKey: 'task:12' }
+      pinned: { entityKind: 'task', entityId: '12' }
     })
     assert.equal(taskToWorkItem({ id: 1, priority: 'HIGH' }).priority, 'P1')
     assert.equal(taskToWorkItem({ id: 2, priority: 'Medium' }).priority, 'P2')
@@ -70,7 +70,7 @@ describe('swarm-schedule: work-item conversion', () => {
     const ready = caseToWorkItem({ case_id: 'C-1', title: 'Ship it', status: 'decision_ready' })
     assert.equal(ready.priority, 'P1')
     assert.equal(ready._caseBoost, 45)
-    assert.equal(ready.pinned.compositeKey, 'case:C-1')
+    assert.deepEqual(ready.pinned, { entityKind: 'case', entityId: 'C-1' })
     assert.equal(ready.costTier, 'daily')
 
     const discussing = caseToWorkItem({ case_id: 'C-2', status: 'discussing' })
