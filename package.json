@@ -19,7 +19,7 @@
     "verify:contract": "node scripts/workspace-verify.mjs contract",
     "verify:readiness": "node scripts/workspace-verify.mjs readiness",
     "verify:subtree": "node scripts/workspace-subtree.mjs",
-    "test:workspace-federation": "node tests/workspace-federation/workspace-federation.test.mjs && node --test tests/workspace-federation/f4-phase-e1.test.mjs",
+    "test:workspace-federation": "node tests/workspace-federation/workspace-federation.test.mjs && node --test tests/workspace-federation/f4-phase-e1.test.mjs && node --test tests/workspace-federation/swarm-state-context.test.mjs",
     "test:f4-phase-e1": "node --test tests/workspace-federation/f4-phase-e1.test.mjs",
     "swarm:health-summary": "node scripts/swarm-health-summary.mjs",
     "test:remote-control": "node --test tests/remote-control/remote-control.test.mjs",

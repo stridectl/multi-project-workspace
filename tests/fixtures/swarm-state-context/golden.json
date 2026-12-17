@@ -1,0 +1,64 @@
+{
+  "schema": "swarm-state-context-golden/v1",
+  "cases": {
+    "implicit_no_marker_diagnostic": {
+      "layout": "legacy",
+      "generation": 1,
+      "source": "ambiguous",
+      "authority": "none",
+      "diagnostics": [
+        "state_layout_ambiguous",
+        "state_generation_inferred_from_layout",
+        "state_authority_missing"
+      ],
+      "canProceed": true
+    },
+    "explicit_canonical_unverified": {
+      "layout": "canonical",
+      "generation": 2,
+      "source": "cli",
+      "authority": "candidate",
+      "diagnostics": [
+        "state_authority_missing"
+      ],
+      "canProceed": true
+    },
+    "v1_marker_identified": {
+      "layout": "legacy",
+      "generation": 1,
+      "source": "env",
+      "authority": "identified",
+      "diagnostics": [],
+      "canProceed": true
+    },
+    "v1_cannot_authorize_generation2": {
+      "layout": "canonical",
+      "generation": 2,
+      "source": "cli",
+      "authority": "none",
+      "diagnostics": [
+        "state_v1_cannot_authorize_generation2"
+      ],
+      "canProceed": false
+    },
+    "v2_invalid_parent_no_v1_fallback": {
+      "layout": "canonical",
+      "generation": 2,
+      "source": "env",
+      "authority": "none",
+      "diagnostics": [
+        "state_v2_parent_authority_invalid",
+        "state_authority_ambiguous"
+      ],
+      "canProceed": true
+    },
+    "canonical_generation2_verified": {
+      "layout": "canonical",
+      "generation": 2,
+      "source": "env",
+      "authority": "verified",
+      "diagnostics": [],
+      "canProceed": true
+    }
+  }
+}
