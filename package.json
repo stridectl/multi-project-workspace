@@ -11,7 +11,7 @@
     "dev:api": "npm run dev --workspace apps/api",
     "dev:python": "node scripts/run-python.mjs apps/python/src/server.py",
     "build": "npm run build --workspace apps/web",
-    "test": "npm test --workspace apps/web && npm test --workspace apps/api && npm run test:python && npm run test:workspace-federation && node --test tests/remote-control/remote-control.test.mjs",
+    "test": "npm test --workspace apps/web && npm test --workspace apps/api && npm run test:python && npm run test:workspace-federation && node --test tests/remote-control/remote-control.test.mjs && node --test tests/self-check-routing.test.mjs",
     "test:python": "node scripts/run-python.mjs --offline-tests -m unittest discover -s apps/python/tests",
     "lint": "npm run lint --workspace apps/web && eslint apps/api/src scripts",
     "start:api": "npm run start --workspace apps/api",

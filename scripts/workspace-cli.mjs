@@ -18,6 +18,7 @@ import {
 import { connect } from 'node:net'
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { loadWorkspaceEnv, resolveDatabasePath, ROOT_DIR } from './env.mjs'
+import { createSelfCheckPlan, resolveSelfCheckStep } from './self-check-routing.mjs'
 
 const SCRIPT_PATH = join(ROOT_DIR, 'scripts', 'workspace-cli.mjs')
 const ENV_FILE = join(ROOT_DIR, '.env')
@@ -1078,36 +1079,15 @@ async function dispatch(argv) {
       // The database is gitignored, so a fresh clone has no tracking rows.
       // Scan first so the checks below verify a healthy baseline instead of
       // failing every file as untracked.
-      const doctorArgs = ['--strict']
-      if (process.env.CI || rest.includes('--offline')) {
-        doctorArgs.push('--offline')
-      }
-      const steps = [
-        ['lint'],
-        ['test'],
-        ['build'],
-        ['files', 'scan'],
-        ['folders', 'scan'],
-        ['git-context', 'scan'],
-        ['tools', 'scan'],
-        ['environment', 'scan'],
-        ['files', 'check'],
-        ['folders', 'check'],
-        ['git-context', 'check'],
-        ['tools', 'check'],
-        ['environment', 'check'],
-        ['ai-doctor.mjs', ...doctorArgs],
-        ['check-systemd-units.mjs']
-      ]
+      const offline = Boolean(process.env.CI || rest.includes('--offline'))
+      const steps = createSelfCheckPlan()
       for (const step of steps) {
         try {
-          if (step[0] === 'ai-doctor.mjs' || step[0] === 'check-systemd-units.mjs') {
-            const code = await runNodeScript('ai-doctor.mjs', step.slice(1))
-            if (code !== 0) statusCode = 1
-          } else {
-            const code = await dispatch(step)
-            if (code !== 0) statusCode = 1
-          }
+          const resolved = resolveSelfCheckStep(step, { offline })
+          const code = resolved.script
+            ? await runNodeScript(resolved.script, resolved.args)
+            : await dispatch(resolved.args)
+          if (code !== 0) statusCode = 1
         } catch (cause) {
           reportFailure(cause)
           statusCode = 1
