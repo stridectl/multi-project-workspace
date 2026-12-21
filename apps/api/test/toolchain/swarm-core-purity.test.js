@@ -8,10 +8,11 @@ const ROOT = resolve(fileURLToPath(new URL('../../../..', import.meta.url)))
 const BARREL = join(ROOT, 'apps', 'api', 'src', 'toolchain', 'dispatch', 'core', 'index.js')
 
 const EXPECTED_EXPORTS = [
-  'ACTIVE_STATES', 'CONTRACTS', 'DISCOVERY_ORIGINS', 'DISCOVERY_STATES', 'LEASE_SCHEMA',
+  'ACTION_CLASSES', 'ACTIVE_STATES', 'AUTHORITY_SCHEMA', 'CONTRACTS', 'DISCOVERY_ORIGINS', 'DISCOVERY_STATES', 'LEASE_SCHEMA',
   'NON_AUTHORITY_STAMP', 'PERMISSION_CLASSES', 'RESTING_STATES', 'TERMINAL_STATES',
   'VERIFICATION_VERDICTS', 'VERIFIER_KINDS', 'WORK_KINDS', 'WORK_STORES',
-  'canonicalContentHash', 'contractFingerprint', 'deriveIdempotencyKey', 'evaluateInFlight',
+  'canonicalContentHash', 'contractFingerprint', 'deriveIdempotencyKey', 'evaluateAuthorizationDecision', 'evaluateInFlight',
+  'filterActiveSupervisorSessions',
   'isActive', 'isReconcilable', 'isResting', 'isTerminal',
   'normalizeDiscoveryEvidence', 'normalizeExecutionRequest', 'normalizeExecutionResult',
   'normalizePlanEnvelope', 'normalizePlannerExecutionRequest', 'normalizeReviewVerdict',

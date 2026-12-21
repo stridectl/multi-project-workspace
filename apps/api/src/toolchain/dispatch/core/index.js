@@ -10,6 +10,12 @@
  */
 export { deriveIdempotencyKey, evaluateInFlight } from '../idempotency.js'
 export {
+  ACTION_CLASSES,
+  AUTHORITY_SCHEMA,
+  evaluateAuthorizationDecision,
+  filterActiveSupervisorSessions
+} from '../auth-authority-core.js'
+export {
   DISCOVERY_STATES,
   DISCOVERY_ORIGINS,
   PERMISSION_CLASSES,

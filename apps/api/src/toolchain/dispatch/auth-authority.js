@@ -15,11 +15,19 @@
 import { existsSync, readFileSync as fsReadFileSync } from 'node:fs'
 import { protectedWriteFile } from './mutation-guard.js'
 import { statePaths } from '../../../../../scripts/swarm-state-paths.mjs'
+import {
+  ACTION_CLASSES,
+  AUTHORITY_SCHEMA,
+  evaluateAuthorizationDecision,
+  filterActiveSupervisorSessions
+} from './auth-authority-core.js'
 
-export const AUTHORITY_SCHEMA = 'auth-authority/v1'
-
-export const ACTION_CLASSES = Object.freeze(['read', 'register', 'mutate', 'publish', 'admin'])
-const CLASS_RANK = Object.freeze({ read: 0, register: 1, mutate: 2, publish: 3, admin: 4 })
+export {
+  ACTION_CLASSES,
+  AUTHORITY_SCHEMA,
+  evaluateAuthorizationDecision,
+  filterActiveSupervisorSessions
+} from './auth-authority-core.js'
 
 /** Resolve the canonical authority state path under the state root. */
 export function authorityStatePath(env = process.env) {
@@ -106,42 +114,8 @@ export function evaluateAuthorization({
   const loaded = loadAuthorityState({ authorityPath, env, readFileImpl })
   if (!loaded.ok) return { authorized: false, reason: loaded.reason, subjectId: subjectId || null }
 
-  const subject = String(subjectId || '').trim()
-  if (!subject) return { authorized: false, reason: 'subject_required', subjectId: null }
-
-  // The operator is the root of trust: full authority, no expiry.
-  if (subject === loaded.authority.operator.id) {
-    return { authorized: true, reason: 'operator_identity', subjectId: subject, actionClass }
-  }
-
-  const requested = CLASS_RANK[actionClass] ?? -1
-  if (requested < 0) return { authorized: false, reason: `invalid_action_class:${actionClass}`, subjectId: subject }
-
-  const delegations = Array.isArray(loaded.authority.delegations) ? loaded.authority.delegations : []
-  const match = delegations.find((d) => d.subjectId === subject)
-  if (!match) return { authorized: false, reason: 'no_delegation', subjectId: subject, actionClass }
-
-  const granted = CLASS_RANK[match.actionClass] ?? -1
-  if (granted < requested) {
-    return { authorized: false, reason: `action_class_insufficient:${match.actionClass}`, subjectId: subject, actionClass }
-  }
-
-  if (resource && match.resourceScope !== '*') {
-    const scope = String(match.resourceScope || '')
-    if (!resource.startsWith(scope)) {
-      return { authorized: false, reason: 'resource_scope_mismatch', subjectId: subject, actionClass, resource }
-    }
-  }
-
-  if (match.expiresAt) {
-    const exp = Date.parse(match.expiresAt)
-    const at = now instanceof Date ? now.getTime() : Date.parse(now)
-    if (!Number.isFinite(exp) || at >= exp) {
-      return { authorized: false, reason: 'delegation_expired', subjectId: subject, actionClass, expiresAt: match.expiresAt }
-    }
-  }
-
-  return { authorized: true, reason: 'delegation_active', subjectId: subject, actionClass }
+  const at = now instanceof Date ? now.getTime() : Date.parse(now)
+  return evaluateAuthorizationDecision({ authority: loaded.authority, subjectId, actionClass, resource, nowMs: at })
 }
 
 /**
@@ -205,9 +179,8 @@ export function issueSupervisorSession({
 export function activeSupervisorSessions({ now = new Date(), env = process.env, sessionsPath = null, readFileImpl = fsReadFileSync } = {}) {
   const loaded = loadSessions({ sessionsPath, env, readFileImpl })
   if (!loaded.ok) return { ok: false, reason: loaded.reason, active: [] }
-  const at = now instanceof Date ? now.getTime() : Date.parse(now)
-  const active = (loaded.doc.sessions || []).filter((s) => Date.parse(s.expiresAt) > at)
-  return { ok: true, active, expiredCount: (loaded.doc.sessions || []).length - active.length }
+  const { active, expiredCount } = filterActiveSupervisorSessions(loaded.doc.sessions, now)
+  return { ok: true, active, expiredCount }
 }
 
 /**

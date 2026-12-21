@@ -8,7 +8,9 @@ import {
   WORK_STORES,
   canonicalContentHash,
   deriveIdempotencyKey,
+  evaluateAuthorizationDecision,
   evaluateInFlight,
+  filterActiveSupervisorSessions,
   isActive,
   isReconcilable,
   isResting,
@@ -83,4 +85,47 @@ test('work reference normalization is exact and fail-closed', () => {
   })
   assert.throws(() => normalizeWorkReference({ kind: 'task', id: '105', sourceStore: WORK_STORES.case }), TypeError)
   assert.throws(() => normalizeWorkReference({ kind: 'nope', id: '1' }), TypeError)
+})
+
+const AUTHORITY = {
+  operator: { id: 'operator-1' },
+  delegations: [
+    { subjectId: 'worker', actionClass: 'mutate', resourceScope: 'server/', expiresAt: '2026-12-22T00:00:00.000Z' },
+    { subjectId: 'expired', actionClass: 'admin', resourceScope: '*', expiresAt: '2026-12-20T00:00:00.000Z' },
+    { subjectId: 'reader', actionClass: 'read', resourceScope: '*', expiresAt: null }
+  ]
+}
+const verdict = (overrides) => evaluateAuthorizationDecision({ authority: AUTHORITY, nowMs: NOW, ...overrides })
+
+test('authorization: operator is root of trust', () => {
+  assert.equal(verdict({ subjectId: 'operator-1', actionClass: 'admin' }).reason, 'operator_identity')
+})
+
+test('authorization: subject is required', () => {
+  assert.equal(verdict({ subjectId: '' }).reason, 'subject_required')
+})
+
+test('authorization: action class ranking and scope', () => {
+  assert.equal(verdict({ subjectId: 'worker', actionClass: 'read', resource: 'server/x.js' }).authorized, true)
+  assert.equal(verdict({ subjectId: 'worker', actionClass: 'admin' }).reason, 'action_class_insufficient:mutate')
+  assert.equal(verdict({ subjectId: 'worker', actionClass: 'mutate', resource: 'apps/x.js' }).reason, 'resource_scope_mismatch')
+  assert.equal(verdict({ subjectId: 'worker', actionClass: 'warp' }).reason, 'invalid_action_class:warp')
+})
+
+test('authorization: expiry is mechanical', () => {
+  assert.equal(verdict({ subjectId: 'expired', actionClass: 'read' }).reason, 'delegation_expired')
+  assert.equal(verdict({ subjectId: 'reader', actionClass: 'read' }).authorized, true)
+})
+
+test('authorization: unknown subject has no delegation', () => {
+  assert.equal(verdict({ subjectId: 'ghost' }).reason, 'no_delegation')
+})
+
+test('authorization: supervisor sessions split at now', () => {
+  const result = filterActiveSupervisorSessions([
+    { expiresAt: '2026-12-21T01:00:00.000Z' },
+    { expiresAt: '2026-12-20T00:00:00.000Z' }
+  ], NOW)
+  assert.equal(result.active.length, 1)
+  assert.equal(result.expiredCount, 1)
 })
