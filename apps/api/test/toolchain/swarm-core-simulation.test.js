@@ -7,6 +7,7 @@ import {
   TERMINAL_STATES,
   WORK_STORES,
   buildQueueDescriptor,
+  buildSegmentSchedule,
   canBootstrapProviderHealth,
   canonicalContentHash,
   classifyReadinessDeferral,
@@ -24,6 +25,10 @@ import {
   normalizePriority,
   normalizeWorkReference,
   parseAgyUsage,
+  PERFORMANCE_PRIOR_SCORE,
+  ROUND_DURATION_MS,
+  SEGMENT_COUNT,
+  scorePoolPerformance,
   validateProjectSlug
 } from '../../src/toolchain/dispatch/core/index.js'
 
@@ -299,4 +304,64 @@ test('readiness: verdict replay with a fixed clock', () => {
   assert.equal(blocked.verdict, 'BLOCKED')
   assert.equal(blocked.dispatchEligible, false)
   assert.equal(blocked.checks.find((c) => c.id === 'kill_switch').state, 'BLOCKED')
+})
+
+const SEG_NOW = Date.parse('2026-12-21T00:00:00.000Z')
+const SEG_START = '2026-12-21T00:00:00.000Z'
+
+test('segment scheduler: empty-event scoring is the neutral prior', () => {
+  const perf = scorePoolPerformance('p1', [], { nowMs: SEG_NOW })
+  assert.ok(Math.abs(perf.score - 0.5) < 1e-9, String(perf.score))
+  assert.equal(perf.scorePct, 50)
+  assert.equal(perf.confidence, 0)
+  for (const window of Object.values(perf.windows)) {
+    assert.equal(window.samples, 0)
+    assert.equal(window.score, PERFORMANCE_PRIOR_SCORE)
+  }
+})
+
+test('segment scheduler: perfect events score deterministically', () => {
+  const events = [1, 2].map(() => ({ quotaPool: 'p1', status: 'ok', activeMs: 0, atMs: SEG_NOW }))
+  const perf = scorePoolPerformance('p1', events, { nowMs: SEG_NOW })
+  assert.ok(Math.abs(perf.score - 0.75) < 1e-9, String(perf.score))
+  assert.equal(perf.scorePct, 75)
+  assert.equal(perf.confidence, 0.5)
+  assert.equal(perf.windows.fiveHour.successRate, 1)
+})
+
+test('segment scheduler: pools ranked and rotated across rounds', () => {
+  const base = {
+    pools: [{ pool: 'p1' }, { pool: 'p2' }],
+    nowMs: SEG_NOW,
+    roundStartAt: SEG_START
+  }
+  const round1 = buildSegmentSchedule({ ...base, roundNumber: 1 })
+  assert.equal(round1.segments.length, SEGMENT_COUNT)
+  assert.equal(round1.eligiblePoolCount, 2)
+  assert.deepEqual(round1.segments.flatMap((s) => s.pools.map((p) => p.pool)).sort(), ['p1', 'p2'])
+  assert.equal(round1.segments[0].pools[0].pool, 'p1')
+  assert.equal(round1.segments[2].pools[0].pool, 'p2')
+  assert.equal(round1.reserve.endAt, new Date(SEG_NOW + ROUND_DURATION_MS).toISOString())
+
+  const round2 = buildSegmentSchedule({ ...base, roundNumber: 2 })
+  assert.equal(round2.segments[1].pools[0].pool, 'p2')
+  assert.equal(round2.segments[3].pools[0].pool, 'p1')
+})
+
+test('segment scheduler: unavailable pools are reported, never scheduled', () => {
+  const schedule = buildSegmentSchedule({
+    pools: [{ pool: 'p1', disabled: true }, { pool: 'p2', cooldownUntil: '2026-12-21T01:00:00.000Z' }],
+    nowMs: SEG_NOW,
+    roundStartAt: SEG_START
+  })
+  assert.equal(schedule.eligiblePoolCount, 0)
+  assert.deepEqual(
+    schedule.unavailable.map((x) => [x.pool, x.reason]),
+    [['p1', 'disabled'], ['p2', 'cooldown_active']]
+  )
+  assert.equal(schedule.segments.flatMap((s) => s.pools).length, 0)
+})
+
+test('segment scheduler: invalid round start fails closed', () => {
+  assert.throws(() => buildSegmentSchedule({ pools: [], roundStartAt: 'not-a-date' }), /round_start_invalid/)
 })

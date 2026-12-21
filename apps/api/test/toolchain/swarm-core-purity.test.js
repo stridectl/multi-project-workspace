@@ -17,7 +17,11 @@ const EXPECTED_EXPORTS = [
   'isActive', 'isReconcilable', 'isResting', 'isTerminal',
   'normalizeDiscoveryEvidence', 'normalizeExecutionRequest', 'normalizeExecutionResult', 'normalizeModelIdentity',
   'normalizePlanEnvelope', 'normalizePlannerExecutionRequest', 'normalizePriority',
-  'normalizeReviewVerdict', 'normalizeWorkReference', 'parseAgyUsage', 'validateProjectSlug'
+  'normalizeReviewVerdict', 'normalizeWorkReference', 'parseAgyUsage', 'validateProjectSlug',
+  'LATENCY_TARGET_MS', 'PERFORMANCE_COMPONENT_WEIGHTS', 'PERFORMANCE_PRIOR_SAMPLES',
+  'PERFORMANCE_PRIOR_SCORE', 'PERFORMANCE_WINDOW_WEIGHTS', 'RESERVE_DURATION_MS',
+  'ROUND_DURATION_MS', 'SEGMENT_COUNT', 'SEGMENT_DURATION_MS',
+  'buildSegmentSchedule', 'scorePoolPerformance'
 ]
 
 const FORBIDDEN_SPECIFIERS = new Set([
@@ -99,7 +103,7 @@ const linesOf = (file) => graph.get(join(ROOT, file)).split('\n')
 
 test('core barrel exports exactly the audited pure surface', async () => {
   const mod = await import(pathToFileURL(BARREL).href)
-  assert.deepEqual(Object.keys(mod).sort(), EXPECTED_EXPORTS)
+  assert.deepEqual(Object.keys(mod).sort(), [...EXPECTED_EXPORTS].sort())
 })
 
 test('core graph is repo-contained and stays in dispatch', () => {

@@ -50,6 +50,19 @@ export {
   parseAgyUsage
 } from '../readiness-core.js'
 export {
+  LATENCY_TARGET_MS,
+  PERFORMANCE_COMPONENT_WEIGHTS,
+  PERFORMANCE_PRIOR_SAMPLES,
+  PERFORMANCE_PRIOR_SCORE,
+  PERFORMANCE_WINDOW_WEIGHTS,
+  RESERVE_DURATION_MS,
+  ROUND_DURATION_MS,
+  SEGMENT_COUNT,
+  SEGMENT_DURATION_MS,
+  buildSegmentSchedule,
+  scorePoolPerformance
+} from '../segment-scheduler-core.js'
+export {
   CONTRACTS,
   WORK_KINDS,
   WORK_STORES,
