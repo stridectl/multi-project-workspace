@@ -27,6 +27,7 @@ const EXPECTED_EXPORTS = [
   'AGENT_AGENT_STATES', 'AGENT_MESSAGE_KINDS', 'AGENT_MESSAGE_STATES', 'AGENT_ROLES', 'AGENT_RUN_STATES', 'AGENT_TASK_OP_KINDS',
   'createAdaptiveCpuLimit', 'createModelMetrics',
   'normalizeIntent', 'resolveScript', 'scoreScriptIntent', 'validateScriptInput',
+  'COST_TIER_BONUS', 'PRIORITY_WEIGHTS', 'classifyOutcome', 'pinnedQuotaPoolOf', 'rankTasks', 'scoreTask', 'selectParallelBatch',
   'allowedAgentEdge', 'canonicalJson', 'describeFallback', 'fallbackAllowed', 'fallbackCandidates',
   'isFallbackEligible', 'isTerminalRunState', 'isValidAgentName', 'parseFallbackChain',
   'redactSecrets', 'validateAgentSpec', 'validateEnvelope', 'validateRunInput',

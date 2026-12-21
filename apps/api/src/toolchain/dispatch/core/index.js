@@ -11,6 +11,15 @@
 export { deriveIdempotencyKey, evaluateInFlight } from '../idempotency.js'
 export { createAdaptiveCpuLimit } from '../../../adaptiveCpuLimit.js'
 export { normalizeIntent, resolveScript, scoreScriptIntent, validateScriptInput } from '../../../agentScripts.js'
+export {
+  COST_TIER_BONUS,
+  PRIORITY_WEIGHTS,
+  pinnedQuotaPoolOf,
+  rankTasks,
+  scoreTask,
+  selectParallelBatch
+} from '../task-prioritizer.js'
+export { classifyOutcome } from '../outcome-classifier.js'
 export { createModelMetrics } from '../../../modelMetrics.js'
 export {
   AGENT_AGENT_STATES,

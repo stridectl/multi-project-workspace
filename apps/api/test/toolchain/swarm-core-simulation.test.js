@@ -53,7 +53,12 @@ import {
   normalizeIntent,
   resolveScript,
   scoreScriptIntent,
-  validateScriptInput
+  validateScriptInput,
+  classifyOutcome,
+  pinnedQuotaPoolOf,
+  rankTasks,
+  scoreTask,
+  selectParallelBatch
 } from '../../src/toolchain/dispatch/core/index.js'
 
 const NOW = Date.parse('2026-12-21T00:00:00.000Z')
@@ -654,4 +659,63 @@ test('agent scripts: registration validation is exact', () => {
   assert.match(validateScriptInput({ name: 'd', intent: 'x', command: 'y', input_schema: [] }).error, /input_schema must be a JSON object/)
   assert.match(validateScriptInput({ name: 'd', intent: 'x', command: 'y', timeout_ms: 0 }).error, /Script timeout must be/)
   assert.match(validateScriptInput({ name: 'd', intent: 'x', command: 'y', cost_class: 'gold' }).error, /Script cost class must be/)
+})
+
+test('dispatch: outcome classification is exact', () => {
+  assert.deepEqual(classifyOutcome({ exitCode: 0 }), { outcome: 'succeeded', upstream: null, localTimeout: false })
+  assert.deepEqual(classifyOutcome({ timedOut: true }), { outcome: 'timed_out', upstream: null, localTimeout: true })
+  assert.deepEqual(classifyOutcome({ timedOut: true, stderrTail: '429 rate limit' }), {
+    outcome: 'timed_out', upstream: { kind: 'rate_limited', reason: 'upstream_rate_limited' }, localTimeout: false
+  })
+  assert.deepEqual(classifyOutcome({ exitCode: 1, stderrTail: '503 service unavailable' }), {
+    outcome: 'failed', upstream: { kind: 'unavailable_503', reason: 'upstream_unavailable_503' }, localTimeout: false
+  })
+  assert.deepEqual(classifyOutcome({ exitCode: 1, stderrTail: '504 gateway timeout' }), {
+    outcome: 'failed', upstream: { kind: 'unavailable', retryAfterMs: 120000, reason: 'upstream_timeout_504' }, localTimeout: false
+  })
+  assert.equal(classifyOutcome({ signal: 'SIGTERM' }).outcome, 'failed')
+})
+
+test('dispatch: task scoring and ranking', () => {
+  assert.equal(scoreTask({ priority: 'P0' }), 110)
+  assert.equal(scoreTask({}), 50)
+  assert.equal(
+    scoreTask({ priority: 'urgent', costTier: 'local', blocker: true, unblocksCount: 2, replanCount: 1 }),
+    155
+  )
+  assert.equal(pinnedQuotaPoolOf({ pinned: { quotaPool: ' p ' } }), 'p')
+  assert.equal(pinnedQuotaPoolOf({ quotaPool: 'q' }), 'q')
+  assert.equal(pinnedQuotaPoolOf({}), null)
+
+  const ranked = rankTasks(
+    [{ taskId: 'x', quotaPool: 'p1', priority: 'P2' }, { taskId: 'y', quotaPool: 'p2', priority: 'P2' }],
+    { lastUsedByPool: { p1: 10 } }
+  )
+  assert.deepEqual(ranked.map((t) => t.taskId), ['y', 'x'])
+  const lexical = rankTasks([{ taskId: 'b', priority: 'P2' }, { taskId: 'a', priority: 'P2' }])
+  assert.deepEqual(lexical.map((t) => t.taskId), ['a', 'b'])
+})
+
+test('dispatch: parallel batch respects pools, local CPU, and files', () => {
+  const batch = selectParallelBatch([
+    { taskId: 't1', priority: 'P0', quotaPool: 'p1', costTier: 'daily' },
+    { taskId: 't2', priority: 'P1', quotaPool: 'p1' },
+    { taskId: 't3', priority: 'P1', quotaPool: 'p2', readFiles: ['f'] },
+    { taskId: 't4', priority: 'P2', quotaPool: 'p3', writeFiles: ['f'] },
+    { taskId: 't5', priority: 'P3', quotaPool: 'p4' }
+  ], { maxParallel: 2 })
+  assert.deepEqual(batch.map((t) => t.taskId), ['t1', 't3'])
+
+  const local = selectParallelBatch(
+    [{ taskId: 'l1', costTier: 'local', quotaPool: 'lp1' }, { taskId: 'l2', costTier: 'local', quotaPool: 'lp2' }],
+    { maxParallel: 2, maxLocalCpu: 1 }
+  )
+  assert.deepEqual(local.map((t) => t.taskId), ['l1'])
+
+  const writers = selectParallelBatch([
+    { taskId: 't6', priority: 'P0', quotaPool: 'q1', jobs: [{ type: 'build', status: 'pending' }] },
+    { taskId: 't7', priority: 'P1', quotaPool: 'q2', jobs: [{ type: 'build', status: 'pending' }] },
+    { taskId: 't8', priority: 'P2', quotaPool: 'q3', worktree: 'wt', jobs: [{ type: 'build', status: 'pending' }] }
+  ], { maxParallel: 3 })
+  assert.deepEqual(writers.map((t) => t.taskId), ['t6', 't8'])
 })
