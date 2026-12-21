@@ -62,7 +62,12 @@ import {
   evaluatePoolPacing,
   rankPoolsByPacing,
   evaluateFiveHourCap,
-  WINDOW_DURATION_MS
+  WINDOW_DURATION_MS,
+  CAPABILITY_MANIFEST_OWNER,
+  CAPABILITY_MANIFEST_SCHEMA,
+  CLI_COMMAND_SPECS,
+  CLI_VERIFIED_AT,
+  buildCapabilityManifest
 } from '../../src/toolchain/dispatch/core/index.js'
 
 const NOW = Date.parse('2026-12-21T00:00:00.000Z')
@@ -759,4 +764,27 @@ test('burn-rate pacing: five-hour cap admission', () => {
   assert.equal(atCap.admitted, false)
   assert.equal(atCap.remainingInWindow, 0)
   assert.equal(evaluateFiveHourCap({ quotaPool: 'p', callsInWindow: -5, caps: { p: 2 } }).callsInWindow, 0)
+})
+
+test('cli specs and capability manifest are exact', () => {
+  assert.equal(CLI_VERIFIED_AT, '2026-11-20')
+  assert.equal(Object.isFrozen(CLI_COMMAND_SPECS), true)
+  assert.ok(CLI_COMMAND_SPECS.opencode.requiredFlags.includes('--model'))
+
+  const manifest = buildCapabilityManifest()
+  assert.equal(manifest.schemaVersion, CAPABILITY_MANIFEST_SCHEMA)
+  assert.equal(manifest.owner, CAPABILITY_MANIFEST_OWNER)
+  assert.equal(manifest.verifiedAt, CLI_VERIFIED_AT)
+  assert.deepEqual(manifest.burnOrder, [
+    'localResourceGated', 'dailyOrRollingRateLimited', 'monthlyPool', 'weeklyPools', 'remoteGpuPools'
+  ])
+  assert.deepEqual(manifest.fiveHourWindowCaps, {})
+  assert.deepEqual(manifest.cliArtifactBoundary, { mergeNativeArtifacts: false, allowReadOnlyContextReference: true })
+  assert.deepEqual(Object.keys(manifest.clis).sort(), Object.keys(CLI_COMMAND_SPECS).sort())
+  for (const [name, entry] of Object.entries(manifest.clis)) {
+    assert.equal(entry.bin, CLI_COMMAND_SPECS[name].bin)
+    assert.deepEqual(entry.requiredFlags, [...CLI_COMMAND_SPECS[name].requiredFlags])
+    assert.equal(entry.headlessSupported, true)
+    assert.equal(entry.mergeNativeArtifacts, false)
+  }
 })

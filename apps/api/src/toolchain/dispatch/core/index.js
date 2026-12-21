@@ -11,6 +11,12 @@
 export { deriveIdempotencyKey, evaluateInFlight } from '../idempotency.js'
 export { createAdaptiveCpuLimit } from '../../../adaptiveCpuLimit.js'
 export { normalizeIntent, resolveScript, scoreScriptIntent, validateScriptInput } from '../../../agentScripts.js'
+export { CLI_COMMAND_SPECS, CLI_VERIFIED_AT } from '../cli-command-specs.js'
+export {
+  CAPABILITY_MANIFEST_OWNER,
+  CAPABILITY_MANIFEST_SCHEMA,
+  buildCapabilityManifest
+} from '../capability-manifest.js'
 export {
   COST_TIER_BONUS,
   PRIORITY_WEIGHTS,

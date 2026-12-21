@@ -10,45 +10,10 @@ import { isAbsolute, join } from 'node:path'
  * not wired into dispatch until the separate HCLI-07 integration gate. Authentication/readiness is separate.
  * Resume applies only to `reuse_session` plans; `create_session` lets the CLI mint its own id.
  */
-export const CLI_VERIFIED_AT = '2026-11-20'
 
-export const CLI_COMMAND_SPECS = Object.freeze({
-  agy: {
-    bin: 'agy',
-    helpArgs: ['--help'],
-    requiredFlags: ['--print', '--model', '--conversation']
-  },
-  opencode: {
-    bin: 'opencode',
-    helpArgs: ['run', '--help'],
-    requiredFlags: ['--standalone', '--session', '--model']
-  },
-  cline: {
-    bin: 'cline',
-    helpArgs: ['--help'],
-    requiredFlags: ['--cwd', '--model', '--id', '--json']
-  },
-  vibe: {
-    bin: 'vibe',
-    helpArgs: ['--help'],
-    requiredFlags: ['--workdir', '--prompt', '--resume', '--model', '--output']
-  },
-  hermes: {
-    bin: 'hermes',
-    helpArgs: ['--help'],
-    requiredFlags: ['--oneshot', '--resume', '--provider', '--in']
-  },
-  kilo: {
-    bin: 'kilo',
-    helpArgs: ['run', '--help'],
-    requiredFlags: ['--session', '--model', '--format']
-  },
-  copilot: {
-    bin: 'copilot',
-    helpArgs: ['--help'],
-    requiredFlags: ['-p', '--model', '--resume']
-  }
-})
+import { CLI_COMMAND_SPECS, CLI_VERIFIED_AT } from './cli-command-specs.js';
+
+export { CLI_COMMAND_SPECS, CLI_VERIFIED_AT };
 
 /** Resolve the isolated headless OpenCode binary without consulting Desktop or HTTP services. */
 export function resolveCliBinary(cli, env = process.env) {

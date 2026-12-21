@@ -5,7 +5,7 @@
  * 5-hour window caps, burn-order tiers, and the strict `mergeNativeArtifacts: false`
  * boundary for both `multi-project-workspace` and `curl-ai-bridge`.
  */
-import { CLI_COMMAND_SPECS, CLI_VERIFIED_AT } from './cli-commands.js'
+import { CLI_COMMAND_SPECS, CLI_VERIFIED_AT } from './cli-command-specs.js'
 import { DEFAULT_FIVE_HOUR_CAPS } from './burn-rate-pacer.js'
 
 export const CAPABILITY_MANIFEST_SCHEMA = 'capability-manifest/v1.0'
