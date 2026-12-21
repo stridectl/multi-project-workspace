@@ -58,7 +58,11 @@ import {
   pinnedQuotaPoolOf,
   rankTasks,
   scoreTask,
-  selectParallelBatch
+  selectParallelBatch,
+  evaluatePoolPacing,
+  rankPoolsByPacing,
+  evaluateFiveHourCap,
+  WINDOW_DURATION_MS
 } from '../../src/toolchain/dispatch/core/index.js'
 
 const NOW = Date.parse('2026-12-21T00:00:00.000Z')
@@ -718,4 +722,41 @@ test('dispatch: parallel batch respects pools, local CPU, and files', () => {
     { taskId: 't8', priority: 'P2', quotaPool: 'q3', worktree: 'wt', jobs: [{ type: 'build', status: 'pending' }] }
   ], { maxParallel: 3 })
   assert.deepEqual(writers.map((t) => t.taskId), ['t6', 't8'])
+})
+
+test('burn-rate pacing: cooldown, concurrency, exhaustion, availability', () => {
+  const now = Date.parse('2026-12-21T00:00:00.000Z')
+  assert.deepEqual(evaluatePoolPacing({ quotaPool: 'p', cooldownUntil: '2026-12-21T01:00:00.000Z' }, now), {
+    quotaPool: 'p', cadence: 'rate_limit_only', verdict: 'cooldown', admitted: false,
+    allowedRatePerHour: null, nextEligibleAt: '2026-12-21T01:00:00.000Z', reason: 'endpoint_cooldown_active'
+  })
+  assert.equal(evaluatePoolPacing({ activeConcurrency: 2, maxConcurrency: 2 }, now).verdict, 'throttled')
+  const exhausted = evaluatePoolPacing({ quotaPool: 'p', remainingPct: 0, resetAt: '2026-12-21T02:00:00.000Z' }, now)
+  assert.equal(exhausted.verdict, 'exhausted')
+  assert.equal(exhausted.nextEligibleAt, '2026-12-21T02:00:00.000Z')
+  assert.equal(evaluatePoolPacing({ remainingPct: 0, resetAt: now - 1 }, now).nextEligibleAt, null)
+  assert.equal(evaluatePoolPacing({}, now).verdict, 'rate_limit_only')
+  assert.equal(evaluatePoolPacing({ cadence: '5h' }, now).verdict, 'available')
+})
+
+test('burn-rate pacing: ranking is availability-first and stable', () => {
+  const now = Date.parse('2026-12-21T00:00:00.000Z')
+  const ranked = rankPoolsByPacing([
+    { quotaPool: 'throttled', activeConcurrency: 2, maxConcurrency: 2 },
+    { quotaPool: 'available' },
+    { quotaPool: 'cooldown', cooldownUntil: '2026-12-21T01:00:00.000Z' }
+  ], now)
+  assert.deepEqual(ranked.map((p) => p.quotaPool), ['available', 'throttled', 'cooldown'])
+  assert.equal(WINDOW_DURATION_MS['5h'], 18_000_000)
+})
+
+test('burn-rate pacing: five-hour cap admission', () => {
+  assert.equal(evaluateFiveHourCap({ quotaPool: 'p' }).reason, 'uncapped_in_5h_window')
+  assert.deepEqual(evaluateFiveHourCap({ quotaPool: 'p', callsInWindow: 1, caps: { p: 2 } }), {
+    quotaPool: 'p', cap: 2, callsInWindow: 1, admitted: true, remainingInWindow: 1, reason: 'within_5h_window_cap'
+  })
+  const atCap = evaluateFiveHourCap({ quotaPool: 'p', callsInWindow: 2, caps: { p: 2 } })
+  assert.equal(atCap.admitted, false)
+  assert.equal(atCap.remainingInWindow, 0)
+  assert.equal(evaluateFiveHourCap({ quotaPool: 'p', callsInWindow: -5, caps: { p: 2 } }).callsInWindow, 0)
 })

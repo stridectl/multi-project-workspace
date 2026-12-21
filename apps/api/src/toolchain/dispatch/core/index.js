@@ -20,6 +20,13 @@ export {
   selectParallelBatch
 } from '../task-prioritizer.js'
 export { classifyOutcome } from '../outcome-classifier.js'
+export {
+  DEFAULT_FIVE_HOUR_CAPS,
+  WINDOW_DURATION_MS,
+  evaluateFiveHourCap,
+  evaluatePoolPacing,
+  rankPoolsByPacing
+} from '../burn-rate-pacer.js'
 export { createModelMetrics } from '../../../modelMetrics.js'
 export {
   AGENT_AGENT_STATES,

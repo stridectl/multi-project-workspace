@@ -28,6 +28,7 @@ const EXPECTED_EXPORTS = [
   'createAdaptiveCpuLimit', 'createModelMetrics',
   'normalizeIntent', 'resolveScript', 'scoreScriptIntent', 'validateScriptInput',
   'COST_TIER_BONUS', 'PRIORITY_WEIGHTS', 'classifyOutcome', 'pinnedQuotaPoolOf', 'rankTasks', 'scoreTask', 'selectParallelBatch',
+  'DEFAULT_FIVE_HOUR_CAPS', 'WINDOW_DURATION_MS', 'evaluateFiveHourCap', 'evaluatePoolPacing', 'rankPoolsByPacing',
   'allowedAgentEdge', 'canonicalJson', 'describeFallback', 'fallbackAllowed', 'fallbackCandidates',
   'isFallbackEligible', 'isTerminalRunState', 'isValidAgentName', 'parseFallbackChain',
   'redactSecrets', 'validateAgentSpec', 'validateEnvelope', 'validateRunInput',
