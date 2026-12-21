@@ -69,13 +69,11 @@ class StateContextConformanceTests(unittest.TestCase):
     def test_negative_generation_rejected(self):
         self.assert_rejected(case(generation=-1), "state_context_generation_invalid")
 
-    def test_known_divergence_authority_state_not_enum_checked(self):
-        # curl-ai-bridge / co-cli / agents reject unknown authority states.
-        self.assert_accepted(case(authority={"state": "root"}))
+    def test_authority_state_enum_enforced(self):
+        self.assert_rejected(case(authority={"state": "root"}), "state_context_authority_state_invalid")
 
-    def test_known_divergence_diagnostic_severity_not_checked(self):
-        # curl-ai-bridge / co-cli / agents validate diagnostic severities.
-        self.assert_accepted(case(diagnostics=[{"severity": "fatal"}]))
+    def test_diagnostic_severity_enum_enforced(self):
+        self.assert_rejected(case(diagnostics=[{"severity": "fatal"}]), "state_context_diagnostic_invalid")
 
 
 if __name__ == "__main__":

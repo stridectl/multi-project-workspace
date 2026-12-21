@@ -16,6 +16,8 @@ from typing import Any, Mapping
 DEFAULT_TTL_SECONDS = 60.0
 CACHEABLE_OPERATIONS = frozenset({"diagnostic", "read-state"})
 OPERATIONS = frozenset({"diagnostic", "read-state", "read-sensitive", "mutate"})
+AUTHORITY_STATES = frozenset({"none", "candidate", "identified", "verified"})
+SEVERITIES = frozenset({"info", "warning", "error"})
 REQUIRED_FIELDS = (
     "schemaVersion",
     "operation",
@@ -131,8 +133,14 @@ def _validate(payload: Any) -> Mapping[str, Any]:
     for field in ("paths", "authority", "provenance", "legacy"):
         if not isinstance(payload[field], dict):
             raise StateContextError("state_context_payload_invalid", field)
+    authority = payload["authority"]
+    if authority.get("state") not in AUTHORITY_STATES:
+        raise StateContextError("state_context_authority_state_invalid", str(authority.get("state")))
     if not isinstance(payload["diagnostics"], list):
         raise StateContextError("state_context_payload_invalid", "diagnostics")
+    for index, item in enumerate(payload["diagnostics"]):
+        if not isinstance(item, dict) or item.get("severity") not in SEVERITIES:
+            raise StateContextError("state_context_diagnostic_invalid", str(index))
     return payload
 
 
