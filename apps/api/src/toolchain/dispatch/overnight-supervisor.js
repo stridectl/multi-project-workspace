@@ -33,6 +33,16 @@ export const TICK_FAILURE_STATUSES = new Set([
 /** Narrower set that fails the overnight run report: deferred_* ticks are
  *  lesson-worthy but do not fail the run (dry-run exits stay clean). */
 export const RUN_FAILED_TICK_STATUSES = new Set(['failed', 'parked', 'discovery_failed'])
+
+/** Return true when a child queue-run exit represents a structured pool-level deferral
+ *  (missing/stale pool evidence) that should rotate to another pool instead of counting
+ *  toward the consecutive-failure circuit breaker. */
+export function isPoolDeferredTick(childJson, exitCode) {
+  return exitCode === 6
+    || childJson?.tick === 'pool_deferred'
+    || childJson?.status === 'pool_deferred'
+    || childJson?.reason === 'pool_deferred'
+}
 const SELF_IMPROVEMENT_FAILURE_STATUSES = TICK_FAILURE_STATUSES
 
 /** Append idempotent, evidence-bearing lessons for unattended run failures. */

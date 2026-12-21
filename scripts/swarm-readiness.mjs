@@ -18,6 +18,83 @@ const parseJson = p => { try { return JSON.parse(readFileSync(p, 'utf8')) } catc
 const time = v => { const n = Date.parse(v || ''); return Number.isFinite(n) ? n : null }
 const commandExists = name => spawnSync('which', [name], { encoding: 'utf8' }).status === 0
 
+/**
+ * Normalize session-registry model display labels (e.g. "Gemini 4 Neon (Low)")
+ * to canonical lowercase hyphenated slugs (e.g. "gemini-4-neon-low").
+ * Preserves provider prefixes separated by `/`.
+ */
+export function normalizeModelIdentity(value) {
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim()
+  if (!trimmed) return ''
+  return trimmed
+    .split('/')
+    .map(segment => segment
+      .trim()
+      .toLowerCase()
+      .replace(/\(([^)]*)\)/g, '-$1')
+      .replace(/[\s_]+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, ''))
+    .filter(Boolean)
+    .join('/')
+}
+
+const DEFERRABLE_EVIDENCE_STATES = new Set(['missing', 'stale'])
+
+/**
+ * Classify a blocked readiness report as either a pool-scoped deferral
+ * (missing or stale quota/provider evidence with no hard safety blocker)
+ * or a genuine hard blocker (exhaustion, cooldown, billing, auth, workspace,
+ * kill-switch, session binding, CLI/policy).
+ */
+export function classifyReadinessDeferral(report) {
+  if (!report || report.dispatchEligible === true || report.verdict === 'PASS') {
+    return { deferrable: false, reason: null, pool: report?.target?.quotaPool || null, causes: [] }
+  }
+  const pool = report.target?.quotaPool || null
+  const checks = Array.isArray(report.checks) ? report.checks : []
+  const blocked = checks.filter(c => c && c.state === 'BLOCKED')
+  if (!blocked.length) {
+    return { deferrable: false, reason: 'readiness_gate_blocked', pool, causes: [] }
+  }
+  const causes = []
+  const hardChecks = []
+  const quotaEvidence = report.evidenceFreshness?.quota || {}
+  const modelState = report.evidenceFreshness?.providerModel?.model?.state || null
+  const providerState = report.evidenceFreshness?.providerModel?.provider?.state || null
+  for (const check of blocked) {
+    if (check.id === 'quota_freshness') {
+      const detail = String(check.detail || '').toLowerCase()
+      const hardQuota = quotaEvidence.exhausted === true
+        || quotaEvidence.policy === 'conserve'
+        || quotaEvidence.state === 'restrictive'
+        || quotaEvidence.state === 'future_timestamp'
+        || /\b(exhausted|cooldown|billing|restrictive|limit reached)\b/.test(detail)
+      if (!hardQuota && DEFERRABLE_EVIDENCE_STATES.has(quotaEvidence.state)) {
+        causes.push(`quota_${quotaEvidence.state}`)
+      } else {
+        hardChecks.push(check.id)
+      }
+    } else if (check.id === 'provider_model_health') {
+      const mOk = !modelState || modelState === 'fresh_healthy' || DEFERRABLE_EVIDENCE_STATES.has(modelState)
+      const pOk = !providerState || providerState === 'fresh_healthy' || DEFERRABLE_EVIDENCE_STATES.has(providerState)
+      if (mOk && pOk && (DEFERRABLE_EVIDENCE_STATES.has(modelState) || DEFERRABLE_EVIDENCE_STATES.has(providerState))) {
+        if (DEFERRABLE_EVIDENCE_STATES.has(modelState)) causes.push(`model_${modelState}`)
+        if (DEFERRABLE_EVIDENCE_STATES.has(providerState)) causes.push(`provider_${providerState}`)
+      } else {
+        hardChecks.push(check.id)
+      }
+    } else {
+      hardChecks.push(check.id)
+    }
+  }
+  if (hardChecks.length > 0 || !causes.length) {
+    return { deferrable: false, reason: 'readiness_gate_blocked', pool, causes, hardChecks }
+  }
+  return { deferrable: true, reason: 'pool_deferred', pool, causes, hardChecks: [] }
+}
+
 export function parseAgyUsage(text, pool, observedAt = new Date().toISOString()) {
   const label = AGY_USAGE_LABELS[pool]
   if (!label || typeof text !== 'string') return null
@@ -131,8 +208,14 @@ function evaluateProviderObservation({ scope, target, leaseStoreObservations, se
   }
 
   const expectedTarget = String(target)
+  const expectedModelKey = scope === 'model' ? normalizeModelIdentity(expectedTarget) : null
+  const targetsMatch = candidateTarget => scope === 'model'
+    ? normalizeModelIdentity(String(candidateTarget ?? '')) === expectedModelKey
+    : String(candidateTarget ?? '') === expectedTarget
+  const hasPool = typeof pool === 'string' && pool.trim().length > 0
+  const poolMatches = observation => typeof observation?.pool === 'string' && observation.pool.trim() === pool.trim()
   const matchingLeaseObservations = leaseStoreObservations
-    .filter(observation => observation?.scope === scope && String(observation?.target ?? '') === expectedTarget)
+    .filter(observation => observation?.scope === scope && targetsMatch(observation?.target))
   const validLeaseObservation = observation => observation?.probeScope === scope
     && (scope !== 'model' || (typeof observation?.pool === 'string' && observation.pool.trim() && observation.pool === pool))
   const exactLeaseObservations = matchingLeaseObservations
@@ -145,7 +228,7 @@ function evaluateProviderObservation({ scope, target, leaseStoreObservations, se
   const matchingSessionObservations = sessionObservations
     .filter(observation => observation?.scope === scope
       && observation?.probeScope === scope
-      && String(observation?.target ?? '') === expectedTarget
+      && targetsMatch(observation?.target)
       && (scope !== 'model' || (typeof observation?.pool === 'string' && observation.pool.trim() && observation.pool === pool)))
     .map(observation => ({
       scope,
@@ -156,8 +239,13 @@ function evaluateProviderObservation({ scope, target, leaseStoreObservations, se
       sessionId: observation.sessionId
     }))
   const candidates = [...exactLeaseObservations, ...matchingSessionObservations]
+  // Scope mismatch detection strictly to the selected pool so observations from
+  // unrelated pools (e.g., OpenCode, Nvidia, OpenRouter) never classify missing
+  // evidence for the selected pool as target_mismatch.
   const mismatchedLeaseTarget = leaseStoreObservations.some(observation =>
-    observation?.scope === scope && String(observation?.target ?? '') !== expectedTarget
+    observation?.scope === scope
+    && (!hasPool || poolMatches(observation))
+    && !targetsMatch(observation?.target)
   )
   const mismatchedSessionTarget = registrySessions.some(candidate => {
     const pinnedSession = sessionId && candidate?.sessionId === sessionId
@@ -166,7 +254,7 @@ function evaluateProviderObservation({ scope, target, leaseStoreObservations, se
     // Only a specifically pinned session can make another session a mismatch.
     return pinnedSession && (
       (targetProvider && candidate?.provider && candidate.provider !== targetProvider) ||
-      (targetModel && candidate?.model && candidate.model !== targetModel)
+      (targetModel && candidate?.model && normalizeModelIdentity(candidate.model) !== normalizeModelIdentity(targetModel))
     )
   })
 
@@ -255,7 +343,9 @@ export function collectSwarmReadiness({ task, rootDir = process.cwd(), env = pro
   const exactCandidateSessions = registrySessions.filter(candidate => {
     const expected = [['cli', cli], ['provider', targetProvider], ['model', targetModel], ['quotaPool', pool]]
       .filter(([, value]) => value !== undefined && value !== null && value !== '')
-    return expected.length === 4 && expected.every(([field, value]) => candidate?.[field] === value)
+    return expected.length === 4 && expected.every(([field, value]) => field === 'model'
+      ? normalizeModelIdentity(candidate?.[field]) === normalizeModelIdentity(value)
+      : candidate?.[field] === value)
   })
   const newestCandidate = [...exactCandidateSessions].sort((a, b) => {
     const atA = time(a?.health?.observedAt || a?.lastProbeAt || a?.providerObservedAt) || 0
@@ -269,7 +359,9 @@ export function collectSwarmReadiness({ task, rootDir = process.cwd(), env = pro
     ['model', task?.pinned?.model, session?.model],
     ['quotaPool', task?.pinned?.quotaPool || task?.quotaPool, session?.quotaPool]
   ].filter(([, expected]) => expected !== undefined && expected !== null && expected !== '')
-  const bindingMismatch = bindingFields.filter(([, expected, actual]) => expected !== actual)
+  const bindingMismatch = bindingFields.filter(([field, expected, actual]) => field === 'model'
+    ? normalizeModelIdentity(expected) !== normalizeModelIdentity(actual)
+    : expected !== actual)
   const sessionBinding = {
     valid: Boolean(session && bindingMismatch.length === 0),
     detail: !session ? 'No registered session to bind' : bindingMismatch.length

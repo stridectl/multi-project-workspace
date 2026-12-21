@@ -29,7 +29,8 @@ import {
   resolveTaskQuotaPool,
   spawnWithGroupTimeout,
   writeOvernightReport,
-  RUN_FAILED_TICK_STATUSES
+  RUN_FAILED_TICK_STATUSES,
+  isPoolDeferredTick
 } from '../apps/api/src/toolchain/dispatch/overnight-supervisor.js'
 import { scanAndCompactLocalSessions } from '../apps/api/src/toolchain/dispatch/session-compactor.js'
 import { createLeaseStore, resolveDispatchStateDir } from '../apps/api/src/toolchain/dispatch/lease-store.js'
@@ -165,6 +166,7 @@ const startedAtMs = Date.now()
 const handoffDelayMs = Number(process.env.SWARM_POOL_HANDOFF_MS ?? (opts.tickIntervalSec * 1000))
 const maxDurationMs = opts.maxMinutes * 60 * 1000
 const ticks = []
+const deferredPools = new Set()
 let consecutiveFailures = 0
 let discoveryRuns = 0
 let discoveryCompletedThisRun = false
@@ -328,7 +330,7 @@ while (true) {
   } catch {}
   const poolResolution = resolveTaskQuotaPool(nextTask, {
     registry: registryObj,
-    excludePools: ['local-llama-cpp'],
+    excludePools: ['local-llama-cpp', ...deferredPools],
     allowBillablePools: Boolean(opts['allow-billable-pools']),
     rotationIndex: ticks.length,
     lastPool: [...ticks].reverse().find((tick) => typeof tick.pool === 'string')?.pool || null
@@ -425,10 +427,14 @@ while (true) {
     stateDir: opts.quotaLedgerDir, runId: ledgerRunId, generation: ledgerLease.lock.generation,
     pid: ledgerLease.lock.pid, resource: 'quota-ledger'
   })
+  const poolDeferred = !ok && isPoolDeferredTick(childJson, res.status)
+  if (poolDeferred && pool) deferredPools.add(pool)
   const childStatus = ok
     ? 'ok'
-    : (typeof childJson?.status === 'string' ? childJson.status : 'failed')
-  const failureReason = ok ? null : resolveChildFailureReason(res, childJson)
+    : poolDeferred
+      ? 'pool_deferred'
+      : (typeof childJson?.status === 'string' ? childJson.status : 'failed')
+  const failureReason = ok ? null : poolDeferred ? 'pool_deferred' : resolveChildFailureReason(res, childJson)
   ticks.push({
     tick: ticks.length + 1,
     taskId: nextTask.taskId,
@@ -436,9 +442,15 @@ while (true) {
     ...routingEvidence,
     status: childStatus,
     exitCode: res.status,
+    ...(poolDeferred && Array.isArray(childJson?.causes) ? { causes: childJson.causes } : {}),
     ...(failureReason ? { reason: failureReason } : {}),
     ...(res.error?.code ? { errorCode: String(res.error.code) } : {})
   })
+  if (poolDeferred) {
+    // Pool-level deferral rotates cleanly to the next candidate pool without
+    // counting toward the global consecutive-failure circuit breaker.
+    continue
+  }
   consecutiveFailures = ok ? 0 : consecutiveFailures + 1
 }
 
