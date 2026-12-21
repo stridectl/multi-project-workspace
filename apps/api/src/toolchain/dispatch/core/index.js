@@ -9,6 +9,7 @@
  * createCaseOrTask/nowIso (wall clock), and every SQLite/CLI adapter.
  */
 export { deriveIdempotencyKey, evaluateInFlight } from '../idempotency.js'
+export { compositeKeyFor, normalizeCompositeKey, sessionIdOfCompositeKey } from '../composite-key.js'
 export {
   LEVEL_ORDER,
   PC_ORDER,

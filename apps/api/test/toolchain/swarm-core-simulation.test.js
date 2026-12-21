@@ -11,6 +11,7 @@ import {
   canBootstrapProviderHealth,
   canonicalContentHash,
   classifyReadinessDeferral,
+  compositeKeyFor,
   deriveIdempotencyKey,
   eligibleBoardTask,
   evaluate,
@@ -24,6 +25,7 @@ import {
   isTerminal,
   normalizeModelIdentity,
   normalizePriority,
+  normalizeCompositeKey,
   normalizeReference,
   normalizeWorkReference,
   parseAgyUsage,
@@ -31,6 +33,7 @@ import {
   ROUND_DURATION_MS,
   SEGMENT_COUNT,
   scorePoolPerformance,
+  sessionIdOfCompositeKey,
   validateProjectSlug
 } from '../../src/toolchain/dispatch/core/index.js'
 
@@ -415,4 +418,20 @@ test('authority policy: evaluation matrix', () => {
   assert.equal(evaluate({ ...base, ref: lowClass, requestedPermissionClass: 'MUTATE' }).reason, 'permission_too_high')
   assert.equal(evaluate({ ...base, requestedScope: ['case/2'] }).reason, 'scope_not_granted')
   assert.equal(evaluate({ ...base, nowMs: Date.parse('2026-12-23T00:00:00.000Z') }).reason, 'reference_expired')
+})
+
+test('composite keys: labeled form and legacy normalization', () => {
+  assert.equal(compositeKeyFor('cli-a', 'sess-1'), 'cli=cli-a|session=sess-1')
+  assert.equal(compositeKeyFor(null, undefined), 'cli=|session=')
+
+  assert.equal(normalizeCompositeKey('cli-a:sess-1'), 'cli=cli-a|session=sess-1')
+  assert.equal(normalizeCompositeKey('cli=cli-a|session=sess-1'), 'cli=cli-a|session=sess-1')
+  assert.equal(normalizeCompositeKey('bare-session'), 'bare-session')
+  assert.equal(normalizeCompositeKey(''), null)
+  assert.equal(normalizeCompositeKey(null), null)
+
+  assert.equal(sessionIdOfCompositeKey('cli-a:sess-1'), 'sess-1')
+  assert.equal(sessionIdOfCompositeKey('cli=cli-a|session=sess-1'), 'sess-1')
+  assert.equal(sessionIdOfCompositeKey('bare-session'), 'bare-session')
+  assert.equal(sessionIdOfCompositeKey(null), null)
 })
