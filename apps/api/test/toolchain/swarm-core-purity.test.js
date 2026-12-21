@@ -24,7 +24,8 @@ const EXPECTED_EXPORTS = [
   'buildSegmentSchedule', 'scorePoolPerformance',
   'LEVEL_ORDER', 'PC_ORDER', 'VALID_LEVELS', 'VALID_PERMISSION_CLASSES', 'VALID_PROVENANCE', 'VALID_SOURCES',
   'evaluate', 'isValidLevel', 'isValidPermissionClass', 'isValidProvenance', 'isValidSource', 'normalizeReference',
-  'compositeKeyFor', 'normalizeCompositeKey', 'sessionIdOfCompositeKey'
+  'compositeKeyFor', 'normalizeCompositeKey', 'sessionIdOfCompositeKey',
+  'DEFAULT_IMPROVE_THRESHOLDS', 'FAILURE_CLASS_REMEDIATION', 'PROGRESSIVE_LOOP_SCHEMA', 'evaluateProgressiveLoop'
 ]
 const FORBIDDEN_SPECIFIERS = new Set([
   'node:fs', 'node:child_process', 'node:http', 'node:https', 'node:net', 'pg'

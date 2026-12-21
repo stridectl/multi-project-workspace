@@ -17,8 +17,10 @@ import {
   evaluate,
   evaluateAuthorizationDecision,
   evaluateInFlight,
+  evaluateProgressiveLoop,
   evaluateSwarmReadiness,
   filterActiveSupervisorSessions,
+  FAILURE_CLASS_REMEDIATION,
   isActive,
   isReconcilable,
   isResting,
@@ -30,11 +32,13 @@ import {
   normalizeWorkReference,
   parseAgyUsage,
   PERFORMANCE_PRIOR_SCORE,
+  PROGRESSIVE_LOOP_SCHEMA,
   ROUND_DURATION_MS,
   SEGMENT_COUNT,
   scorePoolPerformance,
   sessionIdOfCompositeKey,
-  validateProjectSlug
+  validateProjectSlug,
+  DEFAULT_IMPROVE_THRESHOLDS
 } from '../../src/toolchain/dispatch/core/index.js'
 
 const NOW = Date.parse('2026-12-21T00:00:00.000Z')
@@ -434,4 +438,47 @@ test('composite keys: labeled form and legacy normalization', () => {
   assert.equal(sessionIdOfCompositeKey('cli=cli-a|session=sess-1'), 'sess-1')
   assert.equal(sessionIdOfCompositeKey('bare-session'), 'bare-session')
   assert.equal(sessionIdOfCompositeKey(null), null)
+})
+
+test('progressive loop: fixes, pruning, and lessons are exact', () => {
+  const report = evaluateProgressiveLoop({
+    usageAdapters: [
+      { kind: 'cli', adapter: 'low', total: 4, ok: 2 },
+      { kind: 'cli', adapter: 'idle', total: 0, ok: 0 },
+      { kind: 'cli', adapter: 'healthy', total: 3, ok: 3 }
+    ],
+    telemetryFailureClasses: { rpm_throttled: 2 },
+    existingLessons: ['improve:cli:low']
+  })
+  assert.equal(report.schema, PROGRESSIVE_LOOP_SCHEMA)
+  assert.equal(report.evaluatedAt, null)
+  assert.equal(report.healthy, false)
+  assert.deepEqual(report.adapterFixes.map((f) => [f.kind, f.adapter, f.reason]), [
+    ['cli', 'idle', 'no_usage'],
+    ['cli', 'low', 'ok_rate_below_0.8'],
+    ['relay', 'rpm_throttled', 'telemetry_failure_class:rpm_throttled']
+  ])
+  assert.equal(report.adapterFixes[2].remediation, FAILURE_CLASS_REMEDIATION.rpm_throttled)
+  assert.deepEqual(report.pruneCandidates, ['cli:healthy'])
+  assert.deepEqual(report.lessons.map((l) => l.id), ['improve:cli:idle', 'improve:relay:rpm_throttled'])
+})
+
+test('progressive loop: historical classes stay separate and never flip healthy', () => {
+  const report = evaluateProgressiveLoop({ historicalFailureClasses: { stall_killed: 1 } })
+  assert.equal(report.healthy, true)
+  assert.deepEqual(report.adapterFixes, [])
+  assert.equal(report.historicalFixes[0].historical, true)
+  assert.equal(report.historicalFixes[0].reason, 'historical_failure_class:stall_killed')
+  assert.equal(report.lessons.length, 0)
+})
+
+test('progressive loop: thresholds and lesson cap are honored', () => {
+  const adapters = [
+    { kind: 'cli', adapter: 'a', total: 2, ok: 1 },
+    { kind: 'cli', adapter: 'b', total: 2, ok: 1 }
+  ]
+  assert.equal(evaluateProgressiveLoop({ usageAdapters: adapters, thresholds: { minOkRate: 0.5 } }).adapterFixes.length, 0)
+  const capped = evaluateProgressiveLoop({ usageAdapters: adapters, thresholds: { maxLessonsPerRun: 1 } })
+  assert.equal(capped.lessons.length, 1)
+  assert.equal(capped.lessons[0].id, 'improve:cli:a')
 })

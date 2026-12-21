@@ -11,6 +11,12 @@
 export { deriveIdempotencyKey, evaluateInFlight } from '../idempotency.js'
 export { compositeKeyFor, normalizeCompositeKey, sessionIdOfCompositeKey } from '../composite-key.js'
 export {
+  DEFAULT_IMPROVE_THRESHOLDS,
+  FAILURE_CLASS_REMEDIATION,
+  PROGRESSIVE_LOOP_SCHEMA,
+  evaluateProgressiveLoop
+} from '../progressive-loop.js'
+export {
   LEVEL_ORDER,
   PC_ORDER,
   VALID_LEVELS,
