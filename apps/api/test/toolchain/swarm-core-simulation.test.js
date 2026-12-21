@@ -6,8 +6,10 @@ import {
   RESTING_STATES,
   TERMINAL_STATES,
   WORK_STORES,
+  buildQueueDescriptor,
   canonicalContentHash,
   deriveIdempotencyKey,
+  eligibleBoardTask,
   evaluateAuthorizationDecision,
   evaluateInFlight,
   filterActiveSupervisorSessions,
@@ -15,7 +17,9 @@ import {
   isReconcilable,
   isResting,
   isTerminal,
-  normalizeWorkReference
+  normalizePriority,
+  normalizeWorkReference,
+  validateProjectSlug
 } from '../../src/toolchain/dispatch/core/index.js'
 
 const NOW = Date.parse('2026-12-21T00:00:00.000Z')
@@ -128,4 +132,73 @@ test('authorization: supervisor sessions split at now', () => {
   ], NOW)
   assert.equal(result.active.length, 1)
   assert.equal(result.expiredCount, 1)
+})
+
+const BOARD_TASK = {
+  id: 7,
+  title: 'Fix the thing',
+  description: 'desc',
+  objectives: 'obj',
+  status: 'todo',
+  priority: 'high',
+  project: 'curl-ai-bridge',
+  task_type: 'bug',
+  governed: false,
+  acceptance_criteria: 'a\n b ',
+  requirements: 'r1',
+  decisions: 'd1',
+  important_context: 'ctx',
+  work_completed: '',
+  next_move: 'do it',
+  relevant_files: 'f1\nf2',
+  updated_at: '2026-12-20T00:00:00.000Z'
+}
+
+test('board→queue: descriptor is exact and deterministic', () => {
+  const options = { repository: '/repo', project: 'curl-ai-bridge', nowIso: '2026-12-21T00:00:00.000Z' }
+  const d = buildQueueDescriptor(BOARD_TASK, options)
+  assert.equal(d.taskId, 'board-7')
+  assert.equal(d.state, 'queued')
+  assert.equal(d.priority, 'P1')
+  assert.equal(d.source, 'workspace_board_sync')
+  assert.equal(d.summary, 'Fix the thing')
+  assert.equal(d.objective, 'obj')
+  assert.equal(d.reason, 'do it')
+  assert.equal(d.repository, '/repo')
+  assert.equal(d.project, 'curl-ai-bridge')
+  assert.equal(d.governanceOnly, false)
+  assert.equal(d.executionAuthorized, undefined)
+  assert.equal(d.evidence.capturedAt, '2026-12-21T00:00:00.000Z')
+  assert.equal(d.evidence.boardTaskId, 7)
+  assert.deepEqual(d.acceptanceCriteria, ['a', 'b'])
+  assert.deepEqual(d.constraints, ['r1'])
+  assert.deepEqual(d.scope, ['f1', 'f2'])
+  assert.equal(d.jobs.length, 3)
+  assert.deepEqual(d, buildQueueDescriptor({ ...BOARD_TASK }, options))
+})
+
+test('board→queue: governed tasks are non-executable', () => {
+  const d = buildQueueDescriptor({ ...BOARD_TASK, governed: true }, { repository: '/repo', project: 'p', nowIso: 'X' })
+  assert.equal(d.governanceOnly, true)
+  assert.equal(d.executionAuthorized, false)
+})
+
+test('board→queue: eligibility matrix', () => {
+  assert.deepEqual(eligibleBoardTask({ id: 1, status: 'todo' }), { ok: true })
+  assert.equal(eligibleBoardTask({ id: 0, status: 'todo' }).reason, 'board_task_id_invalid')
+  assert.equal(eligibleBoardTask({ id: 1, status: 'done' }).reason, 'board_task_not_active')
+  assert.equal(eligibleBoardTask({ id: 1, status: 'todo', agent_run_id: 'r' }).reason, 'board_task_already_assigned')
+  assert.equal(eligibleBoardTask({ id: 1, status: 'todo', work_active: 'x' }).reason, 'board_task_has_active_work')
+  assert.equal(eligibleBoardTask({ id: 1, status: 'todo', work_blocked: 'x' }).reason, 'board_task_blocked')
+})
+
+test('board→queue: priority normalization and slug validation', () => {
+  assert.equal(normalizePriority('urgent'), 'P0')
+  assert.equal(normalizePriority('high'), 'P1')
+  assert.equal(normalizePriority('medium'), 'P2')
+  assert.equal(normalizePriority('low'), 'P3')
+  assert.equal(normalizePriority('P3'), 'P3')
+  assert.equal(normalizePriority(''), 'P2')
+  assert.deepEqual(validateProjectSlug('curl-ai-bridge'), { ok: true })
+  for (const bad of ['..', '.', 'a/b', '', null]) assert.equal(validateProjectSlug(bad).ok, false)
 })

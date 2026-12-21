@@ -10,6 +10,12 @@
  */
 export { deriveIdempotencyKey, evaluateInFlight } from '../idempotency.js'
 export {
+  buildQueueDescriptor,
+  eligibleBoardTask,
+  normalizePriority,
+  validateProjectSlug
+} from '../board-queue-core.js'
+export {
   ACTION_CLASSES,
   AUTHORITY_SCHEMA,
   evaluateAuthorizationDecision,

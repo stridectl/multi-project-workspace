@@ -11,12 +11,12 @@ const EXPECTED_EXPORTS = [
   'ACTION_CLASSES', 'ACTIVE_STATES', 'AUTHORITY_SCHEMA', 'CONTRACTS', 'DISCOVERY_ORIGINS', 'DISCOVERY_STATES', 'LEASE_SCHEMA',
   'NON_AUTHORITY_STAMP', 'PERMISSION_CLASSES', 'RESTING_STATES', 'TERMINAL_STATES',
   'VERIFICATION_VERDICTS', 'VERIFIER_KINDS', 'WORK_KINDS', 'WORK_STORES',
-  'canonicalContentHash', 'contractFingerprint', 'deriveIdempotencyKey', 'evaluateAuthorizationDecision', 'evaluateInFlight',
-  'filterActiveSupervisorSessions',
+  'buildQueueDescriptor', 'canonicalContentHash', 'contractFingerprint', 'deriveIdempotencyKey', 'eligibleBoardTask',
+  'evaluateAuthorizationDecision', 'evaluateInFlight', 'filterActiveSupervisorSessions',
   'isActive', 'isReconcilable', 'isResting', 'isTerminal',
   'normalizeDiscoveryEvidence', 'normalizeExecutionRequest', 'normalizeExecutionResult',
-  'normalizePlanEnvelope', 'normalizePlannerExecutionRequest', 'normalizeReviewVerdict',
-  'normalizeWorkReference'
+  'normalizePlanEnvelope', 'normalizePlannerExecutionRequest', 'normalizePriority',
+  'normalizeReviewVerdict', 'normalizeWorkReference', 'validateProjectSlug'
 ]
 
 const FORBIDDEN_SPECIFIERS = new Set([
