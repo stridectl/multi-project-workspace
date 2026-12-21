@@ -300,7 +300,7 @@ function readPositiveFloat(env, key) {
  * ahead of upstream Cloud Billing reporting latency. `completionTokens` from
  * `modelClient` already includes `total_thought_tokens`.
  */
-export function estimateGeminiPaidCostMicros(usage, scope = '', env = process.env) {
+export function estimateGeminiPaidCostMicros(usage, scope = '', env) {
   if (!usage || typeof usage !== 'object') return 0
   const explicitUsd = Number(usage.costUsd ?? usage.estimatedUsd)
   if (Number.isFinite(explicitUsd) && explicitUsd >= 0) {
@@ -437,7 +437,7 @@ export function resolveLimitsForScope(configs, id, scope) {
  * keyed by model (or scoped `model@submodel`) id; callers can use it for
  * diagnostics without creating a budget.
  */
-export function resolveQuotaProfiles({ env = process.env, profiles } = {}) {
+export function resolveQuotaProfiles({ env, profiles } = {}) {
   let result
   if (profiles instanceof Map) {
     result = new Map()
