@@ -13,6 +13,7 @@ import {
   classifyReadinessDeferral,
   deriveIdempotencyKey,
   eligibleBoardTask,
+  evaluate,
   evaluateAuthorizationDecision,
   evaluateInFlight,
   evaluateSwarmReadiness,
@@ -23,6 +24,7 @@ import {
   isTerminal,
   normalizeModelIdentity,
   normalizePriority,
+  normalizeReference,
   normalizeWorkReference,
   parseAgyUsage,
   PERFORMANCE_PRIOR_SCORE,
@@ -364,4 +366,53 @@ test('segment scheduler: unavailable pools are reported, never scheduled', () =>
 
 test('segment scheduler: invalid round start fails closed', () => {
   assert.throws(() => buildSegmentSchedule({ pools: [], roundStartAt: 'not-a-date' }), /round_start_invalid/)
+})
+
+const AUTHORITY_REF = {
+  ref: 'ref-1', level: 'A2', permissionClass: 'MUTATE', scope: ['case/1'],
+  source: 'operator', provenanceClass: 'authenticated', grantedBy: 'op',
+  expiresAt: '2026-12-22T00:00:00.000Z'
+}
+const AUTHORITY_NOW = Date.parse('2026-12-21T00:00:00.000Z')
+
+test('authority policy: reference normalization is canonical', () => {
+  assert.deepEqual(normalizeReference(AUTHORITY_REF), AUTHORITY_REF)
+  assert.deepEqual(
+    normalizeReference({ ref: 'r', level: 'A0', permissionClass: 'READ', scope: ['a'], source: 'policy', provenanceClass: 'system' }),
+    { ref: 'r', level: 'A0', permissionClass: 'READ', scope: ['a'], source: 'policy', provenanceClass: 'system', grantedBy: null, expiresAt: null }
+  )
+  for (const [broken, message] of [
+    [null, /authorization_reference_required/],
+    [{ ...AUTHORITY_REF, ref: '' }, /authorization_ref_required/],
+    [{ ...AUTHORITY_REF, level: 'A9' }, /invalid_level:A9/],
+    [{ ...AUTHORITY_REF, permissionClass: 'WRITE' }, /invalid_permission_class:WRITE/],
+    [{ ...AUTHORITY_REF, scope: [1] }, /scope_must_be_non_empty_array_of_strings/],
+    [{ ...AUTHORITY_REF, source: 'root' }, /invalid_source:root/],
+    [{ ...AUTHORITY_REF, provenanceClass: 'root' }, /invalid_provenance:root/]
+  ]) {
+    assert.throws(() => normalizeReference(broken), message)
+  }
+})
+
+test('authority policy: evaluation matrix', () => {
+  const base = {
+    ref: normalizeReference(AUTHORITY_REF),
+    requestedLevel: 'A2',
+    requestedPermissionClass: 'MUTATE',
+    requestedScope: ['case/1'],
+    nowMs: AUTHORITY_NOW
+  }
+  assert.equal(evaluate(base).reason, 'granted')
+  assert.equal(evaluate({ ...base, requestedLevel: 'A0', requestedPermissionClass: 'READ' }).reason, 'granted')
+  assert.equal(evaluate({ ...base, ref: null }).reason, 'reference_required')
+  assert.equal(evaluate({ ...base, requestedLevel: 'A9' }).reason, 'invalid_requested_level')
+  assert.equal(evaluate({ ...base, requestedPermissionClass: 'WRITE' }).reason, 'invalid_requested_permission_class')
+  assert.equal(evaluate({ ...base, requestedScope: 'x' }).reason, 'requested_scope_invalid')
+
+  const lowLevel = normalizeReference({ ...AUTHORITY_REF, level: 'A0' })
+  assert.equal(evaluate({ ...base, ref: lowLevel, requestedLevel: 'A2' }).reason, 'level_too_high')
+  const lowClass = normalizeReference({ ...AUTHORITY_REF, permissionClass: 'READ' })
+  assert.equal(evaluate({ ...base, ref: lowClass, requestedPermissionClass: 'MUTATE' }).reason, 'permission_too_high')
+  assert.equal(evaluate({ ...base, requestedScope: ['case/2'] }).reason, 'scope_not_granted')
+  assert.equal(evaluate({ ...base, nowMs: Date.parse('2026-12-23T00:00:00.000Z') }).reason, 'reference_expired')
 })

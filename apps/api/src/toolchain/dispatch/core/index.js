@@ -10,6 +10,20 @@
  */
 export { deriveIdempotencyKey, evaluateInFlight } from '../idempotency.js'
 export {
+  LEVEL_ORDER,
+  PC_ORDER,
+  VALID_LEVELS,
+  VALID_PERMISSION_CLASSES,
+  VALID_PROVENANCE,
+  VALID_SOURCES,
+  evaluate,
+  isValidLevel,
+  isValidPermissionClass,
+  isValidProvenance,
+  isValidSource,
+  normalizeReference
+} from '../authority-policy-core.js'
+export {
   buildQueueDescriptor,
   eligibleBoardTask,
   normalizePriority,

@@ -21,9 +21,10 @@ const EXPECTED_EXPORTS = [
   'LATENCY_TARGET_MS', 'PERFORMANCE_COMPONENT_WEIGHTS', 'PERFORMANCE_PRIOR_SAMPLES',
   'PERFORMANCE_PRIOR_SCORE', 'PERFORMANCE_WINDOW_WEIGHTS', 'RESERVE_DURATION_MS',
   'ROUND_DURATION_MS', 'SEGMENT_COUNT', 'SEGMENT_DURATION_MS',
-  'buildSegmentSchedule', 'scorePoolPerformance'
+  'buildSegmentSchedule', 'scorePoolPerformance',
+  'LEVEL_ORDER', 'PC_ORDER', 'VALID_LEVELS', 'VALID_PERMISSION_CLASSES', 'VALID_PROVENANCE', 'VALID_SOURCES',
+  'evaluate', 'isValidLevel', 'isValidPermissionClass', 'isValidProvenance', 'isValidSource', 'normalizeReference'
 ]
-
 const FORBIDDEN_SPECIFIERS = new Set([
   'node:fs', 'node:child_process', 'node:http', 'node:https', 'node:net', 'pg'
 ])
