@@ -1,0 +1,43 @@
+/**
+ * Pure swarm-core barrel (MPW-SWARM-CORE-PURE-001).
+ *
+ * Re-exports only zero-I/O dispatch primitives: idempotency algebra, case/task
+ * lifecycle constants and canonical hashing, CAS state predicates, planner
+ * execution-request normalization, and the work-item contracts.
+ *
+ * Deliberately excluded (host-shaped): assertCurrentLease (fs + clock ports),
+ * createCaseOrTask/nowIso (wall clock), and every SQLite/CLI adapter.
+ */
+export { deriveIdempotencyKey, evaluateInFlight } from '../idempotency.js'
+export {
+  DISCOVERY_STATES,
+  DISCOVERY_ORIGINS,
+  PERMISSION_CLASSES,
+  VERIFICATION_VERDICTS,
+  VERIFIER_KINDS,
+  NON_AUTHORITY_STAMP,
+  canonicalContentHash
+} from '../case-task-lifecycle.js'
+export {
+  LEASE_SCHEMA,
+  RESTING_STATES,
+  ACTIVE_STATES,
+  TERMINAL_STATES,
+  isResting,
+  isActive,
+  isTerminal,
+  isReconcilable
+} from '../cas-state.js'
+export { normalizeExecutionRequest as normalizePlannerExecutionRequest } from '../execution-request-adapter.js'
+export {
+  CONTRACTS,
+  WORK_KINDS,
+  WORK_STORES,
+  normalizeWorkReference,
+  normalizeDiscoveryEvidence,
+  normalizePlanEnvelope,
+  normalizeExecutionRequest,
+  normalizeExecutionResult,
+  normalizeReviewVerdict,
+  contractFingerprint
+} from '../work-contracts.js'
