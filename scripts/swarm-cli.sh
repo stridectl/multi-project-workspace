@@ -12,7 +12,22 @@ if [ -d "$CLI_BIN_DIR" ]; then
 fi
 export PATH
 MPW_DIR="${MPW_DIR:-$(dirname -- "$SWARM_CLI_DIR")}"
-SWARM_WORKSPACE_ROOT="${SWARM_WORKSPACE_ROOT:-$(dirname -- "$MPW_DIR")}"
+SWARM_WORKSPACE_ROOT="${SWARM_WORKSPACE_ROOT:-}"
+if [ -z "$SWARM_WORKSPACE_ROOT" ]; then
+  # A linked worktree's directory is not the workspace root. Resolve the
+  # shared Git metadata directory so CLI paths and sibling-repository roots
+  # remain anchored to the primary MPW checkout without touching it.
+  MPW_GIT_COMMON_DIR=""
+  if command -v git >/dev/null 2>&1; then
+    MPW_GIT_COMMON_DIR="$(git -C "$MPW_DIR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+  fi
+  if [ -n "$MPW_GIT_COMMON_DIR" ] && [ -d "$MPW_GIT_COMMON_DIR" ]; then
+    MPW_PRIMARY_DIR="$(dirname -- "$MPW_GIT_COMMON_DIR")"
+    SWARM_WORKSPACE_ROOT="$(dirname -- "$MPW_PRIMARY_DIR")"
+  else
+    SWARM_WORKSPACE_ROOT="$(dirname -- "$MPW_DIR")"
+  fi
+fi
 # SWARM-PORTABLE-001: one env contract for every state path. SWARM_STATE_DIR wins so a
 # clone/container/CI runner never writes into the developer's real state tree.
 if [ -n "${SWARM_STATE_DIR:-}" ]; then
@@ -32,26 +47,52 @@ fi
 if ! printenv SWARM_STATE_LAYOUT >/dev/null 2>&1 && ! printenv SWARM_MIGRATION_GENERATION >/dev/null 2>&1; then
   DEFAULT_LIVE_STATE_ROOT="$HOME/.local/state/curl-ai-bridge"
   if [ "$STATE_ROOT" = "$DEFAULT_LIVE_STATE_ROOT" ]; then
-    if ! command -v systemctl >/dev/null 2>&1; then
-      echo "swarm: state_contract_unavailable: systemctl is required to resolve the live Gen-2 contract" >&2
-      exit 78
+    SYSTEMD_STATE_ENV=""
+    if command -v systemctl >/dev/null 2>&1; then
+      SYSTEMD_STATE_ENV="$(systemctl --user show swarm-overnight.service --property=Environment --value 2>/dev/null || true)"
     fi
-    SYSTEMD_STATE_ENV="$(systemctl --user show swarm-overnight.service --property=Environment --value 2>/dev/null || true)"
-    if [ -z "$SYSTEMD_STATE_ENV" ]; then
-      echo "swarm: state_contract_unavailable: could not read swarm-overnight.service environment" >&2
-      exit 78
-    fi
-    for STATE_ENV_PAIR in $SYSTEMD_STATE_ENV; do
-      case "$STATE_ENV_PAIR" in
-        SWARM_STATE_DIR=*|SWARM_STATE_LAYOUT=*|SWARM_MIGRATION_GENERATION=*|SWARM_MIGRATION_MANIFEST_ROOT=*|SWARM_MIGRATION_WITNESS_ROOT=*)
-          STATE_ENV_NAME="$(printf '%s' "$STATE_ENV_PAIR" | cut -d= -f1)"
-          if ! printenv "$STATE_ENV_NAME" >/dev/null 2>&1; then export "$STATE_ENV_PAIR"; fi
-          ;;
-      esac
-    done
-    if [ "$(printenv SWARM_STATE_DIR 2>/dev/null || true)" != "$STATE_ROOT" ]; then
-      echo "swarm: state_contract_mismatch: systemd state root does not match CLI target" >&2
-      exit 78
+    if [ -n "$SYSTEMD_STATE_ENV" ]; then
+      for STATE_ENV_PAIR in $SYSTEMD_STATE_ENV; do
+        case "$STATE_ENV_PAIR" in
+          SWARM_STATE_DIR=*|SWARM_STATE_LAYOUT=*|SWARM_MIGRATION_GENERATION=*|SWARM_MIGRATION_MANIFEST_ROOT=*|SWARM_MIGRATION_WITNESS_ROOT=*)
+            STATE_ENV_NAME="$(printf '%s' "$STATE_ENV_PAIR" | cut -d= -f1)"
+            if ! printenv "$STATE_ENV_NAME" >/dev/null 2>&1; then export "$STATE_ENV_PAIR"; fi
+            ;;
+        esac
+      done
+      if [ "$(printenv SWARM_STATE_DIR 2>/dev/null || true)" != "$STATE_ROOT" ]; then
+        echo "swarm: state_contract_mismatch: systemd state root does not match CLI target" >&2
+        exit 78
+      fi
+    else
+      # User-space fallback is restricted to the default live state root and
+      # only runs when systemd unit introspection is unavailable/empty. The
+      # helper validates the V2 marker, then verifies the complete immutable
+      # V1 -> V2 evidence chain before returning any environment values.
+      FALLBACK_STATE_ENV="$(node "$SWARM_CLI_DIR/swarm-state-contract-fallback.mjs" "$STATE_ROOT" "$SWARM_WORKSPACE_ROOT" 2>&1)" || {
+        FALLBACK_REASON="$(printf '%s
+' "$FALLBACK_STATE_ENV" | head -n 1)"
+        echo "swarm: state_contract_unavailable: systemd environment unavailable and user-space evidence rejected ($FALLBACK_REASON)" >&2
+        exit 78
+      }
+      while IFS='=' read -r STATE_ENV_NAME STATE_ENV_VALUE; do
+        [ -n "$STATE_ENV_NAME" ] || continue
+        case "$STATE_ENV_NAME" in
+          SWARM_STATE_DIR|SWARM_STATE_LAYOUT|SWARM_MIGRATION_GENERATION|SWARM_MIGRATION_MANIFEST_ROOT|SWARM_MIGRATION_WITNESS_ROOT) ;;
+          *) echo "swarm: state_contract_fallback_invalid_output" >&2; exit 78 ;;
+        esac
+        STATE_ENV_VALUE="$(printf '%s' "$STATE_ENV_VALUE" | base64 --decode 2>/dev/null)" || {
+          echo "swarm: state_contract_fallback_invalid_output" >&2
+          exit 78
+        }
+        if ! printenv "$STATE_ENV_NAME" >/dev/null 2>&1; then
+          export "$STATE_ENV_NAME=$STATE_ENV_VALUE"
+        fi
+      done <<< "$FALLBACK_STATE_ENV"
+      if [ "$(printenv SWARM_STATE_DIR 2>/dev/null || true)" != "$STATE_ROOT" ]; then
+        echo "swarm: state_contract_mismatch: user-space state root does not match CLI target" >&2
+        exit 78
+      fi
     fi
   else
     echo "swarm: state_mode_required: set SWARM_STATE_LAYOUT and SWARM_MIGRATION_GENERATION explicitly for a non-default state root" >&2

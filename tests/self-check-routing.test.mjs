@@ -70,7 +70,11 @@ test('self-check plan contains exactly one AI Doctor and one systemd checker', (
 
 test('systemd drift checker fails when an installed unit differs from repository source', () => {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-  const repoSystemdDir = resolve(repoRoot, '..', 'entry', 'systemd')
+  const commonGitDir = spawnSync('git', [
+    '-C', repoRoot, 'rev-parse', '--path-format=absolute', '--git-common-dir'
+  ], { encoding: 'utf8' }).stdout.trim()
+  const workspaceRoot = commonGitDir ? resolve(dirname(commonGitDir), '..') : resolve(repoRoot, '..')
+  const repoSystemdDir = resolve(workspaceRoot, 'entry', 'systemd')
   const unitNames = readdirSync(repoSystemdDir).filter((name) => name.endsWith('.service') || name.endsWith('.timer'))
   assert.ok(unitNames.length > 0, 'repository must contain at least one service or timer unit')
 

@@ -9,9 +9,24 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { execFileSync } from 'node:child_process'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const repoSystemdDir = resolve(here, '..', '..', 'entry', 'systemd')
+const repoRoot = resolve(here, '..')
+let workspaceRoot = resolve(repoRoot, '..')
+try {
+  // In a linked worktree, the shared Git directory identifies the primary
+  // MPW checkout and therefore the stable workspace root.
+  const commonGitDir = execFileSync(
+    'git',
+    ['-C', repoRoot, 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+  ).trim()
+  if (commonGitDir) workspaceRoot = resolve(dirname(commonGitDir), '..')
+} catch {
+  // Keep the historical repository-relative fallback for source archives.
+}
+const repoSystemdDir = resolve(workspaceRoot, 'entry', 'systemd')
 const installedDir = join(homedir(), '.config', 'systemd', 'user')
 
 if (!existsSync(repoSystemdDir)) {
