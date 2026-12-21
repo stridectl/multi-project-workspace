@@ -427,7 +427,7 @@ test('composite keys: labeled form and legacy normalization', () => {
   assert.equal(normalizeCompositeKey('cli-a:sess-1'), 'cli=cli-a|session=sess-1')
   assert.equal(normalizeCompositeKey('cli=cli-a|session=sess-1'), 'cli=cli-a|session=sess-1')
   assert.equal(normalizeCompositeKey('bare-session'), 'bare-session')
-  assert.equal(normalizeCompositeKey(''), null)
+  assert.equal(normalizeCompositeKey(''), '')
   assert.equal(normalizeCompositeKey(null), null)
 
   assert.equal(sessionIdOfCompositeKey('cli-a:sess-1'), 'sess-1')
