@@ -9,6 +9,8 @@
  * createCaseOrTask/nowIso (wall clock), and every SQLite/CLI adapter.
  */
 export { deriveIdempotencyKey, evaluateInFlight } from '../idempotency.js'
+export { createAdaptiveCpuLimit } from '../../../adaptiveCpuLimit.js'
+export { createModelMetrics } from '../../../modelMetrics.js'
 export {
   AGENT_AGENT_STATES,
   AGENT_MESSAGE_KINDS,

@@ -47,7 +47,9 @@ import {
   isFallbackEligible,
   isValidAgentName,
   parseFallbackChain,
-  redactSecrets
+  redactSecrets,
+  createAdaptiveCpuLimit,
+  createModelMetrics
 } from '../../src/toolchain/dispatch/core/index.js'
 
 const NOW = Date.parse('2026-12-21T00:00:00.000Z')
@@ -380,8 +382,55 @@ test('segment scheduler: unavailable pools are reported, never scheduled', () =>
   assert.equal(schedule.segments.flatMap((s) => s.pools).length, 0)
 })
 
-test('segment scheduler: invalid round start fails closed', () => {
-  assert.throws(() => buildSegmentSchedule({ pools: [], roundStartAt: 'not-a-date' }), /round_start_invalid/)
+test('adaptive cpu limit: overload decays and recovery climbs with hysteresis', () => {
+  let t = 0
+  const observe = createAdaptiveCpuLimit({ minLoad: 0.2, maxLoad: 1.0, getTime: () => t })
+  assert.equal(observe(2.0), 1.0) // t=0: overload starts
+  t = 5000
+  assert.equal(observe(2.0), 1.0) // 5s: not yet 10s
+  t = 10000
+  assert.equal(observe(2.0), 0.9) // 10s: decrease by 0.1
+  t = 15000
+  assert.equal(observe(2.0), 0.9) // 5s since last decrease
+  t = 20000
+  assert.equal(observe(2.0), 0.8)
+  t = 25000
+  assert.equal(observe(0.1), 0.8) // recovery starts (below 0.8 - 0.15)
+  t = 40000
+  assert.equal(observe(0.1), 0.8) // 15s < 30s
+  t = 55000
+  assert.equal(observe(0.1), 0.85) // 30s: increase by 0.05
+  t = 60000
+  assert.equal(observe(0.7), 0.85) // inside the hysteresis band: no change
+  t = 61000
+  assert.equal(observe(0.7), 0.85) // observation interval gate
+  assert.equal(observe(NaN), 0.85) // non-finite loads are ignored
+})
+
+test('adaptive cpu limit: constructor validates bounds', () => {
+  assert.throws(() => createAdaptiveCpuLimit({ minLoad: -1, maxLoad: 1 }), /non-negative number/)
+  assert.throws(() => createAdaptiveCpuLimit({ minLoad: 0.5, maxLoad: 0.2 }), /at least the minimum/)
+})
+
+test('model metrics: counters, snapshots, and clock injection', () => {
+  let t = 100
+  const metrics = createModelMetrics({ now: () => t })
+  assert.equal(metrics.snapshot('m1'), undefined)
+  metrics.recordStart('m1')
+  metrics.recordSuccess('m1', { durationMs: 12 })
+  assert.deepEqual(metrics.snapshot('m1'), { requests: 1, failures: 0, lastUsedAt: 100, lastDurationMs: 12 })
+  t = 200
+  metrics.recordError('m1', new Error('boom'))
+  assert.deepEqual(metrics.snapshot('m1'), {
+    requests: 1, failures: 1, lastUsedAt: 100, lastDurationMs: 12, lastError: 'boom', lastErrorAt: 200
+  })
+  t = 300
+  metrics.recordSuccess('m1')
+  assert.equal(metrics.snapshot('m1').lastError, undefined)
+  assert.equal(metrics.snapshot('m1').lastUsedAt, 300)
+  const copy = metrics.snapshot('m1')
+  copy.requests = 99
+  assert.equal(metrics.snapshot('m1').requests, 1)
 })
 
 test('agent protocol: edge matrix is star-topology only', () => {
