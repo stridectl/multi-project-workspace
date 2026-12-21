@@ -42,6 +42,14 @@ export {
 } from '../cas-state.js'
 export { normalizeExecutionRequest as normalizePlannerExecutionRequest } from '../execution-request-adapter.js'
 export {
+  READINESS_SCHEMA,
+  canBootstrapProviderHealth,
+  classifyReadinessDeferral,
+  evaluateSwarmReadiness,
+  normalizeModelIdentity,
+  parseAgyUsage
+} from '../readiness-core.js'
+export {
   CONTRACTS,
   WORK_KINDS,
   WORK_STORES,

@@ -9,14 +9,15 @@ const BARREL = join(ROOT, 'apps', 'api', 'src', 'toolchain', 'dispatch', 'core',
 
 const EXPECTED_EXPORTS = [
   'ACTION_CLASSES', 'ACTIVE_STATES', 'AUTHORITY_SCHEMA', 'CONTRACTS', 'DISCOVERY_ORIGINS', 'DISCOVERY_STATES', 'LEASE_SCHEMA',
-  'NON_AUTHORITY_STAMP', 'PERMISSION_CLASSES', 'RESTING_STATES', 'TERMINAL_STATES',
+  'NON_AUTHORITY_STAMP', 'PERMISSION_CLASSES', 'READINESS_SCHEMA', 'RESTING_STATES', 'TERMINAL_STATES',
   'VERIFICATION_VERDICTS', 'VERIFIER_KINDS', 'WORK_KINDS', 'WORK_STORES',
-  'buildQueueDescriptor', 'canonicalContentHash', 'contractFingerprint', 'deriveIdempotencyKey', 'eligibleBoardTask',
-  'evaluateAuthorizationDecision', 'evaluateInFlight', 'filterActiveSupervisorSessions',
+  'buildQueueDescriptor', 'canBootstrapProviderHealth', 'canonicalContentHash', 'classifyReadinessDeferral',
+  'contractFingerprint', 'deriveIdempotencyKey', 'eligibleBoardTask',
+  'evaluateAuthorizationDecision', 'evaluateInFlight', 'evaluateSwarmReadiness', 'filterActiveSupervisorSessions',
   'isActive', 'isReconcilable', 'isResting', 'isTerminal',
-  'normalizeDiscoveryEvidence', 'normalizeExecutionRequest', 'normalizeExecutionResult',
+  'normalizeDiscoveryEvidence', 'normalizeExecutionRequest', 'normalizeExecutionResult', 'normalizeModelIdentity',
   'normalizePlanEnvelope', 'normalizePlannerExecutionRequest', 'normalizePriority',
-  'normalizeReviewVerdict', 'normalizeWorkReference', 'validateProjectSlug'
+  'normalizeReviewVerdict', 'normalizeWorkReference', 'parseAgyUsage', 'validateProjectSlug'
 ]
 
 const FORBIDDEN_SPECIFIERS = new Set([

@@ -7,18 +7,23 @@ import {
   TERMINAL_STATES,
   WORK_STORES,
   buildQueueDescriptor,
+  canBootstrapProviderHealth,
   canonicalContentHash,
+  classifyReadinessDeferral,
   deriveIdempotencyKey,
   eligibleBoardTask,
   evaluateAuthorizationDecision,
   evaluateInFlight,
+  evaluateSwarmReadiness,
   filterActiveSupervisorSessions,
   isActive,
   isReconcilable,
   isResting,
   isTerminal,
+  normalizeModelIdentity,
   normalizePriority,
   normalizeWorkReference,
+  parseAgyUsage,
   validateProjectSlug
 } from '../../src/toolchain/dispatch/core/index.js'
 
@@ -201,4 +206,97 @@ test('board→queue: priority normalization and slug validation', () => {
   assert.equal(normalizePriority(''), 'P2')
   assert.deepEqual(validateProjectSlug('curl-ai-bridge'), { ok: true })
   for (const bad of ['..', '.', 'a/b', '', null]) assert.equal(validateProjectSlug(bad).ok, false)
+})
+
+test('readiness: model identity normalization', () => {
+  assert.equal(normalizeModelIdentity('Gemini 4 Neon (Low)'), 'gemini-4-neon-low')
+  assert.equal(normalizeModelIdentity('opencode/Gemini 4 Neon (Low)'), 'opencode/gemini-4-neon-low')
+  assert.equal(normalizeModelIdentity('  a__b  c '), 'a-b-c')
+  assert.equal(normalizeModelIdentity(42), '')
+  assert.equal(normalizeModelIdentity('  '), '')
+})
+
+test('readiness: deferral classification', () => {
+  const base = { dispatchEligible: false, verdict: 'BLOCKED', target: { quotaPool: 'p1' } }
+  assert.equal(classifyReadinessDeferral({ ...base, verdict: 'PASS' }).deferrable, false)
+  assert.equal(classifyReadinessDeferral({ ...base, checks: [] }).deferrable, false)
+
+  const deferrable = classifyReadinessDeferral({
+    ...base,
+    checks: [{ id: 'quota_freshness', state: 'BLOCKED' }],
+    evidenceFreshness: { quota: { state: 'missing' } }
+  })
+  assert.equal(deferrable.deferrable, true)
+  assert.equal(deferrable.reason, 'pool_deferred')
+  assert.deepEqual(deferrable.causes, ['quota_missing'])
+  assert.equal(deferrable.pool, 'p1')
+
+  const hard = classifyReadinessDeferral({
+    ...base,
+    checks: [{ id: 'quota_freshness', state: 'BLOCKED' }],
+    evidenceFreshness: { quota: { exhausted: true } }
+  })
+  assert.equal(hard.deferrable, false)
+  assert.deepEqual(hard.hardChecks, ['quota_freshness'])
+
+  const modelStale = classifyReadinessDeferral({
+    ...base,
+    checks: [{ id: 'provider_model_health', state: 'BLOCKED' }],
+    evidenceFreshness: { providerModel: { model: { state: 'stale' }, provider: { state: 'fresh_healthy' } } }
+  })
+  assert.equal(modelStale.deferrable, true)
+  assert.deepEqual(modelStale.causes, ['model_stale'])
+})
+
+test('readiness: agy usage parsing is exact', () => {
+  const observedAt = '2026-12-21T00:00:00.000Z'
+  const text = [
+    'Gemini Models          Weekly Limit Remaining     72%  2026-12-13 14:00 IST',
+    'Gemini Models          Five Hour Limit Remaining  93%  2026-12-07 19:55 IST'
+  ].join('\n')
+  assert.deepEqual(parseAgyUsage(text, 'agy-gemini', observedAt), {
+    weeklyRemainingPct: 72, fiveHourRemainingPct: 93, observedAt, healthy: true
+  })
+  const zero = text.replace('72%', '0%')
+  assert.equal(parseAgyUsage(zero, 'agy-gemini', observedAt).healthy, false)
+  assert.equal(parseAgyUsage(text, 'agy-claude-gpt', observedAt), null)
+  assert.equal(parseAgyUsage('garbage', 'agy-gemini', observedAt), null)
+})
+
+test('readiness: provider bootstrap predicate is exact', () => {
+  const base = {
+    allowed: true, cli: 'agy', sessionMode: 'select_or_create',
+    auth: { state: 'authenticated' }, quota: { state: 'healthy' },
+    modelState: 'missing', providerState: 'missing'
+  }
+  assert.equal(canBootstrapProviderHealth(base), true)
+  assert.equal(canBootstrapProviderHealth({ ...base, allowed: false }), false)
+  assert.equal(canBootstrapProviderHealth({ ...base, quota: { state: 'stale' } }), false)
+  assert.equal(canBootstrapProviderHealth({ ...base, providerState: 'healthy' }), false)
+})
+
+test('readiness: verdict replay with a fixed clock', () => {
+  const at = Date.parse('2026-12-21T00:00:00.000Z')
+  const passing = {
+    cliAvailable: true,
+    sessionMode: 'select_or_create',
+    modelFallbackPolicy: { state: 'strict' },
+    auth: { state: 'authenticated' },
+    provider: { state: 'healthy' },
+    quota: { state: 'healthy' },
+    authority: { state: 'valid' },
+    workspace: { state: 'valid' },
+    killSwitchArmed: false
+  }
+  const report = evaluateSwarmReadiness(passing, at)
+  assert.equal(report.verdict, 'PASS')
+  assert.equal(report.dispatchEligible, true)
+  assert.equal(report.blockedCount, 0)
+  assert.equal(report.evaluatedAt, '2026-12-21T00:00:00.000Z')
+  assert.equal(report.checks.length, 10)
+
+  const blocked = evaluateSwarmReadiness({ ...passing, killSwitchArmed: true }, at)
+  assert.equal(blocked.verdict, 'BLOCKED')
+  assert.equal(blocked.dispatchEligible, false)
+  assert.equal(blocked.checks.find((c) => c.id === 'kill_switch').state, 'BLOCKED')
 })
