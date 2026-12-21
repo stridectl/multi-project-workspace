@@ -9,6 +9,29 @@
  * createCaseOrTask/nowIso (wall clock), and every SQLite/CLI adapter.
  */
 export { deriveIdempotencyKey, evaluateInFlight } from '../idempotency.js'
+export {
+  AGENT_AGENT_STATES,
+  AGENT_MESSAGE_KINDS,
+  AGENT_MESSAGE_STATES,
+  AGENT_ROLES,
+  AGENT_RUN_STATES,
+  AGENT_TASK_OP_KINDS,
+  allowedAgentEdge,
+  canonicalJson,
+  isTerminalRunState,
+  isValidAgentName,
+  redactSecrets,
+  validateAgentSpec,
+  validateEnvelope,
+  validateRunInput
+} from '../../../agentProtocol.js'
+export {
+  describeFallback,
+  fallbackAllowed,
+  fallbackCandidates,
+  isFallbackEligible,
+  parseFallbackChain
+} from '../../../modelFallback.js'
 export { compositeKeyFor, normalizeCompositeKey, sessionIdOfCompositeKey } from '../composite-key.js'
 export {
   DEFAULT_IMPROVE_THRESHOLDS,

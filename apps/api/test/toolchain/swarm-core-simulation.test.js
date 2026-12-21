@@ -38,7 +38,16 @@ import {
   scorePoolPerformance,
   sessionIdOfCompositeKey,
   validateProjectSlug,
-  DEFAULT_IMPROVE_THRESHOLDS
+  DEFAULT_IMPROVE_THRESHOLDS,
+  allowedAgentEdge,
+  canonicalJson,
+  describeFallback,
+  fallbackAllowed,
+  fallbackCandidates,
+  isFallbackEligible,
+  isValidAgentName,
+  parseFallbackChain,
+  redactSecrets
 } from '../../src/toolchain/dispatch/core/index.js'
 
 const NOW = Date.parse('2026-12-21T00:00:00.000Z')
@@ -373,6 +382,58 @@ test('segment scheduler: unavailable pools are reported, never scheduled', () =>
 
 test('segment scheduler: invalid round start fails closed', () => {
   assert.throws(() => buildSegmentSchedule({ pools: [], roundStartAt: 'not-a-date' }), /round_start_invalid/)
+})
+
+test('agent protocol: edge matrix is star-topology only', () => {
+  assert.equal(allowedAgentEdge('assign', 'parent', 'worker'), true)
+  assert.equal(allowedAgentEdge('progress', 'worker', 'parent'), true)
+  assert.equal(allowedAgentEdge('verdict', 'reviewer', 'parent'), true)
+  assert.equal(allowedAgentEdge('handoff', 'parent', 'reviewer'), true)
+  assert.equal(allowedAgentEdge('assign', 'worker', 'worker'), false)
+  assert.equal(allowedAgentEdge('progress', 'parent', 'worker'), false)
+  assert.equal(allowedAgentEdge('unknown', 'parent', 'worker'), false)
+})
+
+test('agent protocol: canonical json and secret redaction', () => {
+  assert.equal(canonicalJson({ b: 2, a: [1, { d: 4, c: 3 }] }), '{"a":[1,{"c":3,"d":4}],"b":2}')
+  assert.equal(canonicalJson(null), 'null')
+  assert.deepEqual(
+    redactSecrets({ api_key: 'value', nested: { token: 't', ok: 'visible' } }),
+    { api_key: '[redacted]', nested: { token: '[redacted]', ok: 'visible' } }
+  )
+  assert.equal(redactSecrets('Bearer abcdefghijklmnop'), '[redacted]')
+  assert.equal(redactSecrets('sk-abcdefghijkl'), '[redacted]')
+  assert.deepEqual(redactSecrets(['sk-abcdefghijkl', 42]), ['[redacted]', 42])
+})
+
+test('agent protocol: names are bounded', () => {
+  assert.equal(isValidAgentName('builder-1'), true)
+  assert.equal(isValidAgentName('Builder'), false)
+  assert.equal(isValidAgentName('1builder'), false)
+  assert.equal(isValidAgentName(''), false)
+  assert.equal(isValidAgentName('a'.repeat(51)), false)
+  assert.equal(isValidAgentName('a'.repeat(50)), true)
+})
+
+test('model fallback: chain parsing and candidates', () => {
+  assert.deepEqual(parseFallbackChain(' a > b > a > c '), ['a', 'b', 'c'])
+  assert.deepEqual(parseFallbackChain(null), [])
+  assert.deepEqual(fallbackCandidates('a>b>c', 'b'), ['c'])
+  assert.deepEqual(fallbackCandidates('a>b>c', 'z'), ['a', 'b', 'c'])
+  assert.deepEqual(fallbackCandidates(['a', 'b'], 'a'), ['b'])
+})
+
+test('model fallback: eligibility and session policy', () => {
+  assert.equal(isFallbackEligible(null), false)
+  assert.equal(isFallbackEligible({ code: 'gpu_unavailable' }), true)
+  for (const status of [429, 503, 504]) assert.equal(isFallbackEligible({ status }), true)
+  assert.equal(isFallbackEligible({ status: 500 }), false)
+  assert.equal(describeFallback(new Error('x'.repeat(600))).length, 500)
+  assert.equal(describeFallback(null), 'unknown error')
+  assert.equal(fallbackAllowed({ chain: ['a'] }), true)
+  assert.equal(fallbackAllowed({ chain: ['a'], sessionBound: true }), false)
+  assert.equal(fallbackAllowed({ chain: ['a'], sessionBound: true, allowSessions: true }), true)
+  assert.equal(fallbackAllowed({ chain: [] }), false)
 })
 
 const AUTHORITY_REF = {
