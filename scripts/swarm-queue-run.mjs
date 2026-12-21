@@ -33,7 +33,7 @@ import { createLeaseStore } from '../apps/api/src/toolchain/dispatch/lease-store
 import { acquireOrchestratorLock, releaseOrchestratorLock, orchestratorLockPath, readOrchestratorLock } from './swarm-orchestrator-lock.mjs'
 import { classifyFailure, classifyFailureTail } from './swarm-relay.mjs'
 import { entrypointAuthorizationGate } from '../apps/api/src/toolchain/dispatch/auth-authority.js'
-import { collectSwarmReadiness } from './swarm-readiness.mjs'
+import { collectSwarmReadiness, classifyReadinessDeferral, normalizeModelIdentity } from './swarm-readiness.mjs'
 import { resolveRepositoryRoot, checkExecutionCwdGate } from '../apps/api/src/toolchain/dispatch/repository-root.js'
 import { drainVerdictInbox } from '../apps/api/src/toolchain/dispatch/verdict-inbox.js'
 
@@ -789,6 +789,24 @@ async function main() {
       allowProviderBootstrap: job.type === 'plan'
     })
     if (!readiness.dispatchEligible) {
+      const deferral = classifyReadinessDeferral(readiness)
+      if (deferral.deferrable) {
+        const result = {
+          tick: 'pool_deferred',
+          status: 'pool_deferred',
+          taskId: task.taskId,
+          pool: deferral.pool || requestedQuotaPool || null,
+          reason: 'pool_deferred',
+          causes: deferral.causes,
+          verdict: readiness.verdict,
+          paths: { stateRoot: stateDir, queueDir, quotaLedgerDir, correction: resolvedRunnerPaths.stateDirCorrection },
+          ...simTelemetry,
+          readiness
+        }
+        if (opts.json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+        else process.stderr.write(`swarm-queue-run: pool deferred (${deferral.pool || 'unknown'}): ${deferral.causes.join(', ')}\n`)
+        process.exit(6)
+      }
       const result = { tick: 'readiness_blocked', taskId: task.taskId, reason: 'readiness_gate_blocked', verdict: readiness.verdict, paths: { stateRoot: stateDir, queueDir, quotaLedgerDir, correction: resolvedRunnerPaths.stateDirCorrection }, ...simTelemetry, readiness }
       if (opts.json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
       else process.stderr.write(`swarm-queue-run: dispatch blocked by readiness gate (${readiness.blockedCount} critical checks)\n`)
