@@ -49,7 +49,11 @@ import {
   parseFallbackChain,
   redactSecrets,
   createAdaptiveCpuLimit,
-  createModelMetrics
+  createModelMetrics,
+  normalizeIntent,
+  resolveScript,
+  scoreScriptIntent,
+  validateScriptInput
 } from '../../src/toolchain/dispatch/core/index.js'
 
 const NOW = Date.parse('2026-12-21T00:00:00.000Z')
@@ -591,4 +595,63 @@ test('progressive loop: thresholds and lesson cap are honored', () => {
   const capped = evaluateProgressiveLoop({ usageAdapters: adapters, thresholds: { maxLessonsPerRun: 1 } })
   assert.equal(capped.lessons.length, 1)
   assert.equal(capped.lessons[0].id, 'improve:cli:a')
+})
+
+test('agent scripts: intent normalization and scoring', () => {
+  assert.equal(normalizeIntent('Fix THE Build!'), 'fix the build')
+  assert.equal(normalizeIntent(42), '')
+  assert.equal(scoreScriptIntent('deploy server', 'deploy server'), 1)
+  assert.equal(scoreScriptIntent('deploy server', 'unrelated words'), 0)
+  assert.equal(scoreScriptIntent('', 'deploy'), 0)
+  assert.ok(Math.abs(scoreScriptIntent('build project', 'build project now') - (2 / 3 + 0.15)) < 1e-9)
+})
+
+test('agent scripts: resolution prefers verified and reports missing input', () => {
+  const scripts = [
+    { intent: 'deploy server', version: 1, verifiedAt: 123, inputSchema: {} },
+    { intent: 'deploy', version: 2, verifiedAt: null, inputSchema: {} }
+  ]
+  const verified = resolveScript(scripts, { intent: 'deploy server' })
+  assert.equal(verified.decision, 'script')
+  assert.equal(verified.script.version, 1)
+  assert.equal(verified.verified, true)
+
+  const needsInput = resolveScript(
+    [{ intent: 'deploy server', version: 1, verifiedAt: 1, inputSchema: { required: ['target'] } }],
+    { intent: 'deploy server', input: { target: '  ' } }
+  )
+  assert.equal(needsInput.decision, 'needs_input')
+  assert.deepEqual(needsInput.missingInputs, ['target'])
+
+  const noMatch = resolveScript(scripts, { intent: 'zzz' })
+  assert.equal(noMatch.decision, 'model')
+  assert.equal(noMatch.threshold, 0.5)
+
+  assert.deepEqual(resolveScript(scripts, { intent: ' ' }), {
+    error: { status: 400, body: { error: 'An intent is required.' } }
+  })
+
+  const withInput = resolveScript(
+    [{ intent: 'run', version: 1, verifiedAt: 1, inputSchema: {} }],
+    { intent: 'run', input: { a: 1 } }
+  )
+  assert.deepEqual(withInput.input, { a: 1 })
+  assert.deepEqual(
+    resolveScript([{ intent: 'run', version: 1, verifiedAt: 1, inputSchema: {} }], { intent: 'run', input: [1] }).input,
+    {}
+  )
+})
+
+test('agent scripts: registration validation is exact', () => {
+  assert.deepEqual(validateScriptInput({ name: 'deploy', intent: ' deploy ', command: ' echo ' }), {
+    name: 'deploy', intent: 'deploy', command: 'echo',
+    inputSchema: {}, outputSchema: {}, timeoutMs: 60000, costClass: 'free'
+  })
+  assert.equal(validateScriptInput(null).error, 'Script registration must be a JSON object.')
+  assert.match(validateScriptInput({ name: 'Deploy', intent: 'x', command: 'y' }).error, /Script name must start/)
+  assert.match(validateScriptInput({ name: 'd', intent: '', command: 'y' }).error, /Script intent must be/)
+  assert.match(validateScriptInput({ name: 'd', intent: 'x', command: '' }).error, /Script command must be/)
+  assert.match(validateScriptInput({ name: 'd', intent: 'x', command: 'y', input_schema: [] }).error, /input_schema must be a JSON object/)
+  assert.match(validateScriptInput({ name: 'd', intent: 'x', command: 'y', timeout_ms: 0 }).error, /Script timeout must be/)
+  assert.match(validateScriptInput({ name: 'd', intent: 'x', command: 'y', cost_class: 'gold' }).error, /Script cost class must be/)
 })

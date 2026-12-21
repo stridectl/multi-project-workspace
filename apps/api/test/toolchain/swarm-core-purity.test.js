@@ -26,6 +26,7 @@ const EXPECTED_EXPORTS = [
   'evaluate', 'isValidLevel', 'isValidPermissionClass', 'isValidProvenance', 'isValidSource', 'normalizeReference',
   'AGENT_AGENT_STATES', 'AGENT_MESSAGE_KINDS', 'AGENT_MESSAGE_STATES', 'AGENT_ROLES', 'AGENT_RUN_STATES', 'AGENT_TASK_OP_KINDS',
   'createAdaptiveCpuLimit', 'createModelMetrics',
+  'normalizeIntent', 'resolveScript', 'scoreScriptIntent', 'validateScriptInput',
   'allowedAgentEdge', 'canonicalJson', 'describeFallback', 'fallbackAllowed', 'fallbackCandidates',
   'isFallbackEligible', 'isTerminalRunState', 'isValidAgentName', 'parseFallbackChain',
   'redactSecrets', 'validateAgentSpec', 'validateEnvelope', 'validateRunInput',
@@ -121,7 +122,8 @@ test('core graph is repo-contained and stays in the declared pure roots', () => 
     rel === 'apps/api/src/agentProtocol.js' ||
     rel === 'apps/api/src/modelFallback.js' ||
     rel === 'apps/api/src/adaptiveCpuLimit.js' ||
-    rel === 'apps/api/src/modelMetrics.js'
+    rel === 'apps/api/src/modelMetrics.js' ||
+    rel === 'apps/api/src/agentScripts.js'
   const outside = [...graph.keys()].map((file) => relative(ROOT, file)).filter((rel) => !allowed(rel))
   assert.deepEqual(outside, [])
 })

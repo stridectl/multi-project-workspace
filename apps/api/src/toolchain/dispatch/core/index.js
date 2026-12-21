@@ -10,6 +10,7 @@
  */
 export { deriveIdempotencyKey, evaluateInFlight } from '../idempotency.js'
 export { createAdaptiveCpuLimit } from '../../../adaptiveCpuLimit.js'
+export { normalizeIntent, resolveScript, scoreScriptIntent, validateScriptInput } from '../../../agentScripts.js'
 export { createModelMetrics } from '../../../modelMetrics.js'
 export {
   AGENT_AGENT_STATES,
