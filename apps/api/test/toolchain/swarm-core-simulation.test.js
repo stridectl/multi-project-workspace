@@ -870,7 +870,7 @@ test('cli builder: per-CLI argv is deterministic', () => {
     buildCliCommand({ ...PORTS, cli: 'opencode', model: 'gpt', prompt: 'p', agent: 'build' }).reason,
     'opencode_requires_provider_for_model'
   )
-  assert.equal(buildCliCommand({ ...PORTS, cli: 'opencode', model: 'p/gpt', prompt: 'p' }).argv.at(-1), 'p')
+  assert.equal(buildCliCommand({ ...PORTS, cli: 'opencode', model: 'p/gpt', prompt: 'p', agent: 'build' }).argv.at(-1), 'p')
   assert.equal(
     buildCliCommand({ ...PORTS, cli: 'opencode', model: 'm', prompt: 'p', agent: 'root' }).reason,
     'opencode_invalid_agent:root'
