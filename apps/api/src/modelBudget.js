@@ -943,3 +943,109 @@ export function evaluateWeeklyPacingCore({
     ...(syncAudit ? { syncAudit } : {})
   }
 }
+
+// --- Reservation algebra (MODEL-BUDGET-PORT-001 Tier 2) --------------------
+// Pure over plain reservation records. The adapter keeps ownership of the
+// reservations Map and the reservation sequence; these helpers only decide
+// what the state transitions mean.
+
+/**
+ * Split reservation entries into the ones that still match a dispatch target
+ * and the expired ids a caller must delete. `entries` is any iterable of
+ * [reservationId, reservation] pairs (a Map works directly). Expired entries
+ * are reported, not deleted, so the owner decides when to mutate.
+ */
+export function partitionReservations(entries, { at, id, scope = '', ledgerId = null } = {}) {
+  const scoped = scope ?? ''
+  const pending = []
+  const expired = []
+  for (const [reservationId, reservation] of entries) {
+    if (reservation.expiresAt <= at) {
+      expired.push(reservationId)
+      continue
+    }
+    const matchesTarget = (ledgerId && reservation.ledgerId === ledgerId)
+      || (reservation.modelId === id && (reservation.scope ?? '') === scoped)
+    if (!matchesTarget) continue
+    pending.push(reservation)
+  }
+  return { pending, expired }
+}
+
+export function pendingAmountOf(pending, limit) {
+  let amount = 0
+  for (const reservation of pending) {
+    if (limit.unit === 'requests') amount += reservation.calls
+    else if (limit.unit === 'tokens') amount += reservation.tokens
+    else if (limit.unit === 'compute_seconds') amount += reservation.computeSeconds
+    else if (limit.unit === 'usd_micros') amount += reservation.usdMicros ?? 0
+  }
+  return amount
+}
+
+export function pendingCallsOf(pending) {
+  return pending.reduce((sum, reservation) => sum + reservation.calls, 0)
+}
+
+/**
+ * Wait reported when in-flight reservations are the only reason a limiter is
+ * blocked. Rolling limits report one full window; pool limits have no retry;
+ * otherwise the caller supplies the already-computed retryAt (or null).
+ */
+export function pendingWaitFromRetryAt(limit, at, retryAt) {
+  if (limit.reset === 'rolling') return Math.max(1, Math.ceil(limit.windowMs / 1000))
+  if (limit.reset === 'pool') return null
+  return retryAt === null ? null : Math.max(1, Math.ceil((retryAt - at) / 1000))
+}
+
+/**
+ * Normalize a reserve() request into the stored reservation fields. The id,
+ * model/scope/ledger identity and the Map insert stay with the adapter.
+ */
+export function normalizeReservationRequest({
+  at,
+  calls = 1,
+  tokens = 0,
+  computeSeconds = 0,
+  usdMicros = 0,
+  costUsd = 0,
+  ttlMs = 5 * 60 * 1000,
+  minTtlMs = 1000,
+  maxTtlMs = 60 * 60 * 1000,
+  defaultTtlMs = 5 * 60 * 1000
+} = {}) {
+  const requestedCalls = Number(calls)
+  const requestedTokens = Number(tokens)
+  const requestedCompute = Number(computeSeconds)
+  const explicitMicros = Number(usdMicros)
+  const explicitCostUsd = Number(costUsd)
+  const resolvedMicros = Number.isFinite(explicitMicros) && explicitMicros > 0
+    ? Math.ceil(explicitMicros)
+    : (Number.isFinite(explicitCostUsd) && explicitCostUsd > 0
+      ? Math.ceil(explicitCostUsd * 1_000_000)
+      : 0)
+  const ttl = Number(ttlMs)
+  return {
+    calls: Number.isFinite(requestedCalls) && requestedCalls > 0
+      ? Math.floor(requestedCalls)
+      : 1,
+    tokens: Number.isFinite(requestedTokens) && requestedTokens > 0
+      ? Math.floor(requestedTokens)
+      : 0,
+    computeSeconds: Number.isFinite(requestedCompute) && requestedCompute > 0
+      ? requestedCompute
+      : 0,
+    usdMicros: resolvedMicros,
+    expiresAt: at + (Number.isFinite(ttl)
+      ? Math.min(maxTtlMs, Math.max(minTtlMs, ttl))
+      : defaultTtlMs)
+  }
+}
+
+/** Calls to record on settle: an explicit positive count wins, else the reserved calls. */
+export function settledCallCount(reservation, calls) {
+  const count = Number(calls)
+  return Number.isFinite(count) && count > 0
+    ? Math.floor(count)
+    : reservation.calls
+}

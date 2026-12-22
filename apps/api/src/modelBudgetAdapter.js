@@ -8,7 +8,9 @@ import {
   OBSERVED_COOLDOWN_POLICY, OBSERVED_DAY, OBSERVED_REQUESTS_POLICY, resolveQuotaProfiles,
   resolveQuotaTarget, RETENTION_MS, startOfFixedWindow, SYNCED_AT_POLICY,
   SYNCED_WEEK_RESET_POLICY, bucketForWindow, evaluateWeeklyPacingCore, nextRetryAt,
-  observedCapFromRows, observedDayShape, pruneRollingEvents, resetSecondsFromRetryAt,
+  observedCapFromRows, observedDayShape, partitionReservations, pendingAmountOf,
+  pendingCallsOf, pendingWaitFromRetryAt, normalizeReservationRequest,
+  settledCallCount, pruneRollingEvents, resetSecondsFromRetryAt,
   rollingRetryAt, rollingUsed, withinLimit
 } from './modelBudget.js'
 
@@ -219,18 +221,8 @@ export function createModelBudget({
   // Drop expired reservations before they can block a call; the caller owns
   // the TTL so a crashed dispatcher cannot reserve a provider forever.
   function pendingReservations(id, scope, at, ledgerId) {
-    const scoped = scope ?? ''
-    const pending = []
-    for (const [reservationId, reservation] of reservations) {
-      if (reservation.expiresAt <= at) {
-        reservations.delete(reservationId)
-        continue
-      }
-      const matchesTarget = (ledgerId && reservation.ledgerId === ledgerId)
-        || (reservation.modelId === id && (reservation.scope ?? '') === scoped)
-      if (!matchesTarget) continue
-      pending.push(reservation)
-    }
+    const { pending, expired } = partitionReservations(reservations, { at, id, scope, ledgerId })
+    for (const reservationId of expired) reservations.delete(reservationId)
     return pending
   }
 
@@ -250,31 +242,16 @@ export function createModelBudget({
     })
   }
 
-  function pendingAmount(pending, limit) {
-    let amount = 0
-    for (const reservation of pending) {
-      if (limit.unit === 'requests') amount += reservation.calls
-      else if (limit.unit === 'tokens') amount += reservation.tokens
-      else if (limit.unit === 'compute_seconds') amount += reservation.computeSeconds
-      else if (limit.unit === 'usd_micros') amount += reservation.usdMicros ?? 0
-    }
-    return amount
-  }
-
-  function pendingCalls(pending) {
-    return pending.reduce((sum, reservation) => sum + reservation.calls, 0)
-  }
-
   // A reservation is not usage yet, so it has no place in the rolling ledger.
   // When reservations are the only reason a limiter is blocked, report the
   // limiter's own wait (one full window for rolling limits) instead of a
   // misleading zero. Waiting for the ledger to reset is the conservative
   // answer: releasing or settling the reservation can only free the slot early.
   function pendingWaitSeconds(id, limit, at) {
-    if (limit.reset === 'rolling') return Math.max(1, Math.ceil(limit.windowMs / 1000))
-    if (limit.reset === 'pool') return null
-    const retryAt = retryAtFor(id, limit, at)
-    return retryAt === null ? null : Math.max(1, Math.ceil((retryAt - at) / 1000))
+    if (limit.reset === 'rolling' || limit.reset === 'pool') {
+      return pendingWaitFromRetryAt(limit, at, null)
+    }
+    return pendingWaitFromRetryAt(limit, at, retryAtFor(id, limit, at))
   }
 
   function snapshot(id, scope) {
@@ -286,7 +263,7 @@ export function createModelBudget({
     const pending = pendingReservations(id, scope, at, observedId)
     const dayBucket = startOfFixedWindow(at, dayShape)
     const observedRequests = readBucket(observedId, OBSERVED_REQUESTS_POLICY, dayBucket)
-      + pendingCalls(pending)
+      + pendingCallsOf(pending)
     const cap = observedCap(observedId, at, dayShape)
     const hasObserved = observedRequests > 0 || cap !== null
     if ((!limits || limits.length === 0) && !hasObserved) return undefined
@@ -294,7 +271,7 @@ export function createModelBudget({
     const supportedUsage = usageSeen.get(observedId) ?? usageSeen.get(id)
     const limiters = (limits ?? []).map((limit) => {
       const baseUsed = usedFor(observedId, limit, at)
-      const used = baseUsed + pendingAmount(pending, limit)
+      const used = baseUsed + pendingAmountOf(pending, limit)
       const bucket = limit.reset === 'rolling' || limit.reset === 'pool'
         ? null
         : bucketFor(observedId, limit, at)
@@ -538,17 +515,6 @@ export function createModelBudget({
     costUsd = 0,
     ttlMs = 5 * 60 * 1000
   } = {}) {
-    const requestedCalls = Number(calls)
-    const requestedTokens = Number(tokens)
-    const requestedCompute = Number(computeSeconds)
-    const explicitMicros = Number(usdMicros)
-    const explicitCostUsd = Number(costUsd)
-    const resolvedMicros = Number.isFinite(explicitMicros) && explicitMicros > 0
-      ? Math.ceil(explicitMicros)
-      : (Number.isFinite(explicitCostUsd) && explicitCostUsd > 0
-        ? Math.ceil(explicitCostUsd * 1_000_000)
-        : 0)
-    const ttl = Number(ttlMs)
     const budget = snapshot(id, scope)
     if (budget && !budget.ok) {
       return { ok: false, budget, retryAfter: budget.retryAfter }
@@ -556,25 +522,24 @@ export function createModelBudget({
     const at = now()
     const reservationId = `res_${at}_${++reservationSeq}`
     const ledgerId = resolveQuotaTarget(configs, id, scope).ledgerId
+    const normalized = normalizeReservationRequest({
+      at,
+      calls,
+      tokens,
+      computeSeconds,
+      usdMicros,
+      costUsd,
+      ttlMs,
+      minTtlMs: MIN_RESERVATION_TTL_MS,
+      maxTtlMs: MAX_RESERVATION_TTL_MS
+    })
     reservations.set(reservationId, {
       id: reservationId,
       modelId: id,
       scope: scope ?? '',
       ledgerId,
-      calls: Number.isFinite(requestedCalls) && requestedCalls > 0
-        ? Math.floor(requestedCalls)
-        : 1,
-      tokens: Number.isFinite(requestedTokens) && requestedTokens > 0
-        ? Math.floor(requestedTokens)
-        : 0,
-      computeSeconds: Number.isFinite(requestedCompute) && requestedCompute > 0
-        ? requestedCompute
-        : 0,
-      usdMicros: resolvedMicros,
       createdAt: at,
-      expiresAt: at + (Number.isFinite(ttl)
-        ? Math.min(MAX_RESERVATION_TTL_MS, Math.max(MIN_RESERVATION_TTL_MS, ttl))
-        : 5 * 60 * 1000)
+      ...normalized
     })
     return { ok: true, reservationId, budget }
   }
@@ -586,10 +551,7 @@ export function createModelBudget({
     const reservation = reservations.get(reservationId)
     if (!reservation) return { settled: false }
     reservations.delete(reservationId)
-    const count = Number(calls)
-    const settledCalls = Number.isFinite(count) && count > 0
-      ? Math.floor(count)
-      : reservation.calls
+    const settledCalls = settledCallCount(reservation, calls)
     record(reservation.modelId, settledCalls, reservation.scope || undefined)
     if (usage) recordUsage(reservation.modelId, usage, reservation.scope || undefined)
     return { settled: true, budget: snapshot(reservation.modelId, reservation.scope || undefined) }
