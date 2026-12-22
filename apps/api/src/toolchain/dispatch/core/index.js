@@ -27,6 +27,15 @@ export {
 } from '../task-prioritizer.js'
 export { classifyOutcome } from '../outcome-classifier.js'
 export {
+  DEFAULT_COMPACT_THRESHOLDS,
+  applyCompactPrefix,
+  compactTurns,
+  contextBudget,
+  isCanonicalEnvelope,
+  parseJsonl,
+  verifyCompactionIntegrity
+} from '../session-compaction-core.js'
+export {
   DEFAULT_FIVE_HOUR_CAPS,
   WINDOW_DURATION_MS,
   evaluateFiveHourCap,

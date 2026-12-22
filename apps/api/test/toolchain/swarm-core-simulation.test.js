@@ -67,7 +67,14 @@ import {
   CAPABILITY_MANIFEST_SCHEMA,
   CLI_COMMAND_SPECS,
   CLI_VERIFIED_AT,
-  buildCapabilityManifest
+  buildCapabilityManifest,
+  DEFAULT_COMPACT_THRESHOLDS,
+  applyCompactPrefix,
+  compactTurns,
+  contextBudget,
+  isCanonicalEnvelope,
+  parseJsonl,
+  verifyCompactionIntegrity
 } from '../../src/toolchain/dispatch/core/index.js'
 
 const NOW = Date.parse('2026-12-21T00:00:00.000Z')
@@ -787,4 +794,63 @@ test('cli specs and capability manifest are exact', () => {
     assert.equal(entry.headlessSupported, true)
     assert.equal(entry.mergeNativeArtifacts, false)
   }
+})
+
+test('session compaction: prefixes, parsing, envelopes', () => {
+  assert.equal(applyCompactPrefix('hi', 'compact_prefix'), '/compact hi')
+  assert.equal(applyCompactPrefix('  /compact hi', 'compact_prefix'), '  /compact hi')
+  assert.equal(applyCompactPrefix('hi', 'rotate_session'), 'hi')
+  assert.equal(applyCompactPrefix(null, 'compact_prefix'), '/compact ')
+  assert.deepEqual(parseJsonl(' {"a":1}\n\nnot json\n{"b":2} '), [{ a: 1 }, { b: 2 }])
+  assert.deepEqual(parseJsonl(null), [])
+  assert.equal(isCanonicalEnvelope({ schema: 'state/v1' }), true)
+  assert.equal(isCanonicalEnvelope({ schema: 'plain' }), false)
+  assert.equal(isCanonicalEnvelope(null), false)
+})
+
+test('session compaction: folds prose, preserves envelopes, verifies integrity', () => {
+  const now = () => 'T'
+  const plain = (n) => ({ prompt: `p${n}`, reply: `r${n}` })
+  assert.deepEqual(compactTurns([plain(1), plain(2)], { keepRecent: 4, now }), {
+    compacted: false, beforeCount: 2, afterCount: 2, foldedCount: 0,
+    turns: [plain(1), plain(2)], preservedEnvelopes: 0
+  })
+
+  const envelope = { schema: 'state/v1', payload: { x: 1 } }
+  const turns = [plain(1), envelope, plain(2), plain(3), plain(4), plain(5)]
+  const result = compactTurns(turns, { keepRecent: 2, now })
+  assert.equal(result.compacted, true)
+  assert.equal(result.beforeCount, 6)
+  assert.equal(result.foldedCount, 3)
+  assert.equal(result.preservedEnvelopes, 1)
+  assert.equal(result.afterCount, 4)
+  assert.equal(result.turns[0].role, 'summary')
+  assert.equal(result.turns[0].compactedTurns, 3)
+  assert.equal(result.turns[0].compactedAt, 'T')
+  assert.deepEqual(result.turns.slice(1, 3), [plain(4), plain(5)])
+  assert.deepEqual(result.turns[3], envelope)
+
+  assert.deepEqual(verifyCompactionIntegrity(turns, result.turns), {
+    ok: true, envelopesTotal: 1, preservedCount: 1, lost: []
+  })
+  assert.deepEqual(verifyCompactionIntegrity(turns, result.turns.filter((t) => t !== envelope)), {
+    ok: false, envelopesTotal: 1, preservedCount: 0, lost: ['state/v1']
+  })
+})
+
+test('session compaction: context budget verdicts and prune advice', () => {
+  const budget = contextBudget({
+    bytes: 10,
+    lines: 1,
+    usageAdapters: [
+      { kind: 'cli', adapter: 'a', okRate: 1, total: 3 },
+      { kind: 'cli', adapter: 'b', okRate: 0.5, total: 9 },
+      { kind: 'cli', adapter: 'c', okRate: 1, total: 2 }
+    ]
+  })
+  assert.equal(budget.withinBudget, true)
+  assert.equal(budget.verdict, 'within_budget')
+  assert.deepEqual(budget.pruneCandidates, ['cli:a'])
+  assert.equal(contextBudget({ bytes: DEFAULT_COMPACT_THRESHOLDS.jsonlBytes + 1 }).verdict, 'over_byte_budget')
+  assert.equal(contextBudget({ lines: DEFAULT_COMPACT_THRESHOLDS.jsonlLines + 1 }).verdict, 'over_line_budget')
 })
