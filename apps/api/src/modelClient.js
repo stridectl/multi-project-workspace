@@ -6,6 +6,18 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { createHash } from 'node:crypto'
 import { GEMINI_API_FREE_TIER_MODELS, isProOnlyGeminiModel } from './modelRegistry.js'
+import {
+  estimateTokens,
+  isCapacityError,
+  isEntitlementError,
+  isFreeTierVerificationError,
+  isRateLimitText,
+  joinMessagesForPrompt,
+  parseCliRetryDelaySeconds,
+  parseRetryAfter as coreParseRetryAfter,
+  retrySecondsFromText,
+  stripAnsi
+} from './modelClientCore.js'
 
 const execFileAsync = promisify(execFile)
 const RESULT_SENTINEL = '__WORKSPACE_MODEL_RESULT__'
@@ -17,6 +29,10 @@ const DEFAULT_COLAB_TIMEOUT_MS = 900000
 const DEFAULT_KAGGLE_TIMEOUT_MS = 3600000
 const SCRIPTS_DIR = fileURLToPath(new URL('../../../scripts', import.meta.url))
 
+function parseRetryAfter(value, now = Date.now()) {
+  return coreParseRetryAfter(value, now)
+}
+
 export class ModelCallError extends Error {
   constructor(message, status = 502, { retryAfter, code, details } = {}) {
     super(message)
@@ -26,10 +42,6 @@ export class ModelCallError extends Error {
     if (code) this.code = code
     if (details) this.details = details
   }
-}
-
-function stripAnsi(value) {
-  return String(value ?? '').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
 }
 
 // `colab status -s NAME` is the only authoritative source for what the
@@ -56,31 +68,6 @@ export function parseColabStatus(output) {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-function errorText(error) {
-  return String(error?.message || error || '').toLowerCase()
-}
-
-function isCapacityError(error) {
-  const message = errorText(error)
-  return (
-    message.includes('service unavailable')
-    || message.includes('503')
-    || message.includes('capacity')
-    || message.includes('resource exhausted')
-    || message.includes('try again later')
-  )
-}
-
-function isEntitlementError(error) {
-  const message = errorText(error)
-  return (
-    message.includes('rejected accelerator')
-    || message.includes('quota or entitlement')
-    || message.includes('not have quota')
-    || message.includes('entitlement')
-  )
 }
 
 async function defaultRunCommand(command, args, {
@@ -125,66 +112,6 @@ async function defaultRunCommand(command, args, {
   }
 }
 
-function parseRetryAfter(value, now = Date.now()) {
-  if (value === null || value === undefined || value === '') return undefined
-  const text = String(value).trim()
-  const seconds = Number(text)
-  if (Number.isFinite(seconds)) return Math.max(0, Math.ceil(seconds))
-  const timestamp = Date.parse(text)
-  if (Number.isFinite(timestamp)) {
-    return Math.max(0, Math.ceil((timestamp - now) / 1000))
-  }
-  return undefined
-}
-
-// Providers describe retry delays inconsistently: numeric fields, compact
-// "retryDelay":"69235s" JSON, and human "retry in 19h13m55s" prose. Read only
-// what the error itself reports - never a vendor table - and fail soft.
-function retrySecondsFromText(text) {
-  if (typeof text !== 'string' || !text) return null
-  const compact = text.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/i)
-  if (compact) {
-    const seconds = Number(compact[1])
-    if (Number.isFinite(seconds) && seconds > 0) return seconds
-  }
-  const human = text.match(
-    /retry\s+(?:in|after)\s+(\d+(?:\.\d+)?)h(?:(\d+(?:\.\d+)?)m)?(?:(\d+(?:\.\d+)?)s)?/i
-  )
-  if (human) {
-    const total = (Number(human[1]) || 0) * 3600 +
-      (Number(human[2]) || 0) * 60 +
-      (Number(human[3]) || 0)
-    if (total > 0) return total
-  }
-  const secondsOnly = text.match(/retry\s+(?:in|after)\s+(?:about\s+)?(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds?)\b/i)
-  if (secondsOnly) {
-    const seconds = Number(secondsOnly[1])
-    if (Number.isFinite(seconds) && seconds > 0) return seconds
-  }
-  return null
-}
-
-function isRateLimitText(text) {
-  return /\b429\b|rate.?limit|quota.?exhausted|RESOURCE_EXHAUSTED|too many requests|\b(?:tokens|requests)\s+per\s+(?:minute|hour|day)\b|\b(?:TPM|RPM|TPD|RPD)\b[\s\S]{0,40}\bLimit\b/i.test(String(text ?? ''))
-}
-
-function estimateTokens(text) {
-  const value = String(text ?? '')
-  return value ? Math.max(1, Math.ceil(value.length / 4)) : 0
-}
-
-function joinMessagesForPrompt(messages = []) {
-  return messages
-    .map((message) => `${message.role}: ${message.content}`)
-    .join('\n\n')
-}
-
-// Existing probe detection (allowConfigSource): a lane with an explicit
-// isolated config (configHome and/or --no-keyring) keeps its credential in
-// that config, so the parent GEMINI_API_KEY must not leak into the child.
-// The default lane has no such config: pass GEMINI_API_KEY through when
-// present so env-configured setups work alongside keyring ones (#474 X11).
-// Only env var names are considered here; values are never logged.
 function geminiApiHasIsolatedConfig(model) {
   return Boolean(model?.cli?.configHome || model?.cli?.noKeyring)
 }
@@ -255,10 +182,6 @@ export function parseGeminiApiWhoami(stdout, { allowConfigSource = false } = {})
       ? 'The gemini-api CLI does not have a [keyring] or [config] credential configured (run `HOME=<dir> gemini-api configure --no-keyring`).'
       : 'The gemini-api CLI does not have a [keyring] API key configured (run `gemini-api configure`).'
   }
-}
-
-function isFreeTierVerificationError(text) {
-  return /FREE_TIER_VERIFICATION_REQUIRED|free_tier_verification_required/i.test(String(text ?? ''))
 }
 
 export function parseGeminiApiOutput(stdout) {
@@ -425,15 +348,6 @@ export function parseAgyOutput(stdout) {
   }
 
   return { conversationId, text, error, usage }
-}
-
-function parseCliRetryDelaySeconds(error) {
-  if (!error || typeof error !== 'object') return undefined
-  const direct = Number(error.retryAfter ?? error.retry_after)
-  if (Number.isFinite(direct) && direct > 0) return direct
-  const message = typeof error.message === 'string' ? error.message : ''
-  const body = typeof error.response?.body === 'string' ? error.response.body : ''
-  return retrySecondsFromText(message) ?? retrySecondsFromText(body) ?? undefined
 }
 
 function parseContent(result) {
