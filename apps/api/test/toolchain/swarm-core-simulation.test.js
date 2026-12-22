@@ -64,6 +64,13 @@ import {
   evaluateFiveHourCap,
   WINDOW_DURATION_MS,
   CAPABILITY_MANIFEST_OWNER,
+  BILLING_RANK,
+  billingRank,
+  compareRosterCandidates,
+  modelProviderKey,
+  quotaScopeForModel,
+  estimateGeminiPaidCostMicros,
+  resolveQuotaProfiles,
   CAPABILITY_MANIFEST_SCHEMA,
   CLI_COMMAND_SPECS,
   CLI_VERIFIED_AT,
@@ -996,4 +1003,54 @@ test('session cache: worker prefix respects the tight TPM cap', () => {
   const loose = buildWorkerHandoffPrefix({ database, model: 'other' })
   assert.ok(loose.length > 240)
   assert.ok(loose.length <= 600)
+})
+
+test('model scope: provider keys and quota scope', () => {
+  assert.equal(modelProviderKey(null), '')
+  assert.equal(modelProviderKey({ provider: 'agy', scope: 'claude-sonnet' }), 'agy:claude-gpt')
+  assert.equal(modelProviderKey({ provider: 'agy', scope: 'gemini-2.5-flash' }), 'agy:gemini')
+  assert.equal(modelProviderKey({ provider: 'opencode', scope: 'console-google/gemini' }), 'opencode:console-google')
+  assert.equal(modelProviderKey({ provider: 'gemini-api' }), 'gemini-api:gcp-project')
+  assert.equal(modelProviderKey({ provider: 'serverless', id: 'm' }), 'serverless:m')
+  assert.equal(modelProviderKey({ provider: 'other', scope: 's' }), 'other:s')
+  assert.equal(modelProviderKey({ provider: 'other' }), 'other')
+  assert.equal(quotaScopeForModel({ cli: { model: ' m ' } }), 'm')
+  assert.equal(quotaScopeForModel({ apiModel: 'a' }), 'a')
+  assert.equal(quotaScopeForModel({}), undefined)
+})
+
+test('model scope: billing rank and roster ordering', () => {
+  assert.equal(billingRank({}), 0)
+  assert.equal(billingRank({ billingCategory: 'free' }), 0)
+  assert.equal(billingRank({ billingCategory: 'subscription' }), 1)
+  assert.equal(billingRank({ billingCategory: 'payg' }), 2)
+  assert.equal(billingRank({ billingCategory: 'mystery' }), 3)
+  assert.equal(BILLING_RANK.get('payg'), 2)
+
+  assert.ok(compareRosterCandidates({ ok: true }, { ok: false }) < 0)
+  assert.ok(compareRosterCandidates({ ok: true, billingCategory: 'free' }, { ok: true, billingCategory: 'payg' }) < 0)
+  assert.ok(compareRosterCandidates({ ok: true, autoSelect: false, execution: 'single' }, { ok: true }) > 0)
+  assert.ok(compareRosterCandidates({ ok: true, headroom: 1 }, { ok: true, headroom: 5 }) > 0)
+  assert.ok(compareRosterCandidates({ ok: true, priority: 1 }, { ok: true, priority: 9 }) > 0)
+  assert.equal(compareRosterCandidates({ ok: true }, { ok: true }), 0)
+})
+
+test('model budget: pure cost estimation and quota profiles', () => {
+  assert.equal(estimateGeminiPaidCostMicros(null), 0)
+  assert.equal(estimateGeminiPaidCostMicros({ promptTokens: 100, completionTokens: 50 }, '', {}), 200)
+  assert.equal(estimateGeminiPaidCostMicros({ promptTokens: 100, completionTokens: 50 }, 'gemini-pro', {}), 800)
+  assert.equal(estimateGeminiPaidCostMicros({ costUsd: 0.0001234 }, '', {}), 123)
+  assert.equal(
+    estimateGeminiPaidCostMicros({ promptTokens: 100, completionTokens: 50 }, '', { GEMINI_API_PAID_INPUT_USD_PER_1M_TOKENS: '1' }),
+    250
+  )
+  assert.equal(estimateGeminiPaidCostMicros({ totalTokens: 10 }, '', {}), 30)
+
+  assert.equal(resolveQuotaProfiles({ env: {} }) instanceof Map, true)
+  const custom = resolveQuotaProfiles({
+    env: { AI_QUOTA_PROFILES: JSON.stringify({ 'my-model': [{ key: 'AI_MAX_REQUESTS_PER_DAY', unit: 'requests', window: 'day', limit: 5 }] }) },
+    profiles: { 'other-model': [{ unit: 'requests', window: 'day', limit: 2 }] }
+  })
+  assert.equal(custom.has('other-model'), true)
+  assert.equal(custom.has('my-model'), true)
 })

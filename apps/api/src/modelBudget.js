@@ -22,7 +22,7 @@
  * never overwrites configured profiles; token usage is never guessed, so
  * recordUsage stays gated on configured metered limits.
  */
-import { agyQuotaPoolForScope } from './modelRegistry.js'
+import { agyQuotaPoolForScope } from './toolchain/dispatch/model-scope-core.js'
 
 const MINUTE = 60000
 export const HOUR = 60 * MINUTE

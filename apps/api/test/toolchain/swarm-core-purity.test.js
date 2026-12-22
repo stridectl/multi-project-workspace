@@ -34,6 +34,8 @@ const EXPECTED_EXPORTS = [
   'isCliBinaryAvailableCore', 'resolveCliBinaryCore',
   'assertSwarmAgentAuthorization', 'createSwarmModelAuthorization',
   'buildWorkerHandoffPrefix', 'computeCacheFingerprint', 'detectCacheDrift', 'formatCompactHandoffPrefix', 'getLatestSessionHandoff',
+  'BILLING_RANK', 'billingRank', 'compareRosterCandidates', 'modelProviderKey', 'quotaScopeForModel',
+  'estimateGeminiPaidCostMicros', 'resolveQuotaProfiles',
   'DEFAULT_COMPACT_THRESHOLDS', 'applyCompactPrefix', 'compactTurns', 'contextBudget', 'isCanonicalEnvelope', 'parseJsonl', 'verifyCompactionIntegrity',
   'allowedAgentEdge', 'canonicalJson', 'describeFallback', 'fallbackAllowed', 'fallbackCandidates',
   'isFallbackEligible', 'isTerminalRunState', 'isValidAgentName', 'parseFallbackChain',
@@ -133,7 +135,9 @@ test('core graph is repo-contained and stays in the declared pure roots', () => 
     rel === 'apps/api/src/modelMetrics.js' ||
     rel === 'apps/api/src/agentScripts.js' ||
     rel === 'apps/api/src/swarmAuthorization.js' ||
-    rel === 'apps/api/src/sessionCache.js'
+    rel === 'apps/api/src/sessionCache.js' ||
+    rel === 'apps/api/src/modelBudget.js' ||
+    rel === 'apps/api/src/providerQuota.js'
   const outside = [...graph.keys()].map((file) => relative(ROOT, file)).filter((rel) => !allowed(rel))
   assert.deepEqual(outside, [])
 })

@@ -10,7 +10,7 @@ import {
   agyQuotaPoolForScope,
   isProOnlyGeminiModel,
   resolveBillingCategoryForScope
-} from './modelRegistry.js'
+} from './toolchain/dispatch/model-scope-core.js'
 
 export const BILLING_RANK = new Map([
   ['free', 0],
