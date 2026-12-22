@@ -68,6 +68,7 @@ import {
   CLI_COMMAND_SPECS,
   CLI_VERIFIED_AT,
   buildCapabilityManifest,
+  buildCliCommand,
   DEFAULT_COMPACT_THRESHOLDS,
   applyCompactPrefix,
   compactTurns,
@@ -838,6 +839,76 @@ test('session compaction: folds prose, preserves envelopes, verifies integrity',
   })
 })
 
+const PORTS = {
+  env: {},
+  resolveBinary: (cli, env) => `bin:${cli}:${env.MARK ?? 'none'}`,
+  evaluateCompaction: () => ({ action: 'none' }),
+  applyCompactPrefixFn: (prompt) => `/compact ${prompt}`
+}
+
+test('cli builder: validation and fail-closed reasons', () => {
+  assert.deepEqual(
+    buildCliCommand({ ...PORTS, cli: 'nope', model: 'm', prompt: 'p', cwd: '/w' }),
+    { ok: false, reason: 'cli_flags_unverified:nope' }
+  )
+  assert.equal(buildCliCommand({ ...PORTS, cli: 'agy', prompt: 'p' }).reason, 'model_required')
+  assert.equal(buildCliCommand({ ...PORTS, cli: 'agy', model: 'm', prompt: '  ' }).reason, 'prompt_required')
+  assert.equal(buildCliCommand({ ...PORTS, cli: 'agy', model: 'm', prompt: '-x' }).reason, 'prompt_must_not_start_with_dash')
+  assert.equal(buildCliCommand({ ...PORTS, cli: 'agy', model: 'm', prompt: 'p', resume: true }).reason, 'resume_requires_session_id')
+})
+
+test('cli builder: per-CLI argv is deterministic', () => {
+  assert.deepEqual(
+    buildCliCommand({ ...PORTS, cli: 'agy', model: 'm', prompt: 'p', sessionId: 's', resume: true }),
+    { ok: true, bin: 'bin:agy:none', argv: ['--print', 'p', '--model', 'm', '--conversation', 's'], prompt: 'p' }
+  )
+  assert.deepEqual(
+    buildCliCommand({ ...PORTS, cli: 'opencode', model: 'gpt', provider: 'p', prompt: 'p', role: 'planner' }).argv,
+    ['--standalone', 'run', '--agent', 'plan', '--model', 'p/gpt', 'p']
+  )
+  assert.equal(
+    buildCliCommand({ ...PORTS, cli: 'opencode', model: 'gpt', prompt: 'p', agent: 'build' }).reason,
+    'opencode_requires_provider_for_model'
+  )
+  assert.equal(buildCliCommand({ ...PORTS, cli: 'opencode', model: 'p/gpt', prompt: 'p' }).argv.at(-1), 'p')
+  assert.equal(
+    buildCliCommand({ ...PORTS, cli: 'opencode', model: 'm', prompt: 'p', agent: 'root' }).reason,
+    'opencode_invalid_agent:root'
+  )
+  assert.deepEqual(
+    buildCliCommand({ ...PORTS, cli: 'cline', model: 'm', prompt: 'p', cwd: '/w', role: 'worker' }).argv,
+    ['--cwd', '/w', '--json', '--yolo', '--model', 'm', 'p']
+  )
+  assert.ok(
+    buildCliCommand({ ...PORTS, cli: 'cline', model: 'm', prompt: 'p', cwd: '/w', role: 'reviewer' }).argv.includes('--plan')
+  )
+  assert.deepEqual(
+    buildCliCommand({ ...PORTS, cli: 'hermes', model: 'm', prompt: 'p', cwd: '/w', hermesSessionOverride: 'h1' }).argv,
+    ['-z', 'p', '-m', 'm', '--in', '/w', '--resume', 'h1']
+  )
+  assert.deepEqual(
+    buildCliCommand({ ...PORTS, cli: 'copilot', model: 'm', prompt: 'p', sessionId: 's', resume: true }).argv,
+    ['--resume=s', '--model', 'm', '-p', 'p']
+  )
+})
+
+test('cli builder: injected compaction changes only the prompt/flag', () => {
+  const compacted = buildCliCommand({
+    ...PORTS,
+    cli: 'agy', model: 'm', prompt: 'p', sessionId: 's', resume: true,
+    evaluateCompaction: () => ({ action: 'compact_prefix', reason: 'big', bytes: 10, lines: 2 })
+  })
+  assert.equal(compacted.prompt, '/compact p')
+  assert.deepEqual(compacted.argv.slice(0, 2), ['--print', '/compact p'])
+  assert.deepEqual(compacted.compaction, { action: 'compact_prefix', reason: 'big', bytes: 10, lines: 2 })
+
+  const rotated = buildCliCommand({
+    ...PORTS,
+    cli: 'agy', model: 'm', prompt: 'p', sessionId: 's', resume: true,
+    evaluateCompaction: () => ({ action: 'rotate_session', reason: 'huge', bytes: 1, lines: 1 })
+  })
+  assert.deepEqual(rotated.argv, ['--print', 'p', '--model', 'm'])
+})
 test('session compaction: context budget verdicts and prune advice', () => {
   const budget = contextBudget({
     bytes: 10,
