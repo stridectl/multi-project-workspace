@@ -24,7 +24,7 @@ export {
   OPENCODE_PROVIDERS,
   SERVERLESS_MODEL_DEFINITION
 } from '../model-definitions-core.js'
-export { estimateGeminiPaidCostMicros, resolveQuotaProfiles } from '../../../modelBudget.js'
+export { estimateGeminiPaidCostMicros, resolveQuotaProfiles, snapshotEnv } from '../../../modelBudget.js'
 export {
   BILLING_RANK,
   billingRank,

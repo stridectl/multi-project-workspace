@@ -36,7 +36,7 @@ const EXPECTED_EXPORTS = [
   'buildWorkerHandoffPrefix', 'computeCacheFingerprint', 'detectCacheDrift', 'formatCompactHandoffPrefix', 'getLatestSessionHandoff',
   'BILLING_RANK', 'billingRank', 'compareRosterCandidates', 'modelProviderKey', 'quotaScopeForModel',
   'AGY_POOL_DEFAULT_MODELS', 'AGY_QUOTA_POOLS', 'EXTERNAL_MODEL_DEFINITIONS', 'GEMINI_API_FREE_TIER_MODELS', 'LOCAL_MODEL_DEFINITIONS', 'OPENCODE_PROVIDERS', 'SERVERLESS_MODEL_DEFINITION',
-  'estimateGeminiPaidCostMicros', 'resolveQuotaProfiles',
+  'estimateGeminiPaidCostMicros', 'resolveQuotaProfiles', 'snapshotEnv',
   'DEFAULT_COMPACT_THRESHOLDS', 'applyCompactPrefix', 'compactTurns', 'contextBudget', 'isCanonicalEnvelope', 'parseJsonl', 'verifyCompactionIntegrity',
   'allowedAgentEdge', 'canonicalJson', 'describeFallback', 'fallbackAllowed', 'fallbackCandidates',
   'isFallbackEligible', 'isTerminalRunState', 'isValidAgentName', 'parseFallbackChain',

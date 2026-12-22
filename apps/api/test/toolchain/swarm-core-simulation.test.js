@@ -78,6 +78,7 @@ import {
   quotaScopeForModel,
   estimateGeminiPaidCostMicros,
   resolveQuotaProfiles,
+  snapshotEnv,
   CAPABILITY_MANIFEST_SCHEMA,
   CLI_COMMAND_SPECS,
   CLI_VERIFIED_AT,
@@ -1052,6 +1053,15 @@ test('model budget: pure cost estimation and quota profiles', () => {
     250
   )
   assert.equal(estimateGeminiPaidCostMicros({ totalTokens: 10 }, '', {}), 30)
+
+  const liveEnv = { A: '1' }
+  const frozen = snapshotEnv(liveEnv)
+  assert.notEqual(frozen, liveEnv)
+  assert.equal(Object.isFrozen(frozen), true)
+  assert.equal(frozen.A, '1')
+  liveEnv.A = '2'
+  assert.equal(frozen.A, '1')
+  assert.deepEqual(snapshotEnv(undefined), {})
 
   assert.equal(resolveQuotaProfiles({ env: {} }) instanceof Map, true)
   const custom = resolveQuotaProfiles({
