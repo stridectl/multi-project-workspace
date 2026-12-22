@@ -32,33 +32,33 @@ export function buildCliCommand(options = {}) {
 
 
 /** Resolve the isolated headless OpenCode binary without consulting Desktop or HTTP services. */
-export function resolveCliBinary(cli, env = process.env) {
-  const spec = CLI_COMMAND_SPECS[cli]
-  if (!spec) return null
-  if (cli !== 'opencode') return spec.bin
-  const candidates = [
-    env.OPENCODE_BIN,
-    join(env.HOME || homedir(), '.opencode', 'bin', process.platform === 'win32' ? 'opencode.exe' : 'opencode')
-  ].filter(Boolean)
-  for (const candidate of candidates) {
-    if (!isAbsolute(candidate)) continue
+import { isCliBinaryAvailableCore, resolveCliBinaryCore } from './cli-binary-core.js'
+
+const BINARY_PORTS = {
+  specs: CLI_COMMAND_SPECS,
+  platform: process.platform,
+  homeDir: homedir(),
+  isExecutable: (candidate) => {
     try {
       accessSync(candidate, constants.X_OK)
-      return candidate
-    } catch { /* try the next explicitly known headless location */ }
+      return true
+    } catch {
+      return false
+    }
+  },
+  locateOnPath: (bin, env) => {
+    const locator = process.platform === 'win32' ? 'where' : 'which'
+    return spawnSync(locator, [bin], { encoding: 'utf8', env }).status === 0
   }
-  return spec.bin
+}
+
+export function resolveCliBinary(cli, env = process.env) {
+  return resolveCliBinaryCore(cli, env, BINARY_PORTS)
 }
 
 /** Check the resolved CLI executable without starting it or contacting a provider. */
 export function isCliBinaryAvailable(cli, env = process.env) {
-  const bin = resolveCliBinary(cli, env)
-  if (!bin) return false
-  if (isAbsolute(bin)) {
-    try { accessSync(bin, constants.X_OK); return true } catch { return false }
-  }
-  const locator = process.platform === 'win32' ? 'where' : 'which'
-  return spawnSync(locator, [bin], { encoding: 'utf8', env }).status === 0
+  return isCliBinaryAvailableCore(cli, env, BINARY_PORTS)
 }
 
 import { applyCompactPrefix, evaluateSessionCompaction } from './session-compactor.js'

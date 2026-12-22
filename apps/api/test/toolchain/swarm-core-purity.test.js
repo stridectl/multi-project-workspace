@@ -31,6 +31,7 @@ const EXPECTED_EXPORTS = [
   'DEFAULT_FIVE_HOUR_CAPS', 'WINDOW_DURATION_MS', 'evaluateFiveHourCap', 'evaluatePoolPacing', 'rankPoolsByPacing',
   'CAPABILITY_MANIFEST_OWNER', 'CAPABILITY_MANIFEST_SCHEMA', 'CLI_COMMAND_SPECS', 'CLI_VERIFIED_AT', 'buildCapabilityManifest',
   'buildCliCommand',
+  'isCliBinaryAvailableCore', 'resolveCliBinaryCore',
   'DEFAULT_COMPACT_THRESHOLDS', 'applyCompactPrefix', 'compactTurns', 'contextBudget', 'isCanonicalEnvelope', 'parseJsonl', 'verifyCompactionIntegrity',
   'allowedAgentEdge', 'canonicalJson', 'describeFallback', 'fallbackAllowed', 'fallbackCandidates',
   'isFallbackEligible', 'isTerminalRunState', 'isValidAgentName', 'parseFallbackChain',

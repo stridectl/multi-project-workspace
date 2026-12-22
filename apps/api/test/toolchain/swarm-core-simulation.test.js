@@ -69,6 +69,8 @@ import {
   CLI_VERIFIED_AT,
   buildCapabilityManifest,
   buildCliCommand,
+  isCliBinaryAvailableCore,
+  resolveCliBinaryCore,
   DEFAULT_COMPACT_THRESHOLDS,
   applyCompactPrefix,
   compactTurns,
@@ -845,6 +847,47 @@ const PORTS = {
   evaluateCompaction: () => ({ action: 'none' }),
   applyCompactPrefixFn: (prompt) => `/compact ${prompt}`
 }
+
+test('cli binary: pure resolution with injected probes', () => {
+  const ports = {
+    specs: { agy: { bin: 'agy' }, opencode: { bin: 'opencode' } },
+    platform: 'linux',
+    homeDir: '/home/u',
+    isExecutable: (candidate) => candidate === '/opt/oc' || candidate === '/home/u/.opencode/bin/opencode',
+    locateOnPath: (bin, env) => bin === 'agy' || env.FORCE === '1'
+  }
+  assert.equal(resolveCliBinaryCore('agy', {}, ports), 'agy')
+  assert.equal(resolveCliBinaryCore('unknown', {}, ports), null)
+
+  assert.equal(resolveCliBinaryCore('opencode', { OPENCODE_BIN: '/opt/oc' }, ports), '/opt/oc')
+  assert.equal(resolveCliBinaryCore('opencode', { OPENCODE_BIN: 'relative/oc' }, ports), '/home/u/.opencode/bin/opencode')
+  assert.equal(
+    resolveCliBinaryCore('opencode', { OPENCODE_BIN: '/opt/oc', HOME: '/custom' }, ports),
+    '/opt/oc'
+  )
+  assert.equal(
+    resolveCliBinaryCore('opencode', { HOME: '/other' }, { ...ports, isExecutable: () => false }),
+    'opencode'
+  )
+  assert.equal(
+    resolveCliBinaryCore('opencode', { HOME: '/home/u' }, { ...ports, platform: 'win32', isExecutable: (c) => c.endsWith('opencode.exe') }),
+    '/home/u/.opencode/bin/opencode.exe'
+  )
+})
+
+test('cli binary: availability uses the injected locator only for non-absolute bins', () => {
+  const ports = {
+    specs: { agy: { bin: 'agy' }, opencode: { bin: 'opencode' } },
+    platform: 'linux',
+    homeDir: '/home/u',
+    isExecutable: (candidate) => candidate === '/opt/oc',
+    locateOnPath: (bin) => bin === 'agy'
+  }
+  assert.equal(isCliBinaryAvailableCore('agy', {}, ports), true)
+  assert.equal(isCliBinaryAvailableCore('opencode', {}, ports), false)
+  assert.equal(isCliBinaryAvailableCore('opencode', { OPENCODE_BIN: '/opt/oc' }, ports), true)
+  assert.equal(isCliBinaryAvailableCore('unknown', {}, ports), false)
+})
 
 test('cli builder: validation and fail-closed reasons', () => {
   assert.deepEqual(
