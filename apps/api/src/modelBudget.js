@@ -731,3 +731,215 @@ export function collectSyncAuditWarnings(
     warnings: stalePools.map((entry) => `${entry.target}: ${entry.reason}`)
   }
 }
+
+// --- Window math (MODEL-BUDGET-PORT-001 Tier 1) ----------------------------
+// Pure decision algebra extracted from createModelBudget. Callers supply any
+// persisted values (latest session bucket, synced week end, 429 rows); these
+// functions never touch a store, clock or env.
+
+// A request needs room for one more; tokens and compute only need headroom.
+export function withinLimit(used, limit) {
+  return limit.unit === 'requests'
+    ? used + 1 <= limit.limit
+    : used < limit.limit
+}
+
+export function observedDayShape(observedId, limits, env = {}) {
+  const dayLimit = (limits ?? []).find((entry) => entry.window === 'day' && entry.reset === 'fixed')
+  if (dayLimit?.timezone && dayLimit.timezone !== 'UTC') {
+    return { ...OBSERVED_DAY, timezone: dayLimit.timezone }
+  }
+  if (observedId === 'opencode@console-google' || observedId.startsWith('opencode@console-google/')) {
+    const tz = env.OPENCODE_AI_GOOGLE_TIMEZONE?.trim() || GOOGLE_API_DEFAULT_TIMEZONE
+    return { ...OBSERVED_DAY, timezone: tz }
+  }
+  if (observedId === 'gemini-api' || observedId.startsWith('gemini-api@')) {
+    const tz = env.GEMINI_API_TIMEZONE?.trim() || GOOGLE_API_DEFAULT_TIMEZONE
+    return { ...OBSERVED_DAY, timezone: tz }
+  }
+  if (observedId === 'gemini-api-paid' || observedId.startsWith('gemini-api-paid@')) {
+    const tz = env.GEMINI_API_PAID_TIMEZONE?.trim() || GOOGLE_API_DEFAULT_TIMEZONE
+    return { ...OBSERVED_DAY, timezone: tz }
+  }
+  return OBSERVED_DAY
+}
+
+// Learned cap: the smallest observed request count at which a 429 struck
+// today. Markers from earlier days never apply, so a new day starts fresh.
+export function observedCapFromRows(rows, at, dayShape = OBSERVED_DAY) {
+  const dayStart = startOfFixedWindow(at, dayShape)
+  const dayEnd = nextFixedBoundary(dayStart, dayShape)
+  let cap = null
+  for (const row of rows) {
+    const bucket = Number(row.bucket)
+    if (!Number.isFinite(bucket) || bucket < dayStart || bucket >= dayEnd) continue
+    const usedAtFailure = Number(row.used)
+    if (!Number.isFinite(usedAtFailure)) continue
+    if (cap === null || usedAtFailure < cap) cap = usedAtFailure
+  }
+  return cap
+}
+
+// In-place prune of events that fell out of the rolling window; returns the
+// same array so callers keep their identity-based state.
+export function pruneRollingEvents(events, limit, at) {
+  const cutoff = at - limit.windowMs
+  while (events.length > 0 && events[0].at <= cutoff) events.shift()
+  return events
+}
+
+export function rollingUsed(events) {
+  return events.reduce((sum, event) => sum + event.amount, 0)
+}
+
+export function rollingRetryAt(events, limit, at) {
+  let used = rollingUsed(events)
+  if (withinLimit(used, limit)) return at
+  for (const event of events) {
+    used -= event.amount
+    if (withinLimit(used, limit)) return event.at + limit.windowMs
+  }
+  return null
+}
+
+export function bucketForWindow(limit, at, { latestSessionStart = null, syncedWeekEnd = null } = {}) {
+  if (limit.reset === 'pool') return 0
+  if (limit.reset === 'rolling') return null
+  if (limit.window === 'session') {
+    if (latestSessionStart !== null && at < latestSessionStart + limit.windowMs) return latestSessionStart
+    return at
+  }
+  if (limit.window === 'week' && limit.reset === 'fixed' && syncedWeekEnd !== null) {
+    return syncedWeekEnd - WEEK
+  }
+  return startOfFixedWindow(at, limit)
+}
+
+export function nextRetryAt({ limit, at, bucket, syncedWeekEnd = null, rollingEvents = [] }) {
+  if (limit.reset === 'rolling') return rollingRetryAt(rollingEvents, limit, at)
+  if (limit.reset === 'pool') return null
+  if (limit.window === 'week' && limit.reset === 'fixed' && syncedWeekEnd !== null) return syncedWeekEnd
+  return nextFixedBoundary(bucket, limit)
+}
+
+export function resetSecondsFromRetryAt(at, retryAt) {
+  if (retryAt === null) return null
+  return Math.max(0, Math.ceil((retryAt - at) / 1000))
+}
+
+export function evaluateWeeklyPacingCore({
+  limitConfigs,
+  mappedLimiters,
+  at,
+  syncedWeekResetAt = null,
+  lastSyncedAt = null,
+  latestSessionStartByPolicy = new Map()
+}) {
+  const rawSyncedResetAt = syncedWeekResetAt
+  const syncedWeekResetExpired = Boolean(rawSyncedResetAt !== null && rawSyncedResetAt <= at)
+  const syncedSessionResetExpired = Boolean(
+    lastSyncedAt !== null
+    && limitConfigs?.some((limit) => {
+      if (limit?.window !== 'session' || !limit.windowMs) return false
+      const latestSession = latestSessionStartByPolicy.get(limit.policy) ?? null
+      return latestSession !== null && latestSession <= lastSyncedAt && at >= latestSession + limit.windowMs
+    })
+  )
+  const syncAgeSeconds = lastSyncedAt !== null
+    ? Math.max(0, Math.floor((at - lastSyncedAt) / 1000))
+    : null
+  const staleCalibration = Boolean(
+    syncedWeekResetExpired
+    || syncedSessionResetExpired
+    || (lastSyncedAt !== null && at - lastSyncedAt > 24 * HOUR)
+  )
+  const syncAudit = (lastSyncedAt !== null || rawSyncedResetAt !== null)
+    ? {
+      ...(lastSyncedAt !== null ? { lastSyncedAt, syncAgeSeconds } : {}),
+      ...(rawSyncedResetAt !== null ? { syncedResetAt: rawSyncedResetAt } : {}),
+      syncedWeekResetExpired,
+      syncedSessionResetExpired,
+      staleCalibration,
+      needsSync: staleCalibration
+    }
+    : undefined
+
+  const finitePairs = []
+  for (let index = 0; index < mappedLimiters.length; index += 1) {
+    const limiter = mappedLimiters[index]
+    if (!Number.isFinite(limiter.limit) || limiter.limit <= 0) continue
+    finitePairs.push({ limiter, rule: limitConfigs?.[index] ?? null })
+  }
+  if (finitePairs.length === 0) {
+    return {
+      pacedHeadroom: 1,
+      pacing: undefined,
+      sessionWindow: undefined,
+      harvestableSession: false,
+      ...(syncAudit ? { syncAudit } : {})
+    }
+  }
+
+  const syncedWeekEnd = rawSyncedResetAt !== null && rawSyncedResetAt > at ? rawSyncedResetAt : null
+  let worstWeekly = null
+  let worstSession = null
+  const scoredRatios = []
+
+  for (const { limiter, rule } of finitePairs) {
+    const rawRatio = Math.max(0, limiter.remaining / limiter.limit)
+    if (limiter.window === 'week' && rule && limiter.bucket !== null) {
+      const endMs = syncedWeekEnd !== null ? syncedWeekEnd : nextFixedBoundary(limiter.bucket, rule)
+      const startMs = syncedWeekEnd !== null ? syncedWeekEnd - WEEK : limiter.bucket
+      const spanMs = Math.max(1, endMs - startMs)
+      const elapsedFraction = Math.min(1, Math.max(0.05, (at - startMs) / spanMs))
+      const targetAllowance = Math.min(1, elapsedFraction + 0.15)
+      const usedFraction = limiter.used / limiter.limit
+      const aheadOfPace = usedFraction > targetAllowance
+      const pacedRatio = aheadOfPace
+        ? rawRatio * (targetAllowance / usedFraction)
+        : rawRatio
+      const resetsInSeconds = Math.max(0, Math.ceil((endMs - at) / 1000))
+      scoredRatios.push({ window: 'week', pacedRatio })
+      if (!worstWeekly || usedFraction > worstWeekly.usedFraction) {
+        worstWeekly = {
+          window: 'week',
+          elapsedFraction,
+          usedFraction,
+          aheadOfPace,
+          resetsInSeconds
+        }
+      }
+      continue
+    }
+    if (limiter.window === 'session') {
+      const resetsInSeconds = limiter.bucket !== null && rule?.windowMs
+        ? Math.max(0, Math.ceil((limiter.bucket + rule.windowMs - at) / 1000))
+        : 0
+      const harvestable = rawRatio > 0.2
+      scoredRatios.push({ window: 'session', pacedRatio: rawRatio })
+      if (!worstSession || rawRatio < worstSession.remainingRatio) {
+        worstSession = {
+          remainingRatio: rawRatio,
+          resetsInSeconds,
+          harvestable
+        }
+      }
+      continue
+    }
+    scoredRatios.push({ window: limiter.window, pacedRatio: rawRatio })
+  }
+
+  const harvestableSession = Boolean(worstSession?.harvestable && !(worstWeekly?.aheadOfPace))
+  const filtered = harvestableSession && scoredRatios.some((entry) => entry.window !== 'session')
+    ? scoredRatios.filter((entry) => entry.window !== 'session')
+    : scoredRatios
+  const pacedHeadroom = Math.min(...filtered.map((entry) => entry.pacedRatio))
+
+  return {
+    pacedHeadroom,
+    ...(worstWeekly ? { pacing: worstWeekly } : {}),
+    ...(worstSession ? { sessionWindow: worstSession } : {}),
+    harvestableSession,
+    ...(syncAudit ? { syncAudit } : {})
+  }
+}

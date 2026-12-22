@@ -4,10 +4,12 @@
  * The process defaults (env/clock) live here so modelBudget.js stays pure.
  */
 import {
-  dayKey, estimateGeminiPaidCostMicros, GOOGLE_API_DEFAULT_TIMEZONE, HOUR, nextFixedBoundary,
-  OBSERVED_429_POLICY, OBSERVED_COOLDOWN_POLICY, OBSERVED_DAY, OBSERVED_REQUESTS_POLICY,
-  resolveQuotaProfiles, resolveQuotaTarget, RETENTION_MS, startOfFixedWindow,
-  SYNCED_AT_POLICY, SYNCED_WEEK_RESET_POLICY, WEEK
+  dayKey, estimateGeminiPaidCostMicros, nextFixedBoundary, OBSERVED_429_POLICY,
+  OBSERVED_COOLDOWN_POLICY, OBSERVED_DAY, OBSERVED_REQUESTS_POLICY, resolveQuotaProfiles,
+  resolveQuotaTarget, RETENTION_MS, startOfFixedWindow, SYNCED_AT_POLICY,
+  SYNCED_WEEK_RESET_POLICY, bucketForWindow, evaluateWeeklyPacingCore, nextRetryAt,
+  observedCapFromRows, observedDayShape, pruneRollingEvents, resetSecondsFromRetryAt,
+  rollingRetryAt, rollingUsed, withinLimit
 } from './modelBudget.js'
 
 export function createModelBudget({
@@ -148,39 +150,13 @@ export function createModelBudget({
   }
 
   function observedDayFor(observedId, limits) {
-    const dayLimit = (limits ?? []).find((entry) => entry.window === 'day' && entry.reset === 'fixed')
-    if (dayLimit?.timezone && dayLimit.timezone !== 'UTC') {
-      return { ...OBSERVED_DAY, timezone: dayLimit.timezone }
-    }
-    if (observedId === 'opencode@console-google' || observedId.startsWith('opencode@console-google/')) {
-      const tz = env.OPENCODE_AI_GOOGLE_TIMEZONE?.trim() || GOOGLE_API_DEFAULT_TIMEZONE
-      return { ...OBSERVED_DAY, timezone: tz }
-    }
-    if (observedId === 'gemini-api' || observedId.startsWith('gemini-api@')) {
-      const tz = env.GEMINI_API_TIMEZONE?.trim() || GOOGLE_API_DEFAULT_TIMEZONE
-      return { ...OBSERVED_DAY, timezone: tz }
-    }
-    if (observedId === 'gemini-api-paid' || observedId.startsWith('gemini-api-paid@')) {
-      const tz = env.GEMINI_API_PAID_TIMEZONE?.trim() || GOOGLE_API_DEFAULT_TIMEZONE
-      return { ...OBSERVED_DAY, timezone: tz }
-    }
-    return OBSERVED_DAY
+    return observedDayShape(observedId, limits, env)
   }
 
   // Learned cap: the smallest observed request count at which a 429 struck
   // today. Markers from earlier days never apply, so a new day starts fresh.
   function observedCap(id, at, dayShape = OBSERVED_DAY) {
-    const dayStart = startOfFixedWindow(at, dayShape)
-    const dayEnd = nextFixedBoundary(dayStart, dayShape)
-    let cap = null
-    for (const row of listBuckets(id, OBSERVED_429_POLICY)) {
-      const bucket = Number(row.bucket)
-      if (!Number.isFinite(bucket) || bucket < dayStart || bucket >= dayEnd) continue
-      const usedAtFailure = Number(row.used)
-      if (!Number.isFinite(usedAtFailure)) continue
-      if (cap === null || usedAtFailure < cap) cap = usedAtFailure
-    }
-    return cap
+    return observedCapFromRows(listBuckets(id, OBSERVED_429_POLICY), at, dayShape)
   }
 
   function rollingEvents(id, limit, at) {
@@ -190,9 +166,7 @@ export function createModelBudget({
       events = []
       rolling.set(key, events)
     }
-    const cutoff = at - limit.windowMs
-    while (events.length > 0 && events[0].at <= cutoff) events.shift()
-    return events
+    return pruneRollingEvents(events, limit, at)
   }
 
   function activeSyncedWeekEnd(id, at) {
@@ -201,23 +175,16 @@ export function createModelBudget({
   }
 
   function bucketFor(id, limit, at) {
-    if (limit.reset === 'pool') return 0
-    if (limit.reset === 'rolling') return null
-    if (limit.window === 'session') {
-      const latest = latestBucket(id, limit.policy)
-      if (latest !== null && at < latest + limit.windowMs) return latest
-      return at
-    }
-    if (limit.window === 'week' && limit.reset === 'fixed') {
-      const syncedEnd = activeSyncedWeekEnd(id, at)
-      if (syncedEnd !== null) return syncedEnd - WEEK
-    }
-    return startOfFixedWindow(at, limit)
+    const latestSessionStart = limit.window === 'session' ? latestBucket(id, limit.policy) : null
+    const syncedWeekEnd = limit.window === 'week' && limit.reset === 'fixed'
+      ? activeSyncedWeekEnd(id, at)
+      : null
+    return bucketForWindow(limit, at, { latestSessionStart, syncedWeekEnd })
   }
 
   function usedFor(id, limit, at) {
     if (limit.reset === 'rolling') {
-      return rollingEvents(id, limit, at).reduce((sum, event) => sum + event.amount, 0)
+      return rollingUsed(rollingEvents(id, limit, at))
     }
     return readBucket(id, limit.policy, bucketFor(id, limit, at))
   }
@@ -231,39 +198,22 @@ export function createModelBudget({
     addBucket(id, limit.policy, bucketFor(id, limit, at), amount)
   }
 
-  // A request needs room for one more; tokens and compute only need headroom.
-  function withinLimit(used, limit) {
-    return limit.unit === 'requests'
-      ? used + 1 <= limit.limit
-      : used < limit.limit
-  }
-
-  function rollingRetryAt(id, limit, at) {
-    const events = rollingEvents(id, limit, at)
-    let used = events.reduce((sum, event) => sum + event.amount, 0)
-    if (withinLimit(used, limit)) return at
-    for (const event of events) {
-      used -= event.amount
-      if (withinLimit(used, limit)) return event.at + limit.windowMs
-    }
-    return null
+  function rollingRetryAtFor(id, limit, at) {
+    return rollingRetryAt(rollingEvents(id, limit, at), limit, at)
   }
 
   function retryAtFor(id, limit, at) {
-    if (limit.reset === 'rolling') return rollingRetryAt(id, limit, at)
+    if (limit.reset === 'rolling') return rollingRetryAtFor(id, limit, at)
     if (limit.reset === 'pool') return null
-    if (limit.window === 'week' && limit.reset === 'fixed') {
-      const syncedEnd = activeSyncedWeekEnd(id, at)
-      if (syncedEnd !== null) return syncedEnd
-    }
-    return nextFixedBoundary(bucketFor(id, limit, at), limit)
+    const syncedWeekEnd = limit.window === 'week' && limit.reset === 'fixed'
+      ? activeSyncedWeekEnd(id, at)
+      : null
+    return nextRetryAt({ limit, at, bucket: bucketFor(id, limit, at), syncedWeekEnd })
   }
 
   function resetSecondsFor(id, limit, at, used) {
     if (withinLimit(used, limit)) return 0
-    const retryAt = retryAtFor(id, limit, at)
-    if (retryAt === null) return null
-    return Math.max(0, Math.ceil((retryAt - at) / 1000))
+    return resetSecondsFromRetryAt(at, retryAtFor(id, limit, at))
   }
 
   // Drop expired reservations before they can block a call; the caller owns
@@ -285,114 +235,19 @@ export function createModelBudget({
   }
 
   function evaluateWeeklyPacing(observedId, limitConfigs, mappedLimiters, at) {
-    const rawSyncedResetAt = latestBucket(observedId, SYNCED_WEEK_RESET_POLICY)
-    const lastSyncedAt = latestBucket(observedId, SYNCED_AT_POLICY)
-    const syncedWeekResetExpired = Boolean(rawSyncedResetAt !== null && rawSyncedResetAt <= at)
-    const syncedSessionResetExpired = Boolean(
-      lastSyncedAt !== null
-      && limitConfigs?.some((limit) => {
-        if (limit?.window !== 'session' || !limit.windowMs) return false
-        const latestSession = latestBucket(observedId, limit.policy)
-        return latestSession !== null && latestSession <= lastSyncedAt && at >= latestSession + limit.windowMs
-      })
-    )
-    const syncAgeSeconds = lastSyncedAt !== null
-      ? Math.max(0, Math.floor((at - lastSyncedAt) / 1000))
-      : null
-    const staleCalibration = Boolean(
-      syncedWeekResetExpired
-      || syncedSessionResetExpired
-      || (lastSyncedAt !== null && at - lastSyncedAt > 24 * HOUR)
-    )
-    const syncAudit = (lastSyncedAt !== null || rawSyncedResetAt !== null)
-      ? {
-        ...(lastSyncedAt !== null ? { lastSyncedAt, syncAgeSeconds } : {}),
-        ...(rawSyncedResetAt !== null ? { syncedResetAt: rawSyncedResetAt } : {}),
-        syncedWeekResetExpired,
-        syncedSessionResetExpired,
-        staleCalibration,
-        needsSync: staleCalibration
-      }
-      : undefined
-
-    const finitePairs = []
-    for (let index = 0; index < mappedLimiters.length; index += 1) {
-      const limiter = mappedLimiters[index]
-      if (!Number.isFinite(limiter.limit) || limiter.limit <= 0) continue
-      finitePairs.push({ limiter, rule: limitConfigs?.[index] ?? null })
+    const latestSessionStartByPolicy = new Map()
+    for (const limit of limitConfigs ?? []) {
+      if (limit?.window !== 'session' || !limit.windowMs) continue
+      latestSessionStartByPolicy.set(limit.policy, latestBucket(observedId, limit.policy))
     }
-    if (finitePairs.length === 0) {
-      return {
-        pacedHeadroom: 1,
-        pacing: undefined,
-        sessionWindow: undefined,
-        harvestableSession: false,
-        ...(syncAudit ? { syncAudit } : {})
-      }
-    }
-
-    const syncedWeekEnd = rawSyncedResetAt !== null && rawSyncedResetAt > at ? rawSyncedResetAt : null
-    let worstWeekly = null
-    let worstSession = null
-    const scoredRatios = []
-
-    for (const { limiter, rule } of finitePairs) {
-      const rawRatio = Math.max(0, limiter.remaining / limiter.limit)
-      if (limiter.window === 'week' && rule && limiter.bucket !== null) {
-        const endMs = syncedWeekEnd !== null ? syncedWeekEnd : nextFixedBoundary(limiter.bucket, rule)
-        const startMs = syncedWeekEnd !== null ? syncedWeekEnd - WEEK : limiter.bucket
-        const spanMs = Math.max(1, endMs - startMs)
-        const elapsedFraction = Math.min(1, Math.max(0.05, (at - startMs) / spanMs))
-        const targetAllowance = Math.min(1, elapsedFraction + 0.15)
-        const usedFraction = limiter.used / limiter.limit
-        const aheadOfPace = usedFraction > targetAllowance
-        const pacedRatio = aheadOfPace
-          ? rawRatio * (targetAllowance / usedFraction)
-          : rawRatio
-        const resetsInSeconds = Math.max(0, Math.ceil((endMs - at) / 1000))
-        scoredRatios.push({ window: 'week', pacedRatio })
-        if (!worstWeekly || usedFraction > worstWeekly.usedFraction) {
-          worstWeekly = {
-            window: 'week',
-            elapsedFraction,
-            usedFraction,
-            aheadOfPace,
-            resetsInSeconds
-          }
-        }
-        continue
-      }
-      if (limiter.window === 'session') {
-        const resetsInSeconds = limiter.bucket !== null && rule?.windowMs
-          ? Math.max(0, Math.ceil((limiter.bucket + rule.windowMs - at) / 1000))
-          : 0
-        const harvestable = rawRatio > 0.2
-        scoredRatios.push({ window: 'session', pacedRatio: rawRatio })
-        if (!worstSession || rawRatio < worstSession.remainingRatio) {
-          worstSession = {
-            remainingRatio: rawRatio,
-            resetsInSeconds,
-            harvestable
-          }
-        }
-        continue
-      }
-      scoredRatios.push({ window: limiter.window, pacedRatio: rawRatio })
-    }
-
-    const harvestableSession = Boolean(worstSession?.harvestable && !(worstWeekly?.aheadOfPace))
-    const filtered = harvestableSession && scoredRatios.some((entry) => entry.window !== 'session')
-      ? scoredRatios.filter((entry) => entry.window !== 'session')
-      : scoredRatios
-    const pacedHeadroom = Math.min(...filtered.map((entry) => entry.pacedRatio))
-
-    return {
-      pacedHeadroom,
-      ...(worstWeekly ? { pacing: worstWeekly } : {}),
-      ...(worstSession ? { sessionWindow: worstSession } : {}),
-      harvestableSession,
-      ...(syncAudit ? { syncAudit } : {})
-    }
+    return evaluateWeeklyPacingCore({
+      limitConfigs,
+      mappedLimiters,
+      at,
+      syncedWeekResetAt: latestBucket(observedId, SYNCED_WEEK_RESET_POLICY),
+      lastSyncedAt: latestBucket(observedId, SYNCED_AT_POLICY),
+      latestSessionStartByPolicy
+    })
   }
 
   function pendingAmount(pending, limit) {
