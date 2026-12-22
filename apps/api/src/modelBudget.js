@@ -1156,3 +1156,85 @@ export function tokenAmountFor(limit, amounts) {
   if (limit.usage === 'output') return amounts.completion
   return Number.isFinite(amounts.total) ? amounts.total : amounts.prompt + amounts.completion
 }
+
+// --- Reconciliation and the quota store port (Tier 4) ---------------------
+// Final port tier: the store contract is named here, and the reconciliation
+// decisions (sync calibration, 429 learning, cooldown restore, retention) are
+// pure. The adapter still performs every read and write.
+
+/**
+ * quota-store/v1 - the persistence port createModelBudget consumes. Any host
+ * object with these methods (SQLite today) can back the budget. Additive
+ * contract: new optional methods may appear, existing ones must not change
+ * meaning.
+ *
+ * @typedef {Object} QuotaStoreV1
+ * @property {(id: string, policy: string, bucket: number) => (number|undefined)} getQuota
+ * @property {(id: string, policy: string, bucket: number, amount: number) => number} addQuota
+ * @property {(id: string, policy: string, bucket: number, used: number) => number} setQuota
+ * @property {(id: string, policy: string) => void} deleteQuotaPolicy
+ * @property {(id: string, policy: string) => ([number, number]|undefined)} getLatestQuota
+ * @property {(id: string, policy: string) => Array<{ model: string, policy: string, bucket: number, used: number }>} listQuota
+ * @property {(policy: string) => Array<{ model: string, policy: string, bucket: number, used: number }>} listQuotaByPolicy
+ * @property {(before: number) => void} [pruneQuotaBefore]
+ */
+
+export function retentionCutoff(at) {
+  return at - RETENTION_MS
+}
+
+export function normalizeRetryAfterSeconds(retryAfter) {
+  const seconds = Math.ceil(Number(retryAfter))
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null
+}
+
+export function nextCooldownUntil(currentUntil, newUntil) {
+  return Math.max(currentUntil ?? 0, newUntil)
+}
+
+// Persisted 429 cooldown rows that still apply, as { id, until } entries.
+export function restoreCooldownEntries(rows, at) {
+  const entries = []
+  for (const row of rows) {
+    const until = Number(row.bucket)
+    if (!Number.isFinite(until) || until <= at) continue
+    entries.push({ id: String(row.model), until })
+  }
+  return entries
+}
+
+// Used amount implied by an authoritative remaining percentage.
+export function syncedPercentUsage(limit, percent) {
+  const pct = Math.min(100, Math.max(0, Number(percent)))
+  if (!Number.isFinite(pct)) return null
+  return Math.round(limit.limit * (1 - pct / 100))
+}
+
+// Session calibration: where to anchor the bucket and whether to write it.
+export function sessionSyncPlan(limit, at, { sessionRemainingPercent, sessionResetSeconds } = {}) {
+  const pct = sessionRemainingPercent !== undefined
+    ? Math.min(100, Math.max(0, Number(sessionRemainingPercent)))
+    : 100
+  if (!Number.isFinite(pct)) return null
+  const targetUsed = Math.round(limit.limit * (1 - pct / 100))
+  const parsedSessionReset = Number(sessionResetSeconds)
+  const hasTimer = Number.isFinite(parsedSessionReset) && parsedSessionReset > 0 && Boolean(limit.windowMs)
+  const anchorBucket = hasTimer
+    ? Math.floor(at - Math.max(0, limit.windowMs - parsedSessionReset * 1000))
+    : at
+  return { targetUsed, anchorBucket, hasTimer, shouldWrite: targetUsed > 0 || hasTimer }
+}
+
+// Pool calibration: policy reset plus absolute usd/token counters.
+export function poolCalibration(limit, { resetPool = false, poolUsdSpent, poolTokensUsed } = {}) {
+  const plan = { reset: resetPool === true, usdUsed: null, tokensUsed: null }
+  if (limit.unit === 'usd_micros' && poolUsdSpent !== undefined) {
+    const parsedUsd = Number(poolUsdSpent)
+    if (Number.isFinite(parsedUsd) && parsedUsd >= 0) plan.usdUsed = Math.round(parsedUsd * 1_000_000)
+  }
+  if (limit.unit === 'tokens' && poolTokensUsed !== undefined) {
+    const parsedTokens = Number(poolTokensUsed)
+    if (Number.isFinite(parsedTokens) && parsedTokens >= 0) plan.tokensUsed = Math.round(parsedTokens)
+  }
+  return plan
+}

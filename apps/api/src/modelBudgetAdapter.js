@@ -6,14 +6,16 @@
 import {
   dayKey, estimateGeminiPaidCostMicros, OBSERVED_429_POLICY,
   OBSERVED_COOLDOWN_POLICY, OBSERVED_DAY, OBSERVED_REQUESTS_POLICY, resolveQuotaProfiles,
-  resolveQuotaTarget, RETENTION_MS, startOfFixedWindow, SYNCED_AT_POLICY,
+  resolveQuotaTarget, startOfFixedWindow, SYNCED_AT_POLICY,
   SYNCED_WEEK_RESET_POLICY, bucketForWindow, evaluateWeeklyPacingCore, nextRetryAt,
   observedCapFromRows, observedDayShape, partitionReservations, pendingAmountOf,
   pendingCallsOf, pendingWaitFromRetryAt, normalizeReservationRequest,
   settledCallCount, pruneRollingEvents, resetSecondsFromRetryAt,
   rollingRetryAt, rollingUsed, withinLimit, combineWaits, shapeLimiter,
   shapeObservedLimiter, cooldownSecondsAt, retryAfterSeconds,
-  selectPrimaryLimiter, headroomRatio, resolveUsageAmounts, tokenAmountFor
+  selectPrimaryLimiter, headroomRatio, resolveUsageAmounts, tokenAmountFor,
+  retentionCutoff, normalizeRetryAfterSeconds, nextCooldownUntil,
+  restoreCooldownEntries, syncedPercentUsage, sessionSyncPlan, poolCalibration
 } from './modelBudget.js'
 
 export function createModelBudget({
@@ -584,46 +586,25 @@ export function createModelBudget({
 
     for (const limit of limits) {
       if (limit.reset === 'pool') {
-        if (resetPool === true) {
-          deleteBucketPolicy(observedId, limit.policy)
-        }
-        if (limit.unit === 'usd_micros' && poolUsdSpent !== undefined) {
-          const parsedUsd = Number(poolUsdSpent)
-          if (Number.isFinite(parsedUsd) && parsedUsd >= 0) {
-            setBucket(observedId, limit.policy, 0, Math.round(parsedUsd * 1_000_000))
-          }
-        }
-        if (limit.unit === 'tokens' && poolTokensUsed !== undefined) {
-          const parsedTokens = Number(poolTokensUsed)
-          if (Number.isFinite(parsedTokens) && parsedTokens >= 0) {
-            setBucket(observedId, limit.policy, 0, Math.round(parsedTokens))
-          }
-        }
+        const plan = poolCalibration(limit, { resetPool, poolUsdSpent, poolTokensUsed })
+        if (plan.reset) deleteBucketPolicy(observedId, limit.policy)
+        if (plan.usdUsed !== null) setBucket(observedId, limit.policy, 0, plan.usdUsed)
+        if (plan.tokensUsed !== null) setBucket(observedId, limit.policy, 0, plan.tokensUsed)
         continue
       }
       if (limit.window === 'week' && weeklyRemainingPercent !== undefined) {
-        const pct = Math.min(100, Math.max(0, Number(weeklyRemainingPercent)))
-        if (Number.isFinite(pct)) {
-          const targetUsed = Math.round(limit.limit * (1 - pct / 100))
-          const bucket = bucketFor(observedId, limit, at)
-          setBucket(observedId, limit.policy, bucket, targetUsed)
+        const targetUsed = syncedPercentUsage(limit, weeklyRemainingPercent)
+        if (targetUsed !== null) {
+          setBucket(observedId, limit.policy, bucketFor(observedId, limit, at), targetUsed)
         }
       }
       if (limit.window === 'session'
         && (sessionRemainingPercent !== undefined || sessionResetSeconds !== undefined)) {
-        const pct = sessionRemainingPercent !== undefined
-          ? Math.min(100, Math.max(0, Number(sessionRemainingPercent)))
-          : 100
-        if (!Number.isFinite(pct)) continue
-        const targetUsed = Math.round(limit.limit * (1 - pct / 100))
-        const parsedSessionReset = Number(sessionResetSeconds)
-        const hasTimer = Number.isFinite(parsedSessionReset) && parsedSessionReset > 0 && limit.windowMs
-        const anchorBucket = hasTimer
-          ? Math.floor(at - Math.max(0, limit.windowMs - parsedSessionReset * 1000))
-          : at
+        const plan = sessionSyncPlan(limit, at, { sessionRemainingPercent, sessionResetSeconds })
+        if (!plan) continue
         deleteBucketPolicy(observedId, limit.policy)
-        if (targetUsed > 0 || hasTimer) {
-          setBucket(observedId, limit.policy, anchorBucket, targetUsed)
+        if (plan.shouldWrite) {
+          setBucket(observedId, limit.policy, plan.anchorBucket, plan.targetUsed)
         }
       }
     }
@@ -635,8 +616,8 @@ export function createModelBudget({
   // (bucket = when it struck, used = observed requests so far today) feeds
   // the learned cap, and a cooldown row survives restarts.
   function observe429(id, { retryAfter, scope } = {}) {
-    const seconds = Math.ceil(Number(retryAfter))
-    if (!Number.isFinite(seconds) || seconds <= 0) return
+    const seconds = normalizeRetryAfterSeconds(retryAfter)
+    if (seconds === null) return
     const target = resolveQuotaTarget(configs, id, scope)
     const observedId = target.ledgerId
     const dayShape = observedDayFor(observedId, target.limits)
@@ -649,22 +630,19 @@ export function createModelBudget({
     addBucket(observedId, OBSERVED_429_POLICY, at, requests)
     const until = at + seconds * 1000
     addBucket(observedId, OBSERVED_COOLDOWN_POLICY, until, seconds)
-    cooldowns.set(observedId, Math.max(cooldowns.get(observedId) ?? 0, until))
+    cooldowns.set(observedId, nextCooldownUntil(cooldowns.get(observedId), until))
   }
 
   function restoreObservedCooldowns() {
     const at = now()
-    for (const row of listBucketsByPolicy(OBSERVED_COOLDOWN_POLICY)) {
-      const until = Number(row.bucket)
-      if (!Number.isFinite(until) || until <= at) continue
-      const id = String(row.model)
-      cooldowns.set(id, Math.max(cooldowns.get(id) ?? 0, until))
+    for (const { id, until } of restoreCooldownEntries(listBucketsByPolicy(OBSERVED_COOLDOWN_POLICY), at)) {
+      cooldowns.set(id, nextCooldownUntil(cooldowns.get(id), until))
     }
   }
 
   function prune() {
     try {
-      repository?.pruneQuotaBefore?.(now() - RETENTION_MS)
+      repository?.pruneQuotaBefore?.(retentionCutoff(now()))
     } catch (error) {
       console.error(`Could not prune the AI quota: ${error.message}`)
     }
