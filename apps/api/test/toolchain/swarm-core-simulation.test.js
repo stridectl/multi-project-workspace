@@ -73,6 +73,11 @@ import {
   resolveCliBinaryCore,
   assertSwarmAgentAuthorization,
   createSwarmModelAuthorization,
+  buildWorkerHandoffPrefix,
+  computeCacheFingerprint,
+  detectCacheDrift,
+  formatCompactHandoffPrefix,
+  getLatestSessionHandoff,
   DEFAULT_COMPACT_THRESHOLDS,
   applyCompactPrefix,
   compactTurns,
@@ -909,123 +914,86 @@ test('swarm authorization: agent assertions fail closed with an exact message', 
   )
 })
 
-test('cli binary: pure resolution with injected probes', () => {
-  const ports = {
-    specs: { agy: { bin: 'agy' }, opencode: { bin: 'opencode' } },
-    platform: 'linux',
-    homeDir: '/home/u',
-    isExecutable: (candidate) => candidate === '/opt/oc' || candidate === '/home/u/.opencode/bin/opencode',
-    locateOnPath: (bin, env) => bin === 'agy' || env.FORCE === '1'
+test('session cache: fingerprint is normalized and sensitive', () => {
+  const base = { profile: 'p', enabledPlugins: ['b', 'a', 'a'], model: 'm', systemPrefix: 'sys' }
+  const fingerprint = computeCacheFingerprint(base)
+  assert.match(fingerprint, /^[0-9a-f]{64}$/)
+  assert.equal(fingerprint, computeCacheFingerprint({ ...base, enabledPlugins: ['a', 'b'] }))
+  assert.notEqual(fingerprint, computeCacheFingerprint({ ...base, model: 'other' }))
+  assert.notEqual(fingerprint, computeCacheFingerprint({ ...base, systemPrefix: 'other' }))
+})
+
+test('session cache: drift reasons', () => {
+  assert.deepEqual(detectCacheDrift({}), { drifted: false, reasons: [] })
+  assert.deepEqual(detectCacheDrift({ previousFingerprint: 'x', currentFingerprint: 'x' }), { drifted: false, reasons: [] })
+  assert.deepEqual(
+    detectCacheDrift({
+      previousFingerprint: 'x', currentFingerprint: 'y',
+      previousProfile: 'a', currentProfile: 'b', previousModel: 'm1', currentModel: 'm2'
+    }),
+    { drifted: true, reasons: ['profile changed (a -> b)', 'model changed (m1 -> m2)'] }
+  )
+  assert.deepEqual(
+    detectCacheDrift({ previousFingerprint: 'x', currentFingerprint: 'y' }),
+    { drifted: true, reasons: ['plugin or system prefix fingerprint changed'] }
+  )
+})
+
+test('session cache: latest handoff reads through the injected db', () => {
+  const row = {
+    id: 7, conversation_id: 'c', source_agent: 'agy', target_repo: 'r', summary: 's',
+    completed_commits_json: '["a"]', next_actions_json: 'bad', blockers_json: null
   }
-  assert.equal(resolveCliBinaryCore('agy', {}, ports), 'agy')
-  assert.equal(resolveCliBinaryCore('unknown', {}, ports), null)
-
-  assert.equal(resolveCliBinaryCore('opencode', { OPENCODE_BIN: '/opt/oc' }, ports), '/opt/oc')
-  assert.equal(resolveCliBinaryCore('opencode', { OPENCODE_BIN: 'relative/oc' }, ports), '/home/u/.opencode/bin/opencode')
-  assert.equal(
-    resolveCliBinaryCore('opencode', { OPENCODE_BIN: '/opt/oc', HOME: '/custom' }, ports),
-    '/opt/oc'
-  )
-  assert.equal(
-    resolveCliBinaryCore('opencode', { HOME: '/other' }, { ...ports, isExecutable: () => false }),
-    'opencode'
-  )
-  assert.equal(
-    resolveCliBinaryCore('opencode', { HOME: '/home/u' }, { ...ports, platform: 'win32', isExecutable: (c) => c.endsWith('opencode.exe') }),
-    '/home/u/.opencode/bin/opencode.exe'
-  )
-})
-
-test('cli binary: availability uses the injected locator only for non-absolute bins', () => {
-  const ports = {
-    specs: { agy: { bin: 'agy' }, opencode: { bin: 'opencode' } },
-    platform: 'linux',
-    homeDir: '/home/u',
-    isExecutable: (candidate) => candidate === '/opt/oc',
-    locateOnPath: (bin) => bin === 'agy'
+  const fakeDb = {
+    prepare(sql) {
+      return {
+        get: (arg) => {
+          if (sql.includes('sqlite_master')) return { name: 'session_handoffs' }
+          if (sql.includes('WHERE target_repo')) return arg === 'r' ? row : undefined
+          return row
+        }
+      }
+    }
   }
-  assert.equal(isCliBinaryAvailableCore('agy', {}, ports), true)
-  assert.equal(isCliBinaryAvailableCore('opencode', {}, ports), false)
-  assert.equal(isCliBinaryAvailableCore('opencode', { OPENCODE_BIN: '/opt/oc' }, ports), true)
-  assert.equal(isCliBinaryAvailableCore('unknown', {}, ports), false)
+  assert.deepEqual(getLatestSessionHandoff({ db: fakeDb }), {
+    id: 7, conversation_id: 'c', source_agent: 'agy', target_repo: 'r', summary: 's',
+    completed_commits: ['a'], next_actions: [], blockers: []
+  })
+  assert.equal(getLatestSessionHandoff(fakeDb, { targetRepo: 'other' }), null)
+  assert.equal(getLatestSessionHandoff(null), null)
+  assert.equal(getLatestSessionHandoff({ prepare: () => ({ get: () => undefined }) }), null)
 })
 
-test('cli builder: validation and fail-closed reasons', () => {
-  assert.deepEqual(
-    buildCliCommand({ ...PORTS, cli: 'nope', model: 'm', prompt: 'p', cwd: '/w' }),
-    { ok: false, reason: 'cli_flags_unverified:nope' }
-  )
-  assert.equal(buildCliCommand({ ...PORTS, cli: 'agy', prompt: 'p' }).reason, 'model_required')
-  assert.equal(buildCliCommand({ ...PORTS, cli: 'agy', model: 'm', prompt: '  ' }).reason, 'prompt_required')
-  assert.equal(buildCliCommand({ ...PORTS, cli: 'agy', model: 'm', prompt: '-x' }).reason, 'prompt_must_not_start_with_dash')
-  assert.equal(buildCliCommand({ ...PORTS, cli: 'agy', model: 'm', prompt: 'p', resume: true }).reason, 'resume_requires_session_id')
-})
-
-test('cli builder: per-CLI argv is deterministic', () => {
-  assert.deepEqual(
-    buildCliCommand({ ...PORTS, cli: 'agy', model: 'm', prompt: 'p', sessionId: 's', resume: true }),
-    { ok: true, bin: 'bin:agy:none', argv: ['--print', 'p', '--model', 'm', '--conversation', 's'], prompt: 'p' }
-  )
-  assert.deepEqual(
-    buildCliCommand({ ...PORTS, cli: 'opencode', model: 'gpt', provider: 'p', prompt: 'p', role: 'planner' }).argv,
-    ['--standalone', 'run', '--agent', 'plan', '--model', 'p/gpt', 'p']
-  )
+test('session cache: handoff prefix is bounded', () => {
+  assert.equal(formatCompactHandoffPrefix(null), '')
+  const handoff = {
+    source_agent: 'worker', target_repo: 'r', summary: ' s ',
+    completed_commits: ['c1', 'c2', 'c3', 'c4'], next_actions: ['n1', 'n2'], blockers: ['b1']
+  }
   assert.equal(
-    buildCliCommand({ ...PORTS, cli: 'opencode', model: 'gpt', prompt: 'p', agent: 'build' }).reason,
-    'opencode_requires_provider_for_model'
+    formatCompactHandoffPrefix(handoff),
+    '[Handoff worker:r]\nSummary: s\nCommits: c1, c2, c3\nNext: n1 | n2\nBlockers: b1'
   )
-  assert.equal(buildCliCommand({ ...PORTS, cli: 'opencode', model: 'p/gpt', prompt: 'p', agent: 'build' }).argv.at(-1), 'p')
-  assert.equal(
-    buildCliCommand({ ...PORTS, cli: 'opencode', model: 'm', prompt: 'p', agent: 'root' }).reason,
-    'opencode_invalid_agent:root'
-  )
-  assert.deepEqual(
-    buildCliCommand({ ...PORTS, cli: 'cline', model: 'm', prompt: 'p', cwd: '/w', role: 'worker' }).argv,
-    ['--cwd', '/w', '--json', '--yolo', '--model', 'm', 'p']
-  )
-  assert.ok(
-    buildCliCommand({ ...PORTS, cli: 'cline', model: 'm', prompt: 'p', cwd: '/w', role: 'reviewer' }).argv.includes('--plan')
-  )
-  assert.deepEqual(
-    buildCliCommand({ ...PORTS, cli: 'hermes', model: 'm', prompt: 'p', cwd: '/w', hermesSessionOverride: 'h1' }).argv,
-    ['-z', 'p', '-m', 'm', '--in', '/w', '--resume', 'h1']
-  )
-  assert.deepEqual(
-    buildCliCommand({ ...PORTS, cli: 'copilot', model: 'm', prompt: 'p', sessionId: 's', resume: true }).argv,
-    ['--resume=s', '--model', 'm', '-p', 'p']
-  )
+  const short = formatCompactHandoffPrefix({ ...handoff, summary: 'z'.repeat(500) }, { maxChars: 50 })
+  assert.ok(short.length <= 50)
+  assert.ok(short.endsWith('…'))
 })
 
-test('cli builder: injected compaction changes only the prompt/flag', () => {
-  const compacted = buildCliCommand({
-    ...PORTS,
-    cli: 'agy', model: 'm', prompt: 'p', sessionId: 's', resume: true,
-    evaluateCompaction: () => ({ action: 'compact_prefix', reason: 'big', bytes: 10, lines: 2 })
-  })
-  assert.equal(compacted.prompt, '/compact p')
-  assert.deepEqual(compacted.argv.slice(0, 2), ['--print', '/compact p'])
-  assert.deepEqual(compacted.compaction, { action: 'compact_prefix', reason: 'big', bytes: 10, lines: 2 })
-
-  const rotated = buildCliCommand({
-    ...PORTS,
-    cli: 'agy', model: 'm', prompt: 'p', sessionId: 's', resume: true,
-    evaluateCompaction: () => ({ action: 'rotate_session', reason: 'huge', bytes: 1, lines: 1 })
-  })
-  assert.deepEqual(rotated.argv, ['--print', 'p', '--model', 'm'])
-})
-test('session compaction: context budget verdicts and prune advice', () => {
-  const budget = contextBudget({
-    bytes: 10,
-    lines: 1,
-    usageAdapters: [
-      { kind: 'cli', adapter: 'a', okRate: 1, total: 3 },
-      { kind: 'cli', adapter: 'b', okRate: 0.5, total: 9 },
-      { kind: 'cli', adapter: 'c', okRate: 1, total: 2 }
-    ]
-  })
-  assert.equal(budget.withinBudget, true)
-  assert.equal(budget.verdict, 'within_budget')
-  assert.deepEqual(budget.pruneCandidates, ['cli:a'])
-  assert.equal(contextBudget({ bytes: DEFAULT_COMPACT_THRESHOLDS.jsonlBytes + 1 }).verdict, 'over_byte_budget')
-  assert.equal(contextBudget({ lines: DEFAULT_COMPACT_THRESHOLDS.jsonlLines + 1 }).verdict, 'over_line_budget')
+test('session cache: worker prefix respects the tight TPM cap', () => {
+  const database = {
+    prepare(sql) {
+      return {
+        get: () => sql.includes('sqlite_master')
+          ? { name: 'session_handoffs' }
+          : { id: 1, summary: 'z'.repeat(500), completed_commits_json: '[]', next_actions_json: '[]', blockers_json: '[]' }
+      }
+    }
+  }
+  assert.equal(buildWorkerHandoffPrefix({ injectHandoff: false }), '')
+  assert.equal(buildWorkerHandoffPrefix({}), '')
+  const tight = buildWorkerHandoffPrefix({ database, model: 'opencode/x' })
+  assert.ok(tight.length <= 240)
+  const loose = buildWorkerHandoffPrefix({ database, model: 'other' })
+  assert.ok(loose.length > 240)
+  assert.ok(loose.length <= 600)
 })

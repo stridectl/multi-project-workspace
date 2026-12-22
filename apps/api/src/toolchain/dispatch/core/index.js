@@ -16,6 +16,13 @@ export { buildCliCommand } from '../cli-command-core.js'
 export { isCliBinaryAvailableCore, resolveCliBinaryCore } from '../cli-binary-core.js'
 export { assertSwarmAgentAuthorization, createSwarmModelAuthorization } from '../../../swarmAuthorization.js'
 export {
+  buildWorkerHandoffPrefix,
+  computeCacheFingerprint,
+  detectCacheDrift,
+  formatCompactHandoffPrefix,
+  getLatestSessionHandoff
+} from '../../../sessionCache.js'
+export {
   CAPABILITY_MANIFEST_OWNER,
   CAPABILITY_MANIFEST_SCHEMA,
   buildCapabilityManifest
