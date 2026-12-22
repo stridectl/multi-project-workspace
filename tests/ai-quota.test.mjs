@@ -9,7 +9,8 @@ import {
   hasExplicitConsoleGoogleConfig,
   buildQuotaReport
 } from '../scripts/ai-quota.mjs';
-import { createModelBudget, collectSyncAuditWarnings } from '../apps/api/src/modelBudget.js';
+import { collectSyncAuditWarnings } from '../apps/api/src/modelBudget.js';
+import { createModelBudget } from '../apps/api/src/modelBudgetAdapter.js';
 import { createDatabase } from '../apps/api/src/database.js';
 
 describe('ai-quota.mjs', () => {

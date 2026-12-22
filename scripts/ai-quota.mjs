@@ -8,7 +8,8 @@
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createDatabase } from '../apps/api/src/database.js'
-import { collectSyncAuditWarnings, createModelBudget } from '../apps/api/src/modelBudget.js'
+import { collectSyncAuditWarnings } from '../apps/api/src/modelBudget.js'
+import { createModelBudget } from '../apps/api/src/modelBudgetAdapter.js'
 import {
   AGY_POOL_DEFAULT_MODELS,
   AGY_QUOTA_POOLS,

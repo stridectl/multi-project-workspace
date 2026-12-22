@@ -7,12 +7,8 @@ import {
   createModelRegistry,
   modelQuotaProfiles
 } from '../apps/api/src/modelRegistry.js'
-import {
-  collectSyncAuditWarnings,
-  createModelBudget,
-  resolveLimitsForScope,
-  resolveQuotaProfiles
-} from '../apps/api/src/modelBudget.js'
+import { collectSyncAuditWarnings, resolveLimitsForScope, resolveQuotaProfiles } from '../apps/api/src/modelBudget.js'
+import { createModelBudget } from '../apps/api/src/modelBudgetAdapter.js'
 import { ROOT_DIR } from './env.mjs'
 import { scanToolchain } from '../apps/api/src/toolchain/index.js'
 import { runToolchainDoctor } from '../apps/api/src/toolchain/diagnostics/toolchain-doctor.js'

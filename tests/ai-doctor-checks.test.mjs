@@ -15,7 +15,8 @@ import { resolveQuotaProfiles } from '../apps/api/src/modelBudget.js';
 import { modelQuotaProfiles } from '../apps/api/src/modelRegistry.js';
 import { AGY_POOL_DEFAULT_MODELS, AGY_QUOTA_POOLS } from '../apps/api/src/modelRegistry.js';
 import { createDatabase } from '../apps/api/src/database.js';
-import { collectSyncAuditWarnings, createModelBudget, resolveLimitsForScope } from '../apps/api/src/modelBudget.js';
+import { collectSyncAuditWarnings, resolveLimitsForScope } from '../apps/api/src/modelBudget.js';
+import { createModelBudget } from '../apps/api/src/modelBudgetAdapter.js';
 import { ROOT_DIR } from '../scripts/env.mjs';
 
 const DEFAULT_DATABASE_PATH = resolve(ROOT_DIR, 'apps/api/data/workspace.sqlite');

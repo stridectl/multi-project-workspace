@@ -13,7 +13,8 @@ import {
   runDoctorChecks
 } from '../../../scripts/ai-doctor-checks.mjs'
 import { createDatabase } from '../src/database.js'
-import { createModelBudget, resolveQuotaProfiles } from '../src/modelBudget.js'
+import { resolveQuotaProfiles } from '../src/modelBudget.js'
+import { createModelBudget } from '../src/modelBudgetAdapter.js'
 import { createModelRegistry, modelQuotaProfiles } from '../src/modelRegistry.js'
 
 test('quota diagnostics report configured slot windows and missing limits', () => {

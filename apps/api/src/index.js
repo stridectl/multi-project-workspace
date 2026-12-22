@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { createApp } from './app.js'
 import { createDatabase } from './database.js'
-import { createModelBudget } from './modelBudget.js'
+import { createModelBudget } from './modelBudgetAdapter.js'
 import { createModelRegistry, modelQuotaProfiles } from './modelRegistry.js'
 import {
   createAgyRosterCacheFromEnv,

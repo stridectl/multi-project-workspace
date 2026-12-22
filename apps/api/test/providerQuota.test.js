@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createModelBudget, resolveQuotaProfiles } from '../src/modelBudget.js'
+import { resolveQuotaProfiles } from '../src/modelBudget.js'
+import { createModelBudget } from '../src/modelBudgetAdapter.js'
 import { createModelRegistry } from '../src/modelRegistry.js'
 import { createModelScheduler } from '../src/modelScheduler.js'
 import {

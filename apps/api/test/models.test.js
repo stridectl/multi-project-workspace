@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { createApp } from '../src/app.js'
 import { createDatabase } from '../src/database.js'
-import { createModelBudget } from '../src/modelBudget.js'
+import { createModelBudget } from '../src/modelBudgetAdapter.js'
 import { ModelCallError } from '../src/modelClient.js'
 import {
   createModelRegistry,

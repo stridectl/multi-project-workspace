@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { createDatabase } from '../src/database.js'
 import { createAgentBus } from '../src/agentBus.js'
-import { createModelBudget } from '../src/modelBudget.js'
+import { createModelBudget } from '../src/modelBudgetAdapter.js'
 
 let directory
 let database

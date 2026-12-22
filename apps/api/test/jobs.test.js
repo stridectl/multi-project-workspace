@@ -6,7 +6,7 @@ import { after, before, beforeEach, test } from 'node:test'
 import Database from 'better-sqlite3'
 import { createApp } from '../src/app.js'
 import { createDatabase } from '../src/database.js'
-import { createModelBudget } from '../src/modelBudget.js'
+import { createModelBudget } from '../src/modelBudgetAdapter.js'
 import { createTaskJobStore } from '../src/taskJobStore.js'
 import { ModelCallError } from '../src/modelClient.js'
 

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createDatabase } from '../src/database.js'
-import { createModelBudget } from '../src/modelBudget.js'
+import { createModelBudget } from '../src/modelBudgetAdapter.js'
 import { agyQuotaPoolForScope } from '../src/modelRegistry.js'
 
 const MINUTE = 60000
