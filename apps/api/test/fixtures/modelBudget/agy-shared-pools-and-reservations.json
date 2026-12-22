@@ -1,0 +1,349 @@
+{
+  "scenario": "agy-shared-pools-and-reservations",
+  "start": "2026-01-12T10:00:00Z",
+  "probes": [
+    {
+      "step": "snapshot",
+      "args": [
+        "agy",
+        "gpt-oss-120b-medium"
+      ],
+      "result": {
+        "ok": true,
+        "unit": "requests",
+        "window": "week",
+        "reset": "fixed",
+        "limit": 5,
+        "used": 2,
+        "remaining": 3,
+        "resetsInSeconds": 0,
+        "pacedHeadroom": 0.3142857142857142,
+        "pacing": {
+          "window": "week",
+          "elapsedFraction": 0.05952380952380952,
+          "usedFraction": 0.4,
+          "aheadOfPace": true,
+          "resetsInSeconds": 568800
+        },
+        "limiters": [
+          {
+            "policy": "0:requests:week:fixed",
+            "unit": "requests",
+            "window": "week",
+            "reset": "fixed",
+            "limit": 5,
+            "used": 2,
+            "remaining": 3,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": 1768176000000
+          }
+        ],
+        "observed": {
+          "requests": 2
+        }
+      }
+    },
+    {
+      "step": "snapshot",
+      "args": [
+        "agy",
+        "gemini-3.8-flash-medium"
+      ],
+      "result": {
+        "ok": true,
+        "unit": "requests",
+        "window": "week",
+        "reset": "fixed",
+        "limit": 20,
+        "used": 0,
+        "remaining": 20,
+        "resetsInSeconds": 0,
+        "pacedHeadroom": 1,
+        "pacing": {
+          "window": "week",
+          "elapsedFraction": 0.05952380952380952,
+          "usedFraction": 0,
+          "aheadOfPace": false,
+          "resetsInSeconds": 568800
+        },
+        "limiters": [
+          {
+            "policy": "0:requests:week:fixed",
+            "unit": "requests",
+            "window": "week",
+            "reset": "fixed",
+            "limit": 20,
+            "used": 0,
+            "remaining": 20,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": 1768176000000
+          }
+        ]
+      }
+    },
+    {
+      "step": "snapshot",
+      "args": [
+        "agy",
+        "claude-sonnet-5-5-medium"
+      ],
+      "result": {
+        "ok": true,
+        "unit": "requests",
+        "window": "week",
+        "reset": "fixed",
+        "limit": 5,
+        "used": 3,
+        "remaining": 2,
+        "resetsInSeconds": 0,
+        "pacedHeadroom": 0.13968253968253969,
+        "pacing": {
+          "window": "week",
+          "elapsedFraction": 0.05952380952380952,
+          "usedFraction": 0.6,
+          "aheadOfPace": true,
+          "resetsInSeconds": 568800
+        },
+        "limiters": [
+          {
+            "policy": "0:requests:week:fixed",
+            "unit": "requests",
+            "window": "week",
+            "reset": "fixed",
+            "limit": 5,
+            "used": 3,
+            "remaining": 2,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": 1768176000000
+          }
+        ],
+        "observed": {
+          "requests": 3
+        }
+      }
+    },
+    {
+      "step": "check",
+      "args": [
+        "agy",
+        "gpt-oss-120b-medium"
+      ],
+      "result": {
+        "ok": false,
+        "budget": {
+          "ok": false,
+          "unit": "requests",
+          "window": "day",
+          "reset": "fixed",
+          "limit": 3,
+          "used": 3,
+          "remaining": 0,
+          "resetsInSeconds": 50400,
+          "pacedHeadroom": 0,
+          "pacing": {
+            "window": "week",
+            "elapsedFraction": 0.05952380952380952,
+            "usedFraction": 0.6,
+            "aheadOfPace": true,
+            "resetsInSeconds": 568800
+          },
+          "day": "2026-01-12",
+          "cooldownSeconds": 300,
+          "retryAfter": 300,
+          "limiters": [
+            {
+              "policy": "0:requests:week:fixed",
+              "unit": "requests",
+              "window": "week",
+              "reset": "fixed",
+              "limit": 5,
+              "used": 3,
+              "remaining": 2,
+              "ok": true,
+              "resetsInSeconds": 0,
+              "bucket": 1768176000000
+            },
+            {
+              "policy": "observed-day",
+              "unit": "requests",
+              "window": "day",
+              "reset": "fixed",
+              "limit": 3,
+              "used": 3,
+              "remaining": 0,
+              "ok": false,
+              "resetsInSeconds": 50400,
+              "bucket": 1768176000000,
+              "observed": true
+            }
+          ],
+          "observed": {
+            "requests": 3,
+            "cap": 3
+          }
+        },
+        "retryAfter": 300
+      }
+    },
+    {
+      "step": "check",
+      "args": [
+        "agy",
+        "gemini-3.8-flash-high"
+      ],
+      "result": {
+        "ok": true,
+        "budget": {
+          "ok": true,
+          "unit": "requests",
+          "window": "week",
+          "reset": "fixed",
+          "limit": 20,
+          "used": 0,
+          "remaining": 20,
+          "resetsInSeconds": 0,
+          "pacedHeadroom": 1,
+          "pacing": {
+            "window": "week",
+            "elapsedFraction": 0.05952380952380952,
+            "usedFraction": 0,
+            "aheadOfPace": false,
+            "resetsInSeconds": 568800
+          },
+          "limiters": [
+            {
+              "policy": "0:requests:week:fixed",
+              "unit": "requests",
+              "window": "week",
+              "reset": "fixed",
+              "limit": 20,
+              "used": 0,
+              "remaining": 20,
+              "ok": true,
+              "resetsInSeconds": 0,
+              "bucket": 1768176000000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "step": "check",
+      "args": [
+        "agy",
+        "gpt-oss-120b-medium"
+      ],
+      "result": {
+        "ok": false,
+        "budget": {
+          "ok": false,
+          "unit": "requests",
+          "window": "day",
+          "reset": "fixed",
+          "limit": 3,
+          "used": 3,
+          "remaining": 0,
+          "resetsInSeconds": 50099,
+          "pacedHeadroom": 0,
+          "pacing": {
+            "window": "week",
+            "elapsedFraction": 0.06002149470899471,
+            "usedFraction": 0.6,
+            "aheadOfPace": true,
+            "resetsInSeconds": 568499
+          },
+          "day": "2026-01-12",
+          "retryAfter": 50099,
+          "limiters": [
+            {
+              "policy": "0:requests:week:fixed",
+              "unit": "requests",
+              "window": "week",
+              "reset": "fixed",
+              "limit": 5,
+              "used": 3,
+              "remaining": 2,
+              "ok": true,
+              "resetsInSeconds": 0,
+              "bucket": 1768176000000
+            },
+            {
+              "policy": "observed-day",
+              "unit": "requests",
+              "window": "day",
+              "reset": "fixed",
+              "limit": 3,
+              "used": 3,
+              "remaining": 0,
+              "ok": false,
+              "resetsInSeconds": 50099,
+              "bucket": 1768176000000,
+              "observed": true
+            }
+          ],
+          "observed": {
+            "requests": 3,
+            "cap": 3
+          }
+        },
+        "retryAfter": 50099
+      }
+    },
+    {
+      "step": "headroom",
+      "args": [
+        "agy",
+        "gemini-3.8-flash-medium"
+      ],
+      "result": {
+        "ok": true,
+        "ratio": 1,
+        "pacedHeadroom": 1,
+        "pacing": {
+          "window": "week",
+          "elapsedFraction": 0.06002149470899471,
+          "usedFraction": 0,
+          "aheadOfPace": false,
+          "resetsInSeconds": 568499
+        },
+        "configured": true,
+        "observedRequests": 0,
+        "budget": {
+          "ok": true,
+          "unit": "requests",
+          "window": "week",
+          "reset": "fixed",
+          "limit": 20,
+          "used": 0,
+          "remaining": 20,
+          "resetsInSeconds": 0,
+          "pacedHeadroom": 1,
+          "pacing": {
+            "window": "week",
+            "elapsedFraction": 0.06002149470899471,
+            "usedFraction": 0,
+            "aheadOfPace": false,
+            "resetsInSeconds": 568499
+          },
+          "limiters": [
+            {
+              "policy": "0:requests:week:fixed",
+              "unit": "requests",
+              "window": "week",
+              "reset": "fixed",
+              "limit": 20,
+              "used": 0,
+              "remaining": 20,
+              "ok": true,
+              "resetsInSeconds": 0,
+              "bucket": 1768176000000
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

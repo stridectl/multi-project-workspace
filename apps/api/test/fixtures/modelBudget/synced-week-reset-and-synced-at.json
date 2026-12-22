@@ -1,0 +1,173 @@
+{
+  "scenario": "synced-week-reset-and-synced-at",
+  "start": "2026-01-14T09:00:00Z",
+  "probes": [
+    {
+      "step": "snapshot",
+      "args": [
+        "agy",
+        "gemini-3.8-flash-medium"
+      ],
+      "result": {
+        "ok": true,
+        "unit": "requests",
+        "window": "week",
+        "reset": "fixed",
+        "limit": 20,
+        "used": 12,
+        "remaining": 8,
+        "resetsInSeconds": 0,
+        "pacedHeadroom": 0.4,
+        "pacing": {
+          "window": "week",
+          "elapsedFraction": 0.5714285714285714,
+          "usedFraction": 0.6,
+          "aheadOfPace": false,
+          "resetsInSeconds": 259200
+        },
+        "syncAudit": {
+          "lastSyncedAt": 1768381200000,
+          "syncAgeSeconds": 0,
+          "syncedResetAt": 1768640400000,
+          "syncedWeekResetExpired": false,
+          "syncedSessionResetExpired": false,
+          "staleCalibration": false,
+          "needsSync": false
+        },
+        "limiters": [
+          {
+            "policy": "0:requests:week:fixed",
+            "unit": "requests",
+            "window": "week",
+            "reset": "fixed",
+            "limit": 20,
+            "used": 12,
+            "remaining": 8,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": 1768035600000
+          }
+        ]
+      }
+    },
+    {
+      "step": "headroom",
+      "args": [
+        "agy",
+        "gemini-3.8-flash-medium"
+      ],
+      "result": {
+        "ok": true,
+        "ratio": 0.4,
+        "pacedHeadroom": 0.4,
+        "pacing": {
+          "window": "week",
+          "elapsedFraction": 0.5714285714285714,
+          "usedFraction": 0.6,
+          "aheadOfPace": false,
+          "resetsInSeconds": 259200
+        },
+        "syncAudit": {
+          "lastSyncedAt": 1768381200000,
+          "syncAgeSeconds": 0,
+          "syncedResetAt": 1768640400000,
+          "syncedWeekResetExpired": false,
+          "syncedSessionResetExpired": false,
+          "staleCalibration": false,
+          "needsSync": false
+        },
+        "configured": true,
+        "observedRequests": 0,
+        "budget": {
+          "ok": true,
+          "unit": "requests",
+          "window": "week",
+          "reset": "fixed",
+          "limit": 20,
+          "used": 12,
+          "remaining": 8,
+          "resetsInSeconds": 0,
+          "pacedHeadroom": 0.4,
+          "pacing": {
+            "window": "week",
+            "elapsedFraction": 0.5714285714285714,
+            "usedFraction": 0.6,
+            "aheadOfPace": false,
+            "resetsInSeconds": 259200
+          },
+          "syncAudit": {
+            "lastSyncedAt": 1768381200000,
+            "syncAgeSeconds": 0,
+            "syncedResetAt": 1768640400000,
+            "syncedWeekResetExpired": false,
+            "syncedSessionResetExpired": false,
+            "staleCalibration": false,
+            "needsSync": false
+          },
+          "limiters": [
+            {
+              "policy": "0:requests:week:fixed",
+              "unit": "requests",
+              "window": "week",
+              "reset": "fixed",
+              "limit": 20,
+              "used": 12,
+              "remaining": 8,
+              "ok": true,
+              "resetsInSeconds": 0,
+              "bucket": 1768035600000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "step": "snapshot",
+      "args": [
+        "agy",
+        "gemini-3.8-flash-medium"
+      ],
+      "result": {
+        "ok": true,
+        "unit": "requests",
+        "window": "week",
+        "reset": "fixed",
+        "limit": 20,
+        "used": 0,
+        "remaining": 20,
+        "resetsInSeconds": 0,
+        "pacedHeadroom": 1,
+        "pacing": {
+          "window": "week",
+          "elapsedFraction": 0.7678571428571429,
+          "usedFraction": 0,
+          "aheadOfPace": false,
+          "resetsInSeconds": 140400
+        },
+        "syncAudit": {
+          "lastSyncedAt": 1768381200000,
+          "syncAgeSeconds": 259200,
+          "syncedResetAt": 1768640400000,
+          "syncedWeekResetExpired": true,
+          "syncedSessionResetExpired": false,
+          "staleCalibration": true,
+          "needsSync": true
+        },
+        "limiters": [
+          {
+            "policy": "0:requests:week:fixed",
+            "unit": "requests",
+            "window": "week",
+            "reset": "fixed",
+            "limit": 20,
+            "used": 0,
+            "remaining": 20,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": 1768176000000
+          }
+        ]
+      }
+    }
+  ]
+}

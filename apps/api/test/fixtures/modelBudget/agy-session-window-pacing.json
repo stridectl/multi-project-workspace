@@ -1,0 +1,206 @@
+{
+  "scenario": "agy-session-window-pacing",
+  "start": "2026-01-14T09:00:00Z",
+  "probes": [
+    {
+      "step": "snapshot",
+      "args": [
+        "agy",
+        "gemini-3.8-flash-medium"
+      ],
+      "result": {
+        "ok": true,
+        "unit": "requests",
+        "window": "session",
+        "reset": "fixed",
+        "limit": 10,
+        "used": 3,
+        "remaining": 7,
+        "resetsInSeconds": 0,
+        "pacedHeadroom": 0.925,
+        "pacing": {
+          "window": "week",
+          "elapsedFraction": 0.3392857142857143,
+          "usedFraction": 0.075,
+          "aheadOfPace": false,
+          "resetsInSeconds": 399600
+        },
+        "sessionWindow": {
+          "remainingRatio": 0.7,
+          "resetsInSeconds": 18000,
+          "harvestable": true
+        },
+        "harvestableSession": true,
+        "limiters": [
+          {
+            "policy": "0:requests:session:fixed",
+            "unit": "requests",
+            "window": "session",
+            "reset": "fixed",
+            "limit": 10,
+            "used": 3,
+            "remaining": 7,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": 1768381200000
+          },
+          {
+            "policy": "1:requests:week:fixed",
+            "unit": "requests",
+            "window": "week",
+            "reset": "fixed",
+            "limit": 40,
+            "used": 3,
+            "remaining": 37,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": 1768176000000
+          }
+        ],
+        "observed": {
+          "requests": 3
+        }
+      }
+    },
+    {
+      "step": "headroom",
+      "args": [
+        "agy",
+        "gemini-3.8-flash-medium"
+      ],
+      "result": {
+        "ok": true,
+        "ratio": 0.7,
+        "pacedHeadroom": 0.925,
+        "pacing": {
+          "window": "week",
+          "elapsedFraction": 0.3392857142857143,
+          "usedFraction": 0.075,
+          "aheadOfPace": false,
+          "resetsInSeconds": 399600
+        },
+        "sessionWindow": {
+          "remainingRatio": 0.7,
+          "resetsInSeconds": 18000,
+          "harvestable": true
+        },
+        "harvestableSession": true,
+        "configured": true,
+        "observedRequests": 3,
+        "budget": {
+          "ok": true,
+          "unit": "requests",
+          "window": "session",
+          "reset": "fixed",
+          "limit": 10,
+          "used": 3,
+          "remaining": 7,
+          "resetsInSeconds": 0,
+          "pacedHeadroom": 0.925,
+          "pacing": {
+            "window": "week",
+            "elapsedFraction": 0.3392857142857143,
+            "usedFraction": 0.075,
+            "aheadOfPace": false,
+            "resetsInSeconds": 399600
+          },
+          "sessionWindow": {
+            "remainingRatio": 0.7,
+            "resetsInSeconds": 18000,
+            "harvestable": true
+          },
+          "harvestableSession": true,
+          "limiters": [
+            {
+              "policy": "0:requests:session:fixed",
+              "unit": "requests",
+              "window": "session",
+              "reset": "fixed",
+              "limit": 10,
+              "used": 3,
+              "remaining": 7,
+              "ok": true,
+              "resetsInSeconds": 0,
+              "bucket": 1768381200000
+            },
+            {
+              "policy": "1:requests:week:fixed",
+              "unit": "requests",
+              "window": "week",
+              "reset": "fixed",
+              "limit": 40,
+              "used": 3,
+              "remaining": 37,
+              "ok": true,
+              "resetsInSeconds": 0,
+              "bucket": 1768176000000
+            }
+          ],
+          "observed": {
+            "requests": 3
+          }
+        }
+      }
+    },
+    {
+      "step": "snapshot",
+      "args": [
+        "agy",
+        "gemini-3.8-flash-medium"
+      ],
+      "result": {
+        "ok": true,
+        "unit": "requests",
+        "window": "week",
+        "reset": "fixed",
+        "limit": 40,
+        "used": 3,
+        "remaining": 37,
+        "resetsInSeconds": 0,
+        "pacedHeadroom": 0.925,
+        "pacing": {
+          "window": "week",
+          "elapsedFraction": 0.36904761904761907,
+          "usedFraction": 0.075,
+          "aheadOfPace": false,
+          "resetsInSeconds": 381600
+        },
+        "sessionWindow": {
+          "remainingRatio": 1,
+          "resetsInSeconds": 18000,
+          "harvestable": true
+        },
+        "harvestableSession": true,
+        "limiters": [
+          {
+            "policy": "0:requests:session:fixed",
+            "unit": "requests",
+            "window": "session",
+            "reset": "fixed",
+            "limit": 10,
+            "used": 0,
+            "remaining": 10,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": 1768399200000
+          },
+          {
+            "policy": "1:requests:week:fixed",
+            "unit": "requests",
+            "window": "week",
+            "reset": "fixed",
+            "limit": 40,
+            "used": 3,
+            "remaining": 37,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": 1768176000000
+          }
+        ],
+        "observed": {
+          "requests": 3
+        }
+      }
+    }
+  ]
+}

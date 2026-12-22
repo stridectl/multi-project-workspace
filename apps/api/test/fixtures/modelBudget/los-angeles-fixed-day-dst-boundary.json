@@ -1,0 +1,140 @@
+{
+  "scenario": "los-angeles-fixed-day-dst-boundary",
+  "start": "2026-03-08T09:30:00Z",
+  "probes": [
+    {
+      "step": "snapshot",
+      "args": [
+        "api"
+      ],
+      "result": {
+        "ok": true,
+        "unit": "requests",
+        "window": "day",
+        "reset": "fixed",
+        "limit": 4,
+        "used": 0,
+        "remaining": 4,
+        "resetsInSeconds": 0,
+        "pacedHeadroom": 1,
+        "day": "2026-03-08",
+        "limiters": [
+          {
+            "policy": "0:requests:day:fixed",
+            "unit": "requests",
+            "window": "day",
+            "reset": "fixed",
+            "limit": 4,
+            "used": 0,
+            "remaining": 4,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": 1772956800000
+          }
+        ]
+      }
+    },
+    {
+      "step": "snapshot",
+      "args": [
+        "api"
+      ],
+      "result": {
+        "ok": true,
+        "unit": "requests",
+        "window": "day",
+        "reset": "fixed",
+        "limit": 4,
+        "used": 2,
+        "remaining": 2,
+        "resetsInSeconds": 0,
+        "pacedHeadroom": 0.5,
+        "day": "2026-03-08",
+        "limiters": [
+          {
+            "policy": "0:requests:day:fixed",
+            "unit": "requests",
+            "window": "day",
+            "reset": "fixed",
+            "limit": 4,
+            "used": 2,
+            "remaining": 2,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": 1772956800000
+          }
+        ],
+        "observed": {
+          "requests": 2
+        }
+      }
+    },
+    {
+      "step": "snapshot",
+      "args": [
+        "api"
+      ],
+      "result": {
+        "ok": true,
+        "unit": "requests",
+        "window": "day",
+        "reset": "fixed",
+        "limit": 4,
+        "used": 2,
+        "remaining": 2,
+        "resetsInSeconds": 0,
+        "pacedHeadroom": 0.5,
+        "day": "2026-03-08",
+        "limiters": [
+          {
+            "policy": "0:requests:day:fixed",
+            "unit": "requests",
+            "window": "day",
+            "reset": "fixed",
+            "limit": 4,
+            "used": 2,
+            "remaining": 2,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": 1772956800000
+          }
+        ],
+        "observed": {
+          "requests": 2
+        }
+      }
+    },
+    {
+      "step": "snapshot",
+      "args": [
+        "api"
+      ],
+      "result": {
+        "ok": true,
+        "unit": "requests",
+        "window": "day",
+        "reset": "fixed",
+        "limit": 4,
+        "used": 0,
+        "remaining": 4,
+        "resetsInSeconds": 0,
+        "pacedHeadroom": 1,
+        "day": "2026-03-09",
+        "limiters": [
+          {
+            "policy": "0:requests:day:fixed",
+            "unit": "requests",
+            "window": "day",
+            "reset": "fixed",
+            "limit": 4,
+            "used": 0,
+            "remaining": 4,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": 1773039600000
+          }
+        ]
+      }
+    }
+  ]
+}

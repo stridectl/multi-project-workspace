@@ -1,0 +1,223 @@
+{
+  "scenario": "sqlite-persistence-and-recreate",
+  "start": "2026-01-15T10:00:00Z",
+  "probes": [
+    {
+      "step": "snapshot",
+      "args": [
+        "kaggle-3b"
+      ],
+      "result": {
+        "ok": true,
+        "unit": "requests",
+        "window": "day",
+        "reset": "fixed",
+        "limit": 3,
+        "used": 2,
+        "remaining": 1,
+        "resetsInSeconds": 0,
+        "pacedHeadroom": 0.3333333333333333,
+        "day": "2026-01-15",
+        "limiters": [
+          {
+            "policy": "0:requests:day:fixed",
+            "unit": "requests",
+            "window": "day",
+            "reset": "fixed",
+            "limit": 3,
+            "used": 2,
+            "remaining": 1,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": 1768435200000
+          }
+        ],
+        "observed": {
+          "requests": 2
+        }
+      }
+    },
+    {
+      "step": "snapshot",
+      "args": [
+        "kaggle-3b"
+      ],
+      "result": {
+        "ok": true,
+        "unit": "requests",
+        "window": "day",
+        "reset": "fixed",
+        "limit": 3,
+        "used": 2,
+        "remaining": 1,
+        "resetsInSeconds": 0,
+        "pacedHeadroom": 0.3333333333333333,
+        "day": "2026-01-15",
+        "limiters": [
+          {
+            "policy": "0:requests:day:fixed",
+            "unit": "requests",
+            "window": "day",
+            "reset": "fixed",
+            "limit": 3,
+            "used": 2,
+            "remaining": 1,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": 1768435200000
+          }
+        ],
+        "observed": {
+          "requests": 2
+        }
+      }
+    },
+    {
+      "step": "check",
+      "args": [
+        "kaggle-3b"
+      ],
+      "result": {
+        "ok": true,
+        "budget": {
+          "ok": true,
+          "unit": "requests",
+          "window": "day",
+          "reset": "fixed",
+          "limit": 3,
+          "used": 2,
+          "remaining": 1,
+          "resetsInSeconds": 0,
+          "pacedHeadroom": 0.3333333333333333,
+          "day": "2026-01-15",
+          "limiters": [
+            {
+              "policy": "0:requests:day:fixed",
+              "unit": "requests",
+              "window": "day",
+              "reset": "fixed",
+              "limit": 3,
+              "used": 2,
+              "remaining": 1,
+              "ok": true,
+              "resetsInSeconds": 0,
+              "bucket": 1768435200000
+            }
+          ],
+          "observed": {
+            "requests": 2
+          }
+        }
+      }
+    },
+    {
+      "step": "check",
+      "args": [
+        "kaggle-3b"
+      ],
+      "result": {
+        "ok": false,
+        "budget": {
+          "ok": false,
+          "unit": "requests",
+          "window": "day",
+          "reset": "fixed",
+          "limit": 2,
+          "used": 2,
+          "remaining": 0,
+          "resetsInSeconds": 50400,
+          "pacedHeadroom": 0,
+          "day": "2026-01-15",
+          "cooldownSeconds": 120,
+          "retryAfter": 120,
+          "limiters": [
+            {
+              "policy": "0:requests:day:fixed",
+              "unit": "requests",
+              "window": "day",
+              "reset": "fixed",
+              "limit": 3,
+              "used": 2,
+              "remaining": 1,
+              "ok": true,
+              "resetsInSeconds": 0,
+              "bucket": 1768435200000
+            },
+            {
+              "policy": "observed-day",
+              "unit": "requests",
+              "window": "day",
+              "reset": "fixed",
+              "limit": 2,
+              "used": 2,
+              "remaining": 0,
+              "ok": false,
+              "resetsInSeconds": 50400,
+              "bucket": 1768435200000,
+              "observed": true
+            }
+          ],
+          "observed": {
+            "requests": 2,
+            "cap": 2
+          }
+        },
+        "retryAfter": 120
+      }
+    },
+    {
+      "step": "check",
+      "args": [
+        "kaggle-3b"
+      ],
+      "result": {
+        "ok": false,
+        "budget": {
+          "ok": false,
+          "unit": "requests",
+          "window": "day",
+          "reset": "fixed",
+          "limit": 2,
+          "used": 2,
+          "remaining": 0,
+          "resetsInSeconds": 50279,
+          "pacedHeadroom": 0,
+          "day": "2026-01-15",
+          "retryAfter": 50279,
+          "limiters": [
+            {
+              "policy": "0:requests:day:fixed",
+              "unit": "requests",
+              "window": "day",
+              "reset": "fixed",
+              "limit": 3,
+              "used": 2,
+              "remaining": 1,
+              "ok": true,
+              "resetsInSeconds": 0,
+              "bucket": 1768435200000
+            },
+            {
+              "policy": "observed-day",
+              "unit": "requests",
+              "window": "day",
+              "reset": "fixed",
+              "limit": 2,
+              "used": 2,
+              "remaining": 0,
+              "ok": false,
+              "resetsInSeconds": 50279,
+              "bucket": 1768435200000,
+              "observed": true
+            }
+          ],
+          "observed": {
+            "requests": 2,
+            "cap": 2
+          }
+        },
+        "retryAfter": 50279
+      }
+    }
+  ]
+}

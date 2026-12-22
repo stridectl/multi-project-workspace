@@ -1,0 +1,248 @@
+{
+  "scenario": "observed-requests-and-429-cooldown",
+  "start": "2026-01-15T10:00:00Z",
+  "probes": [
+    {
+      "step": "snapshot",
+      "args": [
+        "opencode"
+      ],
+      "result": {
+        "ok": false,
+        "unit": "requests",
+        "window": "day",
+        "reset": "fixed",
+        "limit": 1,
+        "used": 1,
+        "remaining": 0,
+        "resetsInSeconds": 50400,
+        "pacedHeadroom": 0,
+        "day": "2026-01-15",
+        "cooldownSeconds": 90,
+        "retryAfter": 90,
+        "limiters": [
+          {
+            "policy": "0:requests:day:fixed",
+            "unit": "requests",
+            "window": "day",
+            "reset": "fixed",
+            "limit": 3,
+            "used": 1,
+            "remaining": 2,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": 1768435200000
+          },
+          {
+            "policy": "observed-day",
+            "unit": "requests",
+            "window": "day",
+            "reset": "fixed",
+            "limit": 1,
+            "used": 1,
+            "remaining": 0,
+            "ok": false,
+            "resetsInSeconds": 50400,
+            "bucket": 1768435200000,
+            "observed": true
+          }
+        ],
+        "observed": {
+          "requests": 1,
+          "cap": 1
+        }
+      }
+    },
+    {
+      "step": "check",
+      "args": [
+        "opencode"
+      ],
+      "result": {
+        "ok": false,
+        "budget": {
+          "ok": false,
+          "unit": "requests",
+          "window": "day",
+          "reset": "fixed",
+          "limit": 1,
+          "used": 1,
+          "remaining": 0,
+          "resetsInSeconds": 50400,
+          "pacedHeadroom": 0,
+          "day": "2026-01-15",
+          "cooldownSeconds": 90,
+          "retryAfter": 90,
+          "limiters": [
+            {
+              "policy": "0:requests:day:fixed",
+              "unit": "requests",
+              "window": "day",
+              "reset": "fixed",
+              "limit": 3,
+              "used": 1,
+              "remaining": 2,
+              "ok": true,
+              "resetsInSeconds": 0,
+              "bucket": 1768435200000
+            },
+            {
+              "policy": "observed-day",
+              "unit": "requests",
+              "window": "day",
+              "reset": "fixed",
+              "limit": 1,
+              "used": 1,
+              "remaining": 0,
+              "ok": false,
+              "resetsInSeconds": 50400,
+              "bucket": 1768435200000,
+              "observed": true
+            }
+          ],
+          "observed": {
+            "requests": 1,
+            "cap": 1
+          }
+        },
+        "retryAfter": 90
+      }
+    },
+    {
+      "step": "snapshot",
+      "args": [
+        "opencode"
+      ],
+      "result": {
+        "ok": false,
+        "unit": "requests",
+        "window": "day",
+        "reset": "fixed",
+        "limit": 1,
+        "used": 1,
+        "remaining": 0,
+        "resetsInSeconds": 50309,
+        "pacedHeadroom": 0,
+        "day": "2026-01-15",
+        "retryAfter": 50309,
+        "limiters": [
+          {
+            "policy": "0:requests:day:fixed",
+            "unit": "requests",
+            "window": "day",
+            "reset": "fixed",
+            "limit": 3,
+            "used": 1,
+            "remaining": 2,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": 1768435200000
+          },
+          {
+            "policy": "observed-day",
+            "unit": "requests",
+            "window": "day",
+            "reset": "fixed",
+            "limit": 1,
+            "used": 1,
+            "remaining": 0,
+            "ok": false,
+            "resetsInSeconds": 50309,
+            "bucket": 1768435200000,
+            "observed": true
+          }
+        ],
+        "observed": {
+          "requests": 1,
+          "cap": 1
+        }
+      }
+    },
+    {
+      "step": "check",
+      "args": [
+        "opencode"
+      ],
+      "result": {
+        "ok": false,
+        "budget": {
+          "ok": false,
+          "unit": "requests",
+          "window": "day",
+          "reset": "fixed",
+          "limit": 1,
+          "used": 1,
+          "remaining": 0,
+          "resetsInSeconds": 50309,
+          "pacedHeadroom": 0,
+          "day": "2026-01-15",
+          "retryAfter": 50309,
+          "limiters": [
+            {
+              "policy": "0:requests:day:fixed",
+              "unit": "requests",
+              "window": "day",
+              "reset": "fixed",
+              "limit": 3,
+              "used": 1,
+              "remaining": 2,
+              "ok": true,
+              "resetsInSeconds": 0,
+              "bucket": 1768435200000
+            },
+            {
+              "policy": "observed-day",
+              "unit": "requests",
+              "window": "day",
+              "reset": "fixed",
+              "limit": 1,
+              "used": 1,
+              "remaining": 0,
+              "ok": false,
+              "resetsInSeconds": 50309,
+              "bucket": 1768435200000,
+              "observed": true
+            }
+          ],
+          "observed": {
+            "requests": 1,
+            "cap": 1
+          }
+        },
+        "retryAfter": 50309
+      }
+    },
+    {
+      "step": "snapshot",
+      "args": [
+        "opencode"
+      ],
+      "result": {
+        "ok": true,
+        "unit": "requests",
+        "window": "day",
+        "reset": "fixed",
+        "limit": 3,
+        "used": 0,
+        "remaining": 3,
+        "resetsInSeconds": 0,
+        "pacedHeadroom": 1,
+        "day": "2026-01-16",
+        "limiters": [
+          {
+            "policy": "0:requests:day:fixed",
+            "unit": "requests",
+            "window": "day",
+            "reset": "fixed",
+            "limit": 3,
+            "used": 0,
+            "remaining": 3,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": 1768521600000
+          }
+        ]
+      }
+    }
+  ]
+}

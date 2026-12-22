@@ -1,0 +1,73 @@
+{
+  "scenario": "memory-repo-prune-retention",
+  "start": "2026-01-15T10:00:00Z",
+  "probes": [
+    {
+      "step": "snapshot",
+      "args": [
+        "opencode"
+      ],
+      "result": {
+        "ok": true,
+        "unit": "requests",
+        "window": "day",
+        "reset": "fixed",
+        "limit": 2,
+        "used": 1,
+        "remaining": 1,
+        "resetsInSeconds": 0,
+        "pacedHeadroom": 0.5,
+        "day": "2026-01-15",
+        "limiters": [
+          {
+            "policy": "0:requests:day:fixed",
+            "unit": "requests",
+            "window": "day",
+            "reset": "fixed",
+            "limit": 2,
+            "used": 1,
+            "remaining": 1,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": 1768435200000
+          }
+        ],
+        "observed": {
+          "requests": 1
+        }
+      }
+    },
+    {
+      "step": "snapshot",
+      "args": [
+        "opencode"
+      ],
+      "result": {
+        "ok": true,
+        "unit": "requests",
+        "window": "day",
+        "reset": "fixed",
+        "limit": 2,
+        "used": 0,
+        "remaining": 2,
+        "resetsInSeconds": 0,
+        "pacedHeadroom": 1,
+        "day": "2027-02-20",
+        "limiters": [
+          {
+            "policy": "0:requests:day:fixed",
+            "unit": "requests",
+            "window": "day",
+            "reset": "fixed",
+            "limit": 2,
+            "used": 0,
+            "remaining": 2,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": 1803081600000
+          }
+        ]
+      }
+    }
+  ]
+}
