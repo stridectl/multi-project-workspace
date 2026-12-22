@@ -1,0 +1,74 @@
+{
+  "scenario": "env-mutation-after-construction",
+  "start": "2026-01-16T04:30:00Z",
+  "probes": [
+    {
+      "step": "snapshot",
+      "args": [
+        "gemini-api"
+      ],
+      "result": {
+        "ok": true,
+        "unit": "requests",
+        "window": "minute",
+        "reset": "rolling",
+        "limit": 10,
+        "used": 1,
+        "remaining": 9,
+        "resetsInSeconds": 0,
+        "pacedHeadroom": 0.9,
+        "limiters": [
+          {
+            "policy": "0:requests:minute:rolling",
+            "unit": "requests",
+            "window": "minute",
+            "reset": "rolling",
+            "limit": 10,
+            "used": 1,
+            "remaining": 9,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": null
+          }
+        ],
+        "observed": {
+          "requests": 1
+        }
+      }
+    },
+    {
+      "step": "snapshot",
+      "args": [
+        "gemini-api"
+      ],
+      "result": {
+        "ok": true,
+        "unit": "requests",
+        "window": "minute",
+        "reset": "rolling",
+        "limit": 10,
+        "used": 1,
+        "remaining": 9,
+        "resetsInSeconds": 0,
+        "pacedHeadroom": 0.9,
+        "limiters": [
+          {
+            "policy": "0:requests:minute:rolling",
+            "unit": "requests",
+            "window": "minute",
+            "reset": "rolling",
+            "limit": 10,
+            "used": 1,
+            "remaining": 9,
+            "ok": true,
+            "resetsInSeconds": 0,
+            "bucket": null
+          }
+        ],
+        "observed": {
+          "requests": 1
+        }
+      }
+    }
+  ]
+}

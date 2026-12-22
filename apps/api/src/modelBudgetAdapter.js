@@ -15,7 +15,8 @@ import {
   shapeObservedLimiter, cooldownSecondsAt, retryAfterSeconds,
   selectPrimaryLimiter, headroomRatio, resolveUsageAmounts, tokenAmountFor,
   retentionCutoff, normalizeRetryAfterSeconds, nextCooldownUntil,
-  restoreCooldownEntries, syncedPercentUsage, sessionSyncPlan, poolCalibration
+  restoreCooldownEntries, syncedPercentUsage, sessionSyncPlan, poolCalibration,
+  snapshotEnv
 } from './modelBudget.js'
 
 export function createModelBudget({
@@ -24,7 +25,10 @@ export function createModelBudget({
   repository,
   profiles
 } = {}) {
-  const configs = resolveQuotaProfiles({ env, profiles })
+  // MODEL-BUDGET-ENV-SNAPSHOT-002: the environment is resolved once. Later
+  // mutation of the caller's object or process.env cannot steer this instance.
+  const envSnapshot = snapshotEnv(env)
+  const configs = resolveQuotaProfiles({ env: envSnapshot, profiles })
   const rolling = new Map()
   const memoryBuckets = new Map()
   const usageSeen = new Map()
@@ -156,7 +160,7 @@ export function createModelBudget({
   }
 
   function observedDayFor(observedId, limits) {
-    return observedDayShape(observedId, limits, env)
+    return observedDayShape(observedId, limits, envSnapshot)
   }
 
   // Learned cap: the smallest observed request count at which a 429 struck
@@ -411,7 +415,7 @@ export function createModelBudget({
         continue
       }
       if (limit.unit === 'usd_micros') {
-        const costMicros = estimateGeminiPaidCostMicros(usage, scope, env)
+        const costMicros = estimateGeminiPaidCostMicros(usage, scope, envSnapshot)
         if (!Number.isFinite(costMicros) || costMicros <= 0) {
           usageSeen.set(observedId, false)
           continue

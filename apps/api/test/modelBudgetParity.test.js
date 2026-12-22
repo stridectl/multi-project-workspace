@@ -117,6 +117,7 @@ function createMemoryRepository() {
  *     { do: action, args: [...], as }   seed action; `as` stores the result
  *     { probe: name, args: [...] }      recorded in the golden
  *     { recreate: true }               new budget instance on the same store
+ *     { setEnv: { KEY: value } }         mutate the scenario env object in place
  *   `$name` in args resolves to the stored result (or its reservationId).
  */
 const SCENARIOS = [
@@ -256,6 +257,20 @@ const SCENARIOS = [
     ]
   },
   {
+    // MODEL-BUDGET-ENV-SNAPSHOT-002: the environment is frozen at construction,
+    // so mutating the caller's object afterwards cannot move the observed day
+    // bucket (UTC Jan 16 vs LA Jan 15 at 04:30Z) or the pricing reads.
+    name: 'env-mutation-after-construction',
+    env: { GEMINI_API_MAX_REQUESTS_PER_MINUTE: '10', GEMINI_API_TIMEZONE: 'UTC' },
+    start: '2026-01-16T04:30:00Z',
+    steps: [
+      { do: 'record', args: ['gemini-api'] },
+      { probe: 'snapshot', args: ['gemini-api'] },
+      { setEnv: { GEMINI_API_TIMEZONE: 'America/Los_Angeles' } },
+      { probe: 'snapshot', args: ['gemini-api'] }
+    ]
+  },
+  {
     name: 'memory-repo-prune-retention',
     env: { OPENCODE_AI_MAX_REQUESTS_PER_DAY: '2' },
     start: '2026-01-15T10:00:00Z',
@@ -322,6 +337,8 @@ async function runScenario(scenario) {
     for (const step of scenario.steps) {
       if ('advance' in step) {
         clock.advance(step.advance)
+      } else if (step.setEnv) {
+        Object.assign(scenario.env, step.setEnv)
       } else if (step.recreate) {
         budget = build()
       } else if (step.do) {

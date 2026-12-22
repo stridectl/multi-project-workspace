@@ -1238,3 +1238,11 @@ export function poolCalibration(limit, { resetPool = false, poolUsdSpent, poolTo
   }
   return plan
 }
+
+/**
+ * Freeze the environment a budget instance resolves against. Shallow copy:
+ * current values are primitives, so nested freezing is unnecessary.
+ */
+export function snapshotEnv(env) {
+  return Object.freeze({ ...(env ?? {}) })
+}
