@@ -10,14 +10,8 @@ import { fileURLToPath } from 'node:url'
 import { createDatabase } from '../apps/api/src/database.js'
 import { collectSyncAuditWarnings } from '../apps/api/src/modelBudget.js'
 import { createModelBudget } from '../apps/api/src/modelBudgetAdapter.js'
-import {
-  AGY_POOL_DEFAULT_MODELS,
-  AGY_QUOTA_POOLS,
-  GEMINI_API_FREE_TIER_MODELS,
-  createModelRegistry,
-  hasExplicitGeminiApiPaidConfig,
-  modelQuotaProfiles
-} from '../apps/api/src/modelRegistry.js'
+import { AGY_POOL_DEFAULT_MODELS, AGY_QUOTA_POOLS, GEMINI_API_FREE_TIER_MODELS, hasExplicitGeminiApiPaidConfig, modelQuotaProfiles } from '../apps/api/src/modelRegistry.js'
+import { createModelRegistry } from '../apps/api/src/modelRegistryHost.js'
 import { loadWorkspaceEnv, resolveDatabasePath, ROOT_DIR } from './env.mjs'
 
 loadWorkspaceEnv()

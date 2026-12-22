@@ -5,7 +5,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { planLocalModelLaunches } from '../apps/api/src/modelRegistry.js'
+import { planLocalModelLaunches } from '../apps/api/src/modelRegistryHost.js'
 
 const LAUNCH_SCRIPT = fileURLToPath(new URL('../scripts/local-models.mjs', import.meta.url))
 

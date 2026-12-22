@@ -8,10 +8,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import {
-  GEMINI_API_FREE_TIER_MODELS,
-  isProOnlyGeminiModel
-} from '../apps/api/src/modelRegistry.js'
+import { GEMINI_API_FREE_TIER_MODELS, isProOnlyGeminiModel } from '../apps/api/src/modelRegistry.js'
 import { workspaceTmpDir } from './env.mjs'
 
 export const OPENCODE_PROVIDERS = {

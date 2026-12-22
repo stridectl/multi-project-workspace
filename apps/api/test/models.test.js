@@ -7,11 +7,8 @@ import { createApp } from '../src/app.js'
 import { createDatabase } from '../src/database.js'
 import { createModelBudget } from '../src/modelBudgetAdapter.js'
 import { ModelCallError } from '../src/modelClient.js'
-import {
-  createModelRegistry,
-  modelQuotaProfiles,
-  planLocalModelLaunches
-} from '../src/modelRegistry.js'
+import { modelQuotaProfiles } from '../src/modelRegistry.js'
+import { createModelRegistry, planLocalModelLaunches } from '../src/modelRegistryHost.js'
 
 const MODELS = [
   {

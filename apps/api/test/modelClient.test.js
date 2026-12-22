@@ -10,7 +10,7 @@ import {
   parseGeminiApiOutput,
   parseGeminiApiWhoami
 } from '../src/modelClient.js'
-import { createModelRegistry } from '../src/modelRegistry.js'
+import { createModelRegistry } from '../src/modelRegistryHost.js'
 
 const SCRIPTS = '/workspace/scripts'
 const RESULT_SENTINEL = '__WORKSPACE_MODEL_RESULT__'

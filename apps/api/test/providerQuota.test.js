@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { resolveQuotaProfiles } from '../src/modelBudget.js'
 import { createModelBudget } from '../src/modelBudgetAdapter.js'
-import { createModelRegistry } from '../src/modelRegistry.js'
+import { createModelRegistry } from '../src/modelRegistryHost.js'
 import { createModelScheduler } from '../src/modelScheduler.js'
 import {
   buildSwarmRoster,

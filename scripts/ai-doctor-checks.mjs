@@ -1,12 +1,8 @@
 import { accessSync, constants, existsSync, statSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { createDatabase } from '../apps/api/src/database.js'
-import {
-  AGY_POOL_DEFAULT_MODELS,
-  AGY_QUOTA_POOLS,
-  createModelRegistry,
-  modelQuotaProfiles
-} from '../apps/api/src/modelRegistry.js'
+import { AGY_POOL_DEFAULT_MODELS, AGY_QUOTA_POOLS, modelQuotaProfiles } from '../apps/api/src/modelRegistry.js'
+import { createModelRegistry } from '../apps/api/src/modelRegistryHost.js'
 import { collectSyncAuditWarnings, resolveLimitsForScope, resolveQuotaProfiles } from '../apps/api/src/modelBudget.js'
 import { createModelBudget } from '../apps/api/src/modelBudgetAdapter.js'
 import { ROOT_DIR } from './env.mjs'

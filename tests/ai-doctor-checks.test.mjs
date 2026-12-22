@@ -10,7 +10,7 @@ import {
   runDoctorChecks,
   checkToolchainHealth
 } from '../scripts/ai-doctor-checks.mjs';
-import { createModelRegistry } from '../apps/api/src/modelRegistry.js';
+import { createModelRegistry } from '../apps/api/src/modelRegistryHost.js';
 import { resolveQuotaProfiles } from '../apps/api/src/modelBudget.js';
 import { modelQuotaProfiles } from '../apps/api/src/modelRegistry.js';
 import { AGY_POOL_DEFAULT_MODELS, AGY_QUOTA_POOLS } from '../apps/api/src/modelRegistry.js';

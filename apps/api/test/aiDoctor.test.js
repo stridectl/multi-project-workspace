@@ -15,7 +15,8 @@ import {
 import { createDatabase } from '../src/database.js'
 import { resolveQuotaProfiles } from '../src/modelBudget.js'
 import { createModelBudget } from '../src/modelBudgetAdapter.js'
-import { createModelRegistry, modelQuotaProfiles } from '../src/modelRegistry.js'
+import { modelQuotaProfiles } from '../src/modelRegistry.js'
+import { createModelRegistry } from '../src/modelRegistryHost.js'
 
 test('quota diagnostics report configured slot windows and missing limits', () => {
   const models = [

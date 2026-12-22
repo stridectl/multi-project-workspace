@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { EXTERNAL_MODEL_DEFINITIONS, planLocalModelLaunches } from '../apps/api/src/modelRegistry.js'
+import { EXTERNAL_MODEL_DEFINITIONS } from '../apps/api/src/modelRegistry.js'
+import { planLocalModelLaunches } from '../apps/api/src/modelRegistryHost.js'
 
 async function getAvailableMemoryMb() {
   if (process.platform !== 'linux') {

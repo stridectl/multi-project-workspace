@@ -6,7 +6,8 @@
 // Important Context: User file. Zero-token control-plane tool; no provider is contacted.
 import { resolve } from 'node:path'
 import { createDatabase } from '../apps/api/src/database.js'
-import { createModelRegistry, modelQuotaProfiles } from '../apps/api/src/modelRegistry.js'
+import { modelQuotaProfiles } from '../apps/api/src/modelRegistry.js'
+import { createModelRegistry } from '../apps/api/src/modelRegistryHost.js'
 import { createModelBudget } from '../apps/api/src/modelBudgetAdapter.js'
 import { AUTO_PROMOTE_POLICIES, runSensorCycle } from '../apps/api/src/sensorCycles.js'
 import { SENSOR_CATALOG, SENSOR_IDEAS } from '../apps/api/src/workspaceSensors.js'

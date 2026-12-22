@@ -4,7 +4,8 @@ import { resolve } from 'node:path'
 import { createApp } from './app.js'
 import { createDatabase } from './database.js'
 import { createModelBudget } from './modelBudgetAdapter.js'
-import { createModelRegistry, modelQuotaProfiles } from './modelRegistry.js'
+import { modelQuotaProfiles } from './modelRegistry.js'
+import { createModelRegistry } from './modelRegistryHost.js'
 import {
   createAgyRosterCacheFromEnv,
   createOpenCodeRosterCacheFromEnv
