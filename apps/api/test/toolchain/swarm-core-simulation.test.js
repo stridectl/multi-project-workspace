@@ -64,6 +64,13 @@ import {
   evaluateFiveHourCap,
   WINDOW_DURATION_MS,
   CAPABILITY_MANIFEST_OWNER,
+  AGY_POOL_DEFAULT_MODELS,
+  AGY_QUOTA_POOLS,
+  EXTERNAL_MODEL_DEFINITIONS,
+  GEMINI_API_FREE_TIER_MODELS,
+  LOCAL_MODEL_DEFINITIONS,
+  OPENCODE_PROVIDERS,
+  SERVERLESS_MODEL_DEFINITION,
   BILLING_RANK,
   billingRank,
   compareRosterCandidates,
@@ -1053,4 +1060,26 @@ test('model budget: pure cost estimation and quota profiles', () => {
   })
   assert.equal(custom.has('other-model'), true)
   assert.equal(custom.has('my-model'), true)
+})
+
+test('model definitions: frozen tables are internally consistent', () => {
+  for (const table of [LOCAL_MODEL_DEFINITIONS, EXTERNAL_MODEL_DEFINITIONS]) {
+    assert.equal(Object.isFrozen(table), true)
+    const ids = table.map((entry) => entry.id)
+    assert.equal(new Set(ids).size, ids.length, 'model ids must be unique')
+    assert.ok(ids.every((id) => typeof id === 'string' && id.length > 0))
+  }
+  assert.ok(LOCAL_MODEL_DEFINITIONS.every((entry) => entry.provider === 'local'))
+  assert.equal(SERVERLESS_MODEL_DEFINITION.id, 'serverless')
+  assert.equal(SERVERLESS_MODEL_DEFINITION.billingCategory, 'payg')
+  assert.deepEqual(OPENCODE_PROVIDERS, [
+    'console-google', 'console-groq', 'console-nvidia', 'console-openrouter', 'opencode'
+  ])
+  assert.deepEqual(AGY_QUOTA_POOLS, ['gemini', 'claude-gpt'])
+  assert.equal(AGY_POOL_DEFAULT_MODELS.gemini, 'gemini-4-neon-medium')
+  assert.equal(AGY_POOL_DEFAULT_MODELS['claude-gpt'], 'claude-sonnet-5-5-medium')
+  assert.ok(GEMINI_API_FREE_TIER_MODELS.includes('gemini-2.5-flash'))
+  assert.equal(Object.isFrozen(GEMINI_API_FREE_TIER_MODELS), true)
+  const externalIds = EXTERNAL_MODEL_DEFINITIONS.map((entry) => entry.id)
+  assert.ok(externalIds.includes('colab-3b') && externalIds.includes('kaggle-3b'))
 })

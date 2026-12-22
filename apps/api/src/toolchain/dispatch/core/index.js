@@ -15,6 +15,15 @@ export { CLI_COMMAND_SPECS, CLI_VERIFIED_AT } from '../cli-command-specs.js'
 export { buildCliCommand } from '../cli-command-core.js'
 export { isCliBinaryAvailableCore, resolveCliBinaryCore } from '../cli-binary-core.js'
 export { assertSwarmAgentAuthorization, createSwarmModelAuthorization } from '../../../swarmAuthorization.js'
+export {
+  AGY_POOL_DEFAULT_MODELS,
+  AGY_QUOTA_POOLS,
+  EXTERNAL_MODEL_DEFINITIONS,
+  GEMINI_API_FREE_TIER_MODELS,
+  LOCAL_MODEL_DEFINITIONS,
+  OPENCODE_PROVIDERS,
+  SERVERLESS_MODEL_DEFINITION
+} from '../model-definitions-core.js'
 export { estimateGeminiPaidCostMicros, resolveQuotaProfiles } from '../../../modelBudget.js'
 export {
   BILLING_RANK,
