@@ -4,14 +4,16 @@
  * The process defaults (env/clock) live here so modelBudget.js stays pure.
  */
 import {
-  dayKey, estimateGeminiPaidCostMicros, nextFixedBoundary, OBSERVED_429_POLICY,
+  dayKey, estimateGeminiPaidCostMicros, OBSERVED_429_POLICY,
   OBSERVED_COOLDOWN_POLICY, OBSERVED_DAY, OBSERVED_REQUESTS_POLICY, resolveQuotaProfiles,
   resolveQuotaTarget, RETENTION_MS, startOfFixedWindow, SYNCED_AT_POLICY,
   SYNCED_WEEK_RESET_POLICY, bucketForWindow, evaluateWeeklyPacingCore, nextRetryAt,
   observedCapFromRows, observedDayShape, partitionReservations, pendingAmountOf,
   pendingCallsOf, pendingWaitFromRetryAt, normalizeReservationRequest,
   settledCallCount, pruneRollingEvents, resetSecondsFromRetryAt,
-  rollingRetryAt, rollingUsed, withinLimit
+  rollingRetryAt, rollingUsed, withinLimit, combineWaits, shapeLimiter,
+  shapeObservedLimiter, cooldownSecondsAt, retryAfterSeconds,
+  selectPrimaryLimiter, headroomRatio, resolveUsageAmounts, tokenAmountFor
 } from './modelBudget.js'
 
 export function createModelBudget({
@@ -281,57 +283,18 @@ export function createModelBudget({
       const pendingWait = withinLimit(used, limit)
         ? 0
         : pendingWaitSeconds(observedId, limit, at)
-      const wait = realWait === null
-        ? pendingWait
-        : (pendingWait === null ? realWait : Math.max(realWait, pendingWait))
-      return {
-        policy: limit.policy,
-        unit: limit.unit,
-        window: limit.window,
-        reset: limit.reset,
-        limit: limit.limit,
+      return shapeLimiter({
+        limit,
         used,
-        remaining: Math.max(0, limit.limit - used),
-        ok: withinLimit(used, limit),
-        resetsInSeconds: wait,
+        resetsInSeconds: combineWaits(realWait, pendingWait),
         bucket,
-        ...(limit.unit === 'usd_micros'
-          ? {
-            usedUsd: Number((used / 1_000_000).toFixed(6)),
-            limitUsd: Number((limit.limit / 1_000_000).toFixed(6)),
-            remainingUsd: Number((Math.max(0, limit.limit - used) / 1_000_000).toFixed(6))
-          }
-          : {}),
-        ...(limit.unit !== 'requests' && supportedUsage !== undefined
-          ? { usageSupported: supportedUsage }
-          : {})
-      }
+        supportedUsage
+      })
     })
     if (cap !== null) {
-      // The learned limiter gates after configured ones: once today's
-      // observed requests reach the learned cap, the model waits for the
-      // next UTC day boundary.
-      const used = observedRequests
-      const ok = used + 1 <= cap
-      limiters.push({
-        policy: OBSERVED_DAY.policy,
-        unit: 'requests',
-        window: 'day',
-        reset: 'fixed',
-        limit: cap,
-        used,
-        remaining: Math.max(0, cap - used),
-        ok,
-        resetsInSeconds: ok
-          ? 0
-          : Math.max(1, Math.ceil((nextFixedBoundary(dayBucket, dayShape) - at) / 1000)),
-        bucket: dayBucket,
-        observed: true
-      })
+      limiters.push(shapeObservedLimiter({ requests: observedRequests, cap, dayBucket, at, dayShape }))
     }
-    const cooldownSeconds = cooldownUntil > at
-      ? Math.max(1, Math.ceil((cooldownUntil - at) / 1000))
-      : 0
+    const cooldownSeconds = cooldownSecondsAt(cooldownUntil, at)
     if (limiters.length === 0) {
       // Unprofiled model with observed usage but no learned cap yet: report
       // the ledger without inventing a primary limiter.
@@ -342,20 +305,10 @@ export function createModelBudget({
         ...(cooldownSeconds > 0 ? { cooldownSeconds, retryAfter: cooldownSeconds } : {})
       }
     }
-    const primary = [...limiters].sort((a, b) => {
-      const ratioA = a.limit === 0 ? -1 : a.remaining / a.limit
-      const ratioB = b.limit === 0 ? -1 : b.remaining / b.limit
-      return ratioA - ratioB
-    })[0]
+    const primary = selectPrimaryLimiter(limiters)
     const blocked = limiters.filter((limiter) => !limiter.ok)
     const waits = blocked.map((limiter) => limiter.resetsInSeconds)
-    const retryAfter = cooldownSeconds > 0
-      ? cooldownSeconds
-      : (waits.length === 0
-        ? 0
-        : (waits.some((value) => value === null)
-          ? null
-          : Math.max(...waits)))
+    const retryAfter = retryAfterSeconds(cooldownSeconds, waits)
     const ok = blocked.length === 0 && cooldownSeconds === 0
     const pacingEvaluation = evaluateWeeklyPacing(observedId, limits, limiters, at)
     const pacedHeadroom = ok ? pacingEvaluation.pacedHeadroom : 0
@@ -428,24 +381,16 @@ export function createModelBudget({
     if (metered.length === 0) return
 
     const at = now()
-    const prompt = Number(usage?.promptTokens ?? usage?.prompt_tokens)
-    const completion = Number(usage?.completionTokens ?? usage?.completion_tokens)
-    const total = Number(usage?.totalTokens ?? usage?.total_tokens)
-    const haveTokens = Number.isFinite(total)
-      || (Number.isFinite(prompt) && Number.isFinite(completion))
-    const compute = Number(usage?.computeSeconds ?? usage?.compute_seconds)
-    const haveCompute = Number.isFinite(compute)
+    const amounts = resolveUsageAmounts(usage)
+    const { compute } = amounts
 
     for (const limit of metered) {
       if (limit.unit === 'tokens') {
-        if (!haveTokens) {
+        if (!amounts.haveTokens) {
           usageSeen.set(observedId, false)
           continue
         }
-        let amount
-        if (limit.usage === 'input') amount = prompt
-        else if (limit.usage === 'output') amount = completion
-        else amount = Number.isFinite(total) ? total : prompt + completion
+        const amount = tokenAmountFor(limit, amounts)
         if (Number.isFinite(amount) && amount > 0) {
           usageSeen.set(observedId, true)
           addAmount(observedId, limit, amount, at)
@@ -455,7 +400,7 @@ export function createModelBudget({
         continue
       }
       if (limit.unit === 'compute_seconds') {
-        if (!haveCompute || compute <= 0) {
+        if (!amounts.haveCompute || compute <= 0) {
           usageSeen.set(observedId, false)
           continue
         }
@@ -594,9 +539,7 @@ export function createModelBudget({
         budget
       }
     }
-    const ratio = scored.length === 0
-      ? 1
-      : Math.min(...scored.map((limiter) => limiter.remaining / limiter.limit))
+    const ratio = headroomRatio(scored)
     return {
       ok: true,
       ratio,

@@ -1049,3 +1049,110 @@ export function settledCallCount(reservation, calls) {
     ? Math.floor(count)
     : reservation.calls
 }
+
+// --- Snapshot / headroom shaping (MODEL-BUDGET-PORT-001 Tier 3) ------------
+// Pure object shaping for the budget snapshot and headroom views. The adapter
+// computes store-backed values (used, waits, buckets) and passes them in.
+
+export function combineWaits(realWait, pendingWait) {
+  return realWait === null
+    ? pendingWait
+    : (pendingWait === null ? realWait : Math.max(realWait, pendingWait))
+}
+
+export function shapeLimiter({ limit, used, resetsInSeconds, bucket, supportedUsage }) {
+  return {
+    policy: limit.policy,
+    unit: limit.unit,
+    window: limit.window,
+    reset: limit.reset,
+    limit: limit.limit,
+    used,
+    remaining: Math.max(0, limit.limit - used),
+    ok: withinLimit(used, limit),
+    resetsInSeconds,
+    bucket,
+    ...(limit.unit === 'usd_micros'
+      ? {
+        usedUsd: Number((used / 1_000_000).toFixed(6)),
+        limitUsd: Number((limit.limit / 1_000_000).toFixed(6)),
+        remainingUsd: Number((Math.max(0, limit.limit - used) / 1_000_000).toFixed(6))
+      }
+      : {}),
+    ...(limit.unit !== 'requests' && supportedUsage !== undefined
+      ? { usageSupported: supportedUsage }
+      : {})
+  }
+}
+
+// The learned daily-cap limiter gates after configured ones: once today's
+// observed requests reach the cap, the model waits for the next day boundary.
+export function shapeObservedLimiter({ requests, cap, dayBucket, at, dayShape = OBSERVED_DAY }) {
+  const used = requests
+  const ok = used + 1 <= cap
+  return {
+    policy: OBSERVED_DAY.policy,
+    unit: 'requests',
+    window: 'day',
+    reset: 'fixed',
+    limit: cap,
+    used,
+    remaining: Math.max(0, cap - used),
+    ok,
+    resetsInSeconds: ok
+      ? 0
+      : Math.max(1, Math.ceil((nextFixedBoundary(dayBucket, dayShape) - at) / 1000)),
+    bucket: dayBucket,
+    observed: true
+  }
+}
+
+export function cooldownSecondsAt(cooldownUntil, at) {
+  return cooldownUntil > at
+    ? Math.max(1, Math.ceil((cooldownUntil - at) / 1000))
+    : 0
+}
+
+export function retryAfterSeconds(cooldownSeconds, waits) {
+  if (cooldownSeconds > 0) return cooldownSeconds
+  if (waits.length === 0) return 0
+  if (waits.some((value) => value === null)) return null
+  return Math.max(...waits)
+}
+
+// Least-constrained limiter; zero-limit entries sort as fully consumed.
+export function selectPrimaryLimiter(limiters) {
+  return [...limiters].sort((a, b) => {
+    const ratioA = a.limit === 0 ? -1 : a.remaining / a.limit
+    const ratioB = b.limit === 0 ? -1 : b.remaining / b.limit
+    return ratioA - ratioB
+  })[0]
+}
+
+export function headroomRatio(scored) {
+  return scored.length === 0
+    ? 1
+    : Math.min(...scored.map((limiter) => limiter.remaining / limiter.limit))
+}
+
+// Token/compute usage normalized once per recordUsage call.
+export function resolveUsageAmounts(usage) {
+  const prompt = Number(usage?.promptTokens ?? usage?.prompt_tokens)
+  const completion = Number(usage?.completionTokens ?? usage?.completion_tokens)
+  const total = Number(usage?.totalTokens ?? usage?.total_tokens)
+  const compute = Number(usage?.computeSeconds ?? usage?.compute_seconds)
+  return {
+    prompt,
+    completion,
+    total,
+    compute,
+    haveTokens: Number.isFinite(total) || (Number.isFinite(prompt) && Number.isFinite(completion)),
+    haveCompute: Number.isFinite(compute)
+  }
+}
+
+export function tokenAmountFor(limit, amounts) {
+  if (limit.usage === 'input') return amounts.prompt
+  if (limit.usage === 'output') return amounts.completion
+  return Number.isFinite(amounts.total) ? amounts.total : amounts.prompt + amounts.completion
+}
