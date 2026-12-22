@@ -32,6 +32,7 @@ const EXPECTED_EXPORTS = [
   'CAPABILITY_MANIFEST_OWNER', 'CAPABILITY_MANIFEST_SCHEMA', 'CLI_COMMAND_SPECS', 'CLI_VERIFIED_AT', 'buildCapabilityManifest',
   'buildCliCommand',
   'isCliBinaryAvailableCore', 'resolveCliBinaryCore',
+  'assertSwarmAgentAuthorization', 'createSwarmModelAuthorization',
   'DEFAULT_COMPACT_THRESHOLDS', 'applyCompactPrefix', 'compactTurns', 'contextBudget', 'isCanonicalEnvelope', 'parseJsonl', 'verifyCompactionIntegrity',
   'allowedAgentEdge', 'canonicalJson', 'describeFallback', 'fallbackAllowed', 'fallbackCandidates',
   'isFallbackEligible', 'isTerminalRunState', 'isValidAgentName', 'parseFallbackChain',
@@ -129,7 +130,8 @@ test('core graph is repo-contained and stays in the declared pure roots', () => 
     rel === 'apps/api/src/modelFallback.js' ||
     rel === 'apps/api/src/adaptiveCpuLimit.js' ||
     rel === 'apps/api/src/modelMetrics.js' ||
-    rel === 'apps/api/src/agentScripts.js'
+    rel === 'apps/api/src/agentScripts.js' ||
+    rel === 'apps/api/src/swarmAuthorization.js'
   const outside = [...graph.keys()].map((file) => relative(ROOT, file)).filter((rel) => !allowed(rel))
   assert.deepEqual(outside, [])
 })

@@ -71,6 +71,8 @@ import {
   buildCliCommand,
   isCliBinaryAvailableCore,
   resolveCliBinaryCore,
+  assertSwarmAgentAuthorization,
+  createSwarmModelAuthorization,
   DEFAULT_COMPACT_THRESHOLDS,
   applyCompactPrefix,
   compactTurns,
@@ -847,6 +849,65 @@ const PORTS = {
   evaluateCompaction: () => ({ action: 'none' }),
   applyCompactPrefixFn: (prompt) => `/compact ${prompt}`
 }
+
+test('swarm authorization: explicit and local constraints are exact', () => {
+  const unconstrained = createSwarmModelAuthorization()
+  assert.equal(unconstrained.constrained, false)
+  assert.equal(unconstrained.allowedModelIds, null)
+  assert.equal(unconstrained.allows({ id: 'anything' }), true)
+  assert.equal(unconstrained.allows(null), false)
+
+  const models = [
+    { id: 'local-1', provider: 'local', callable: true },
+    { id: 'remote-1', provider: 'remote', callable: true },
+    { id: 'dead', provider: 'local', callable: false }
+  ]
+  const local = createSwarmModelAuthorization({ models, localOnly: true })
+  assert.equal(local.constrained, true)
+  assert.deepEqual(local.allowedModelIds, ['local-1'])
+  assert.equal(local.allows({ id: 'remote-1', provider: 'remote' }), false)
+  assert.throws(() => createSwarmModelAuthorization({ models: [models[1]], localOnly: true }), /no callable approved local models/)
+
+  const explicit = createSwarmModelAuthorization({ models, requestedModels: ['local-1', 'local-1'] })
+  assert.deepEqual(explicit.allowedModelIds, ['local-1'])
+  assert.equal(explicit.explicit, true)
+})
+
+test('swarm authorization: scoped specs and fail-closed inputs', () => {
+  const models = [{ id: 'm1', cli: { name: 'c' } }, { id: 'm2', apiModel: 'x' }]
+  const scoped = createSwarmModelAuthorization({ models, requestedModels: ['m1@scope'] })
+  assert.deepEqual(scoped.allowedModels[0].id, 'm1@scope')
+  assert.equal(scoped.allowedModels[0].cli.model, 'scope')
+  assert.equal(createSwarmModelAuthorization({ models, requestedModels: ['m2@s'] }).allowedModels[0].apiModel, 's')
+
+  assert.throws(() => createSwarmModelAuthorization({ localOnly: 'yes' }), /must be a boolean/)
+  assert.throws(() => createSwarmModelAuthorization({ requestedModels: 'm1' }), /must be an array/)
+  assert.throws(() => createSwarmModelAuthorization({ requestedModels: [] }), /Explicit model allowlist is empty/)
+  assert.throws(() => createSwarmModelAuthorization({ requestedModels: [' '] }), /empty or invalid entry/)
+  assert.throws(() => createSwarmModelAuthorization({ models, requestedModels: ['nope'] }), /Unknown or non-callable/)
+  assert.throws(
+    () => createSwarmModelAuthorization({ models: [{ id: 'dead', callable: false }], requestedModels: ['dead'] }),
+    /Unknown or non-callable/
+  )
+  assert.throws(
+    () => createSwarmModelAuthorization({ models: [{ id: 'r', provider: 'remote' }], requestedModels: ['r'], localOnly: true }),
+    /Contradictory model constraints/
+  )
+})
+
+test('swarm authorization: agent assertions fail closed with an exact message', () => {
+  assert.equal(assertSwarmAgentAuthorization([{ model: 'anything' }], { constrained: false }), true)
+  const authorization = createSwarmModelAuthorization({ models: [{ id: 'm1', provider: 'local' }], localOnly: true })
+  assert.equal(assertSwarmAgentAuthorization([{ role: 'worker', name: 'w', model: 'm1', provider: 'local' }], authorization), true)
+  assert.throws(
+    () => assertSwarmAgentAuthorization([{ role: 'worker', name: 'w', model: 'other', provider: 'local' }], authorization),
+    /Swarm model authorization failed; out-of-allowlist role\(s\): worker:w=other/
+  )
+  assert.throws(
+    () => assertSwarmAgentAuthorization([{ model: 'm1', provider: 'remote' }], authorization),
+    /agent:unknown=m1/
+  )
+})
 
 test('cli binary: pure resolution with injected probes', () => {
   const ports = {

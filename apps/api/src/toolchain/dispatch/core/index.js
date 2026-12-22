@@ -14,6 +14,7 @@ export { normalizeIntent, resolveScript, scoreScriptIntent, validateScriptInput 
 export { CLI_COMMAND_SPECS, CLI_VERIFIED_AT } from '../cli-command-specs.js'
 export { buildCliCommand } from '../cli-command-core.js'
 export { isCliBinaryAvailableCore, resolveCliBinaryCore } from '../cli-binary-core.js'
+export { assertSwarmAgentAuthorization, createSwarmModelAuthorization } from '../../../swarmAuthorization.js'
 export {
   CAPABILITY_MANIFEST_OWNER,
   CAPABILITY_MANIFEST_SCHEMA,
