@@ -1,4 +1,16 @@
 import { accessSync, constants, existsSync, statSync } from 'node:fs'
+import {
+  checkRemoteSelection,
+  checkServerlessConfiguration,
+  describeError,
+  describeQuotaLimiter,
+} from './ai-doctor-core.mjs'
+
+export {
+  checkServerlessConfiguration,
+  describeError,
+  describeQuotaLimiter,
+} from './ai-doctor-core.mjs'
 import { dirname, resolve } from 'node:path'
 import { createDatabase } from '../apps/api/src/database.js'
 import { AGY_POOL_DEFAULT_MODELS, AGY_QUOTA_POOLS, modelQuotaProfiles } from '../apps/api/src/modelRegistry.js'
@@ -11,41 +23,6 @@ import { runToolchainDoctor } from '../apps/api/src/toolchain/diagnostics/toolch
 
 const DEFAULT_DATABASE_PATH = resolve(ROOT_DIR, 'apps/api/data/workspace.sqlite')
 
-function hoursLabel(windowMs) {
-  const hours = windowMs / 3600000
-  return `${Number.isInteger(hours) ? hours : Number(hours.toFixed(2))}h`
-}
-
-export function describeError(error) {
-  return error?.message || String(error)
-}
-
-export function describeQuotaLimiter(limit) {
-  if (limit.unit === 'usd_micros') {
-    const usd = `$${(limit.limit / 1_000_000).toFixed(2)} USD`
-    if (limit.reset === 'pool') {
-      return `${usd} in a depleting pool`
-    }
-    if (limit.window === 'session') {
-      return `${usd} per ${hoursLabel(limit.windowMs)} session`
-    }
-    return `${usd} per ${limit.reset} ${limit.window} (${limit.timezone})`
-  }
-  const unit = limit.unit === 'compute_seconds' ? 'compute seconds' : limit.unit
-  if (limit.reset === 'pool') {
-    return `${limit.limit} ${unit} in a depleting pool`
-  }
-  if (limit.window === 'session') {
-    return `${limit.limit} ${unit} per ${hoursLabel(limit.windowMs)} session`
-  }
-  return `${limit.limit} ${unit} per ${limit.reset} ${limit.window} (${limit.timezone})`
-}
-
-/**
- * Report the effective quota profile for each remote model. The same resolver
- * used by the budget is authoritative, so the doctor cannot drift from runtime
- * behavior, and no vendor quota table lives here.
- */
 export function checkQuotaConfiguration(models, { env = process.env } = {}) {
   let profiles
   try {
@@ -139,39 +116,6 @@ export function checkAgySyncCalibration(
  * Validate the parts of a serverless slot that the registry cannot know are
  * complete: a usable model slug, credentials, and the effective wire shape.
  */
-export function checkServerlessConfiguration(models) {
-  const checks = []
-  for (const model of models.filter((entry) => entry.provider === 'serverless')) {
-    if (!model.apiModel) {
-      checks.push({
-        level: 'warn',
-        area: 'serverless',
-        message: `${model.label} has no apiModel configured; requests will send the model id "${model.id}" to the endpoint.`
-      })
-    }
-
-    if (!model.apiKey) {
-      checks.push({
-        level: 'warn',
-        area: 'serverless',
-        message: model.apiKeyEnv
-          ? `${model.label} has no API key; ${model.apiKeyEnv} is not set.`
-          : `${model.label} has no API key or apiKeyEnv configured.`
-      })
-    }
-
-    const json = model.supportsJsonMode
-      ? 'enabled'
-      : 'prompt-enforced (not response_format)'
-    checks.push({
-      level: 'ok',
-      area: 'serverless',
-      message: `${model.label}: chat ${model.chatPath}, health ${model.healthPath}, JSON mode ${json}, auto-select ${model.autoSelect ? 'on' : 'off'}.`
-    })
-  }
-  return checks
-}
-
 function checkNode(record) {
   const major = Number(process.versions.node.split('.')[0])
   if (major >= 20) {
@@ -194,18 +138,6 @@ function checkDatabase(record, databasePath) {
     )
   } catch (error) {
     record('error', 'database', `Cannot write ${directory}: ${describeError(error)}`)
-  }
-}
-
-function checkRemoteSelection(models, record) {
-  for (const model of models.filter((entry) => entry.remote)) {
-    if (model.autoSelect && model.backend.endsWith('-cli')) {
-      record(
-        'warn',
-        'selection',
-        `${model.label} is CLI-backed but eligible for automatic selection; requests without a model can spend quota.`
-      )
-    }
   }
 }
 
