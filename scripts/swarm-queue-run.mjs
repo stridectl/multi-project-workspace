@@ -11,6 +11,9 @@
  */
 import { readFileSync, existsSync, statSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
+import { parseQueueRunArgs } from './swarm-queue-core.mjs'
+
+export { parseQueueRunArgs } from './swarm-queue-core.mjs'
 import { fileURLToPath } from 'node:url'
 import { statePaths } from './swarm-state-paths.mjs'
 import { spawn } from 'node:child_process'
@@ -51,13 +54,6 @@ const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(imp
  * as a CLI; when imported (tests) the old lenient ignore-and-store behavior is
  * kept so importing the module never exits.
  */
-const QUEUE_RUN_BOOL_FLAGS = new Set(['json', 'dry-run', 'allow-publish', 'once', 'execute'])
-const QUEUE_RUN_VALUE_FLAGS = new Set([
-  'state-dir', 'queue-dir', 'quota-ledger-dir', 'registry', 'wrapper',
-  'verdict-file', 'verdict-inbox', 'repository', 'quota-pool', 'calls-in-window',
-  'task-id', 'session', 'cli', 'provider', 'model', 'prompt'
-])
-
 const QUEUE_RUN_USAGE = `Usage: node scripts/swarm-queue-run.mjs [options]
 
 One bounded job per tick; defaults to --dry-run (no job execution).
@@ -85,30 +81,15 @@ One bounded job per tick; defaults to --dry-run (no job execution).
   -h, --help                 Show this help
 `
 
-function parseQueueRunArgs(args, { strict }) {
-  const opts = {}
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]
-    if (!a.startsWith('--')) continue // positional args unchanged
-    const name = a.slice(2)
-    if (QUEUE_RUN_BOOL_FLAGS.has(name)) opts[name] = true
-    else if (QUEUE_RUN_VALUE_FLAGS.has(name)) opts[name] = args[++i]
-    else if (strict) {
-      process.stderr.write(`Unknown option: ${a}\n`)
-      process.exit(2)
-    } else {
-      // Lenient for imports: unknown flags keep the old ignore-and-store behavior.
-      opts[name] = args[++i]
-    }
-  }
-  return opts
-}
 
 if (argv.includes('--help') || argv.includes('-h')) {
   process.stdout.write(QUEUE_RUN_USAGE)
   process.exit(0)
 }
-const opts = parseQueueRunArgs(argv, { strict: isMain })
+const opts = parseQueueRunArgs(argv, {
+  strict: isMain,
+  onUnknown: (a) => { process.stderr.write(`Unknown option: ${a}\n`); process.exit(2) }
+})
 
 const fail = (msg) => { process.stderr.write(`swarm-queue-run: ${msg}\n`); process.exit(1) }
 
