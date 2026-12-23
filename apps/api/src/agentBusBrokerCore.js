@@ -1,6 +1,6 @@
-// Objective: Pure agent-bus broker algebra - actor authority, recipient targeting, message-edge and dispatch-gate decisions.
-// Requirements: Zero host I/O. Store read results, runs, agents and quota snapshots are plain values; the adapter owns every lookup, the modelBudget call and the error envelope.
-// Decisions: An explicit agent id wins over a bearer token; a token is only eligible at 20+ characters; an actor never exposes its token hash; the star topology has exactly one parent per run, so role edges already imply the primary-parent target; the run budget is checked before any quota consultation, and preReserved never consults modelBudget.
+// Objective: Pure agent-bus broker algebra - actor authority, recipient targeting, message edges, dispatch gating, run transitions, inbox claims and message outcomes.
+// Requirements: Zero host I/O. Store read results, runs, agents, quota snapshots and claim results are plain values; the adapter owns every lookup, the modelBudget call, the claim transaction and the error envelope.
+// Decisions: An explicit agent id wins over a bearer token; a token is only eligible at 20+ characters; an actor never exposes its token hash; the star topology has exactly one parent per run, so role edges already imply the primary-parent target; the run budget is checked before any quota consultation, and preReserved never consults modelBudget; the store resolves leases and expiry in one transaction, so the core interprets the claim result instead of re-selecting messages.
 // Relevant Files: apps/api/src/agentBus.js (adapter), apps/api/src/agentBusBrokerCore.js, apps/api/src/agentBusCore.js, apps/api/src/agentProtocol.js
 // Important Context: Extracted from the user file agentBus.js without behavior change (AGENTBUS-BROKER-PORT-001 Tier 1).
 import { AGENT_RUN_STATES, allowedAgentEdge, isTerminalRunState } from './agentProtocol.js'
@@ -214,4 +214,92 @@ export function evaluateRunTransition({
     agentState: agentStateForRunState(to),
     event: { from, to, error: error ?? null }
   }
+}
+
+/**
+ * Normalize an inbox claim request. `limit` defaults to defaultClaimLimit and
+ * must be an integer in [1, maxClaimLimit]; `leaseMs` defaults to
+ * defaultLeaseMs and must be an integer in [1000, 300000]. The lease deadline
+ * is computed once here so the store claim and the agent heartbeat agree.
+ *
+ * Returns the unchanged 400 error envelopes or `{ limit, leaseMs, leaseUntil }`.
+ */
+export function evaluateInboxClaim({
+  limit,
+  leaseMs,
+  maxClaimLimit = 20,
+  defaultClaimLimit = 10,
+  defaultLeaseMs = 30000,
+  nowMs
+} = {}) {
+  const requestedLimit = limit === undefined ? defaultClaimLimit : Number(limit)
+  if (!Number.isSafeInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > maxClaimLimit) {
+    return errorResult(400, `Inbox limit must be between 1 and ${maxClaimLimit}.`)
+  }
+  const requestedLease = leaseMs === undefined ? defaultLeaseMs : Number(leaseMs)
+  if (!Number.isSafeInteger(requestedLease) || requestedLease < 1000 || requestedLease > 300000) {
+    return errorResult(400, 'Lease must be between 1000 and 300000 milliseconds.')
+  }
+  return { limit: requestedLimit, leaseMs: requestedLease, leaseUntil: nowMs + requestedLease }
+}
+
+/**
+ * Interpret a store claim result: the agent heartbeat patch plus the ordered
+ * events the broker appends (expired, requeued, then one delivered event per
+ * claimed message). The store still owns which messages were claimed.
+ */
+export function inboxClaimEffects({ claim, nowMs, leaseUntil } = {}) {
+  const events = []
+  if (claim.expired > 0) events.push({ type: 'messages_expired', data: { count: claim.expired } })
+  if (claim.requeued > 0) events.push({ type: 'messages_requeued', data: { count: claim.requeued } })
+  for (const message of claim.messages) {
+    events.push({
+      type: 'message_delivered',
+      data: { messageId: message.id, kind: message.kind, from: message.fromAgentId }
+    })
+  }
+  return {
+    agentPatch: { state: 'running', heartbeatAt: nowMs, leaseUntil },
+    events
+  }
+}
+
+/**
+ * Classify a worker-reported message outcome.
+ *
+ * With an `error` value the outcome is a failure: the attempt count advances,
+ * a retryable failure is requeued while attempts remain and dead-lettered
+ * otherwise, a non-retryable failure is final, and the reason is trimmed and
+ * capped at 2000 characters. Without an error the outcome is a completion,
+ * which accepts undefined or a JSON object as the result.
+ *
+ * Returns the unchanged 400 error envelopes for a blank reason or a
+ * non-object completion result.
+ */
+export function classifyMessageOutcome({
+  result,
+  error,
+  retryable = true,
+  attempts = 0,
+  maxAttempts = 3
+} = {}) {
+  if (error !== undefined) {
+    if (typeof error !== 'string' || !error.trim()) {
+      return errorResult(400, 'A failure reason is required.')
+    }
+    const nextAttempts = attempts + 1
+    const willRetry = retryable === true && nextAttempts < maxAttempts
+    return {
+      outcome: 'fail',
+      state: retryable === true ? (willRetry ? 'queued' : 'dead_letter') : 'failed',
+      attempts: nextAttempts,
+      reason: error.trim().slice(0, 2000),
+      retryable: retryable === true,
+      retry: willRetry
+    }
+  }
+  if (result !== undefined && (result === null || typeof result !== 'object' || Array.isArray(result))) {
+    return errorResult(400, 'Completion result must be a JSON object.')
+  }
+  return { outcome: 'complete', result }
 }

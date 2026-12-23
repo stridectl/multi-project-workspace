@@ -25,8 +25,11 @@ import {
   authorizeActor,
   authorizeRunActor,
   canMessageAgent,
+  classifyMessageOutcome,
   evaluateDispatchGate,
+  evaluateInboxClaim,
   evaluateRunTransition,
+  inboxClaimEffects,
   needsQuotaCheck,
   resolveRecipientTarget,
   tokenEligible
@@ -444,30 +447,29 @@ export function createAgentBus({
       return errorResult(409, `Agent run is ${run.state}.`)
     }
 
-    const requestedLimit = limit === undefined ? defaultClaimLimit : Number(limit)
-    if (!Number.isSafeInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > maxClaimLimit) {
-      return errorResult(400, `Inbox limit must be between 1 and ${maxClaimLimit}.`)
-    }
-    const requestedLease = leaseMs === undefined ? defaultLeaseMs : Number(leaseMs)
-    if (!Number.isSafeInteger(requestedLease) || requestedLease < 1000 || requestedLease > 300000) {
-      return errorResult(400, 'Lease must be between 1000 and 300000 milliseconds.')
-    }
-
     const at = now()
-    const claimed = database.claimAgentMessages(runId, agent.id, {
-      limit: requestedLimit,
-      nowMs: at,
-      leaseMs: requestedLease
+    const request = evaluateInboxClaim({
+      limit,
+      leaseMs,
+      maxClaimLimit,
+      defaultClaimLimit,
+      defaultLeaseMs,
+      nowMs: at
     })
-    database.updateAgent(agent.id, { state: 'running', heartbeatAt: at, leaseUntil: at + requestedLease })
-    if (claimed.expired > 0) appendEvent(runId, agent.id, 'messages_expired', { count: claimed.expired })
-    if (claimed.requeued > 0) appendEvent(runId, agent.id, 'messages_requeued', { count: claimed.requeued })
-    for (const message of claimed.messages) {
-      appendEvent(runId, agent.id, 'message_delivered', {
-        messageId: message.id,
-        kind: message.kind,
-        from: message.fromAgentId
-      })
+    if (request.error) return request
+    const claimed = database.claimAgentMessages(runId, agent.id, {
+      limit: request.limit,
+      nowMs: at,
+      leaseMs: request.leaseMs
+    })
+    const effects = inboxClaimEffects({
+      claim: claimed,
+      nowMs: at,
+      leaseUntil: request.leaseUntil
+    })
+    database.updateAgent(agent.id, effects.agentPatch)
+    for (const event of effects.events) {
+      appendEvent(runId, agent.id, event.type, event.data)
     }
     return claimed
   }
@@ -495,10 +497,9 @@ export function createAgentBus({
     if (!['delivered', 'leased', 'acked'].includes(message.state)) {
       return errorResult(409, `Cannot complete a ${message.state} message.`)
     }
-    if (result !== undefined && (result === null || typeof result !== 'object' || Array.isArray(result))) {
-      return errorResult(400, 'Completion result must be a JSON object.')
-    }
-    const updated = database.completeAgentMessage(message.id, result)
+    const outcome = classifyMessageOutcome({ result })
+    if (outcome.error) return outcome
+    const updated = database.completeAgentMessage(message.id, outcome.result)
     appendEvent(message.runId, agent.id, 'message_completed', { messageId: message.id })
     return { message: updated }
   }
@@ -516,19 +517,22 @@ export function createAgentBus({
       return errorResult(400, 'A failure reason is required.')
     }
 
-    const attempts = message.attempts + 1
-    let state = 'failed'
-    if (retryable === true) state = attempts < message.maxAttempts ? 'queued' : 'dead_letter'
+    const outcome = classifyMessageOutcome({
+      error,
+      retryable,
+      attempts: message.attempts,
+      maxAttempts: message.maxAttempts
+    })
     const updated = database.failAgentMessage(message.id, {
-      state,
-      error: error.trim().slice(0, 2000),
-      attempts
+      state: outcome.state,
+      error: outcome.reason,
+      attempts: outcome.attempts
     })
     appendEvent(message.runId, agent.id, 'message_failed', {
       messageId: message.id,
-      retryable: retryable === true,
-      attempts,
-      state
+      retryable: outcome.retryable,
+      attempts: outcome.attempts,
+      state: outcome.state
     })
     return { message: updated }
   }

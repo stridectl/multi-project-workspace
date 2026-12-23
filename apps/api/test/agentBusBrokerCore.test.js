@@ -5,8 +5,11 @@ import {
   authorizeActor,
   authorizeRunActor,
   canMessageAgent,
+  classifyMessageOutcome,
   evaluateDispatchGate,
+  evaluateInboxClaim,
   evaluateRunTransition,
+  inboxClaimEffects,
   needsQuotaCheck,
   resolveRecipientTarget,
   tokenEligible
@@ -281,4 +284,87 @@ test('evaluateRunTransition maps terminal agent fan-out', () => {
   const cancelled = evaluateRunTransition({ from: 'running', to: 'cancelled', at: 1000 })
   assert.equal(cancelled.patch.error, undefined)
   assert.deepEqual(cancelled.event, { from: 'running', to: 'cancelled', error: null })
+})
+
+test('evaluateInboxClaim normalizes the request and the lease deadline', () => {
+  assert.deepEqual(
+    evaluateInboxClaim({ nowMs: 1000 }),
+    { limit: 10, leaseMs: 30000, leaseUntil: 31000 }
+  )
+  assert.deepEqual(
+    evaluateInboxClaim({ limit: 5, leaseMs: 1000, nowMs: 1000, maxClaimLimit: 20 }),
+    { limit: 5, leaseMs: 1000, leaseUntil: 2000 }
+  )
+})
+
+test('evaluateInboxClaim rejects out-of-range limits and leases', () => {
+  for (const limit of [0, 21, 1.5, 'many']) {
+    const denied = evaluateInboxClaim({ limit, nowMs: 1000 })
+    assert.equal(denied.error.status, 400)
+    assert.equal(denied.error.body.error, 'Inbox limit must be between 1 and 20.')
+  }
+  for (const leaseMs of [999, 300001, 'soon']) {
+    const denied = evaluateInboxClaim({ leaseMs, nowMs: 1000 })
+    assert.equal(denied.error.status, 400)
+    assert.equal(denied.error.body.error, 'Lease must be between 1000 and 300000 milliseconds.')
+  }
+})
+
+test('inboxClaimEffects orders the agent patch and the event fan-out', () => {
+  const effects = inboxClaimEffects({
+    claim: {
+      expired: 1,
+      requeued: 2,
+      messages: [
+        { id: 'msg_1', kind: 'assign', fromAgentId: 'agt_p' },
+        { id: 'msg_2', kind: 'result', fromAgentId: 'agt_w' }
+      ]
+    },
+    nowMs: 1000,
+    leaseUntil: 5000
+  })
+  assert.deepEqual(effects.agentPatch, { state: 'running', heartbeatAt: 1000, leaseUntil: 5000 })
+  assert.deepEqual(effects.events, [
+    { type: 'messages_expired', data: { count: 1 } },
+    { type: 'messages_requeued', data: { count: 2 } },
+    { type: 'message_delivered', data: { messageId: 'msg_1', kind: 'assign', from: 'agt_p' } },
+    { type: 'message_delivered', data: { messageId: 'msg_2', kind: 'result', from: 'agt_w' } }
+  ])
+  const quiet = inboxClaimEffects({ claim: { expired: 0, requeued: 0, messages: [] }, nowMs: 1, leaseUntil: 2 })
+  assert.deepEqual(quiet.events, [])
+})
+
+test('classifyMessageOutcome advances retryable failures until the dead letter', () => {
+  const first = classifyMessageOutcome({ error: 'transient', attempts: 0, maxAttempts: 3 })
+  assert.equal(first.outcome, 'fail')
+  assert.equal(first.state, 'queued')
+  assert.equal(first.attempts, 1)
+  assert.equal(first.retry, true)
+
+  const last = classifyMessageOutcome({ error: 'transient', attempts: 2, maxAttempts: 3 })
+  assert.equal(last.state, 'dead_letter')
+  assert.equal(last.attempts, 3)
+  assert.equal(last.retry, false)
+
+  const fatal = classifyMessageOutcome({ error: 'fatal', retryable: false, attempts: 0, maxAttempts: 3 })
+  assert.equal(fatal.state, 'failed')
+  assert.equal(fatal.retryable, false)
+  assert.equal(fatal.retry, false)
+})
+
+test('classifyMessageOutcome trims and caps the failure reason', () => {
+  const capped = classifyMessageOutcome({ error: `  ${'x'.repeat(2500)}  ` })
+  assert.equal(capped.reason.length, 2000)
+  assert.equal(classifyMessageOutcome({ error: '   ' }).error.status, 400)
+  assert.equal(classifyMessageOutcome({ error: '   ' }).error.body.error, 'A failure reason is required.')
+})
+
+test('classifyMessageOutcome accepts only JSON-object completions', () => {
+  assert.deepEqual(classifyMessageOutcome({ result: { ok: true } }), { outcome: 'complete', result: { ok: true } })
+  assert.deepEqual(classifyMessageOutcome({}), { outcome: 'complete', result: undefined })
+  for (const result of [null, ['nope'], 'text']) {
+    const denied = classifyMessageOutcome({ result })
+    assert.equal(denied.error.status, 400)
+    assert.equal(denied.error.body.error, 'Completion result must be a JSON object.')
+  }
 })
