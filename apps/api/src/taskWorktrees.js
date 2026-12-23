@@ -10,9 +10,6 @@ import { promisify } from 'node:util'
 import { basename, dirname, join, resolve } from 'node:path'
 
 const execFileAsync = promisify(execFile)
-const DEFAULT_GIT_TIMEOUT_MS = 60000
-const MAX_SLUG_LENGTH = 40
-
 function canonicalizePath(targetPath) {
   const resolved = resolve(String(targetPath))
   try {
@@ -30,65 +27,6 @@ function canonicalizePath(targetPath) {
   }
 }
 
-function normalizePorcelainPath(rawPath) {
-  const value = String(rawPath ?? '')
-  if (!value) return value
-  if (/^[A-Za-z]:[\\/]/.test(value) || existsSync(value)) {
-    return canonicalizePath(value)
-  }
-  return value
-}
-
-/**
- * Turn a task title into a filesystem-safe slug fragment.
- */
-export function slugifyTaskTitle(title) {
-  const slug = String(title ?? '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, MAX_SLUG_LENGTH)
-    .replace(/-+$/g, '')
-  return slug || 'task'
-}
-
-/**
- * Parse `git worktree list --porcelain` output into tracking entries with the
- * same shape the git-context scan persists. Shared so the task worktree
- * lifecycle and the scan route never drift apart.
- */
-export function parseWorktreePorcelain(output, repositoryRoot) {
-  const normalizedRoot = normalizePorcelainPath(String(repositoryRoot))
-  const entries = []
-  let current = {}
-  for (const line of String(output ?? '').split(/\r?\n/)) {
-    if (line.startsWith('worktree ')) {
-      if (current.worktreePath) entries.push(current)
-      current = {
-        repositoryRoot: normalizedRoot,
-        worktreePath: normalizePorcelainPath(line.slice(9).trim())
-      }
-    } else if (line.startsWith('HEAD ')) {
-      current.headCommit = line.slice(5).trim()
-    } else if (line.startsWith('branch ')) {
-      current.branch = line.slice(7).trim().replace('refs/heads/', '')
-    } else if (line === '') {
-      if (current.worktreePath) entries.push(current)
-      current = {}
-    }
-  }
-  if (current.worktreePath) entries.push(current)
-  for (const entry of entries) {
-    entry.branch ??= ''
-    entry.headCommit ??= ''
-  }
-  return entries
-}
-
-/**
- * Default worktree root: a sibling directory of the repository so the main
- * checkout, its scans, and git status stay clean.
- */
 export function defaultWorktreeRoot(repoRoot) {
   return join(dirname(resolve(repoRoot)), `${basename(resolve(repoRoot))}-worktrees`)
 }
@@ -97,6 +35,20 @@ export function defaultWorktreeRoot(repoRoot) {
  * Build the task worktree manager for one repository. All Git access runs
  * through execFile without a shell and is bounded by a timeout.
  */
+import {
+  DEFAULT_GIT_TIMEOUT_MS,
+  parseWorktreePorcelainCore,
+  slugifyTaskTitle,
+} from './taskWorktreesCore.js'
+
+export {
+  slugifyTaskTitle,
+} from './taskWorktreesCore.js'
+
+export function parseWorktreePorcelain(output, repositoryRoot) {
+  return parseWorktreePorcelainCore(output, repositoryRoot, { canonicalizePath, pathExists: existsSync })
+}
+
 export function createTaskWorktrees({
   repoRoot,
   worktreeRoot,
