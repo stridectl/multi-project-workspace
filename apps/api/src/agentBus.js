@@ -18,12 +18,18 @@ import {
 import {
   AGENT_AGENT_STATES,
   AGENT_RUN_STATES,
-  allowedAgentEdge,
   canonicalJson,
   isTerminalRunState,
   validateEnvelope,
   validateRunInput
 } from './agentProtocol.js'
+import {
+  authorizeActor,
+  authorizeRunActor,
+  canMessageAgent,
+  resolveRecipientTarget,
+  tokenEligible
+} from './agentBusBrokerCore.js'
 import {
   modelProviderKey,
   planAgentDispatch,
@@ -127,43 +133,28 @@ export function createAgentBus({
   }
 
   function authenticate(token) {
-    if (typeof token !== 'string' || token.length < 20) return null
-    const agent = database.getAgentByTokenHash(hashToken(token))
-    if (!agent) return null
-    return { ...agent, tokenHash: undefined }
+    const agentByTokenHash = tokenEligible(token)
+      ? database.getAgentByTokenHash(hashToken(token))
+      : null
+    return authorizeActor({ token, agentByTokenHash })
   }
 
   function resolveActor({ token, agentId } = {}) {
     if (typeof agentId === 'string' && agentId) {
-      const agent = database.getAgent(agentId)
-      return agent ? { ...agent, tokenHash: undefined } : null
+      return authorizeActor({ token, agentId, agentById: database.getAgent(agentId) })
     }
     return authenticate(token)
   }
 
   function authorizeRunAgent(token, runId, agentId) {
-    const agent = resolveActor({ token, agentId })
-    if (!agent) return errorResult(401, 'A valid agent token is required.')
-    if (agent.runId !== runId) {
-      return errorResult(403, 'The agent token does not belong to this run.')
-    }
-    const run = database.getAgentRun(runId)
-    if (!run) return errorResult(404, 'Agent run not found.')
-    return { agent, run }
+    const actor = resolveActor({ token, agentId })
+    const run = actor && actor.runId === runId ? database.getAgentRun(runId) : null
+    return authorizeRunActor({ actor, runId, run })
   }
 
   function resolveRecipient(run, selector) {
     if (typeof selector !== 'string' || !selector.trim()) return null
-    const value = selector.trim()
-    if (value === 'parent') {
-      return run.primaryAgentId ? database.getAgent(run.primaryAgentId) : null
-    }
-    if (value === 'reviewer') {
-      return run.reviewerAgentId ? database.getAgent(run.reviewerAgentId) : null
-    }
-    const byId = database.getAgent(value)
-    if (byId && byId.runId === run.id) return byId
-    return database.getAgentByRunAndName(run.id, value)
+    return resolveRecipientTarget({ run, selector, agents: database.listAgents(run.id) })
   }
 
   function activeAssignmentsForProvider(runId, provider) {
@@ -379,11 +370,13 @@ export function createAgentBus({
     }
 
     const recipient = resolveRecipient(run, to)
-    if (!recipient) return errorResult(404, 'Recipient agent was not found in this run.')
-    if (recipient.id === agent.id) return errorResult(400, 'An agent cannot message itself.')
-    if (!allowedAgentEdge(kind, agent.role, recipient.role)) {
-      return errorResult(403, `Edge ${agent.role} -> ${recipient.role} is not allowed for ${kind}.`)
-    }
+    const edge = canMessageAgent({
+      kind,
+      sender: agent,
+      recipient,
+      parentAgentId: run.primaryAgentId ?? null
+    })
+    if (!edge.ok) return errorResult(edge.status, edge.message)
 
     const envelope = validateEnvelope({
       kind,
