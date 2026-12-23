@@ -3,8 +3,8 @@
 // Decisions: An explicit agent id wins over a bearer token; a token is only eligible at 20+ characters; an actor never exposes its token hash; the star topology has exactly one parent per run, so role edges already imply the primary-parent target; the run budget is checked before any quota consultation, and preReserved never consults modelBudget.
 // Relevant Files: apps/api/src/agentBus.js (adapter), apps/api/src/agentBusBrokerCore.js, apps/api/src/agentBusCore.js, apps/api/src/agentProtocol.js
 // Important Context: Extracted from the user file agentBus.js without behavior change (AGENTBUS-BROKER-PORT-001 Tier 1).
-import { allowedAgentEdge } from './agentProtocol.js'
-import { errorResult } from './agentBusCore.js'
+import { AGENT_RUN_STATES, allowedAgentEdge, isTerminalRunState } from './agentProtocol.js'
+import { RUN_TRANSITIONS, errorResult } from './agentBusCore.js'
 
 /**
  * A bearer token is only worth looking up when it could ever match a stored
@@ -162,4 +162,56 @@ export function evaluateDispatchGate({
     }
   }
   return { allowed: true }
+}
+
+/**
+ * The agent state a terminal run state forces on every agent that is not
+ * already terminal. Non-terminal run states leave agents alone (null).
+ */
+export function agentStateForRunState(runState) {
+  if (runState === 'completed') return 'done'
+  if (runState === 'cancelled') return 'cancelled'
+  if (runState === 'failed') return 'failed'
+  return null
+}
+
+/**
+ * Decide whether a run may move from one state to another and what the move
+ * persists. Mirrors transitionRun exactly: an unknown target is 400, an edge
+ * outside RUN_TRANSITIONS is 409, and a valid move returns the store patch, the
+ * terminal agent state to fan out (null when not terminal) and the event data.
+ *
+ * All inputs are values: `from` is the stored run state, `startedAt` is the
+ * stored start timestamp (undefined when the run never started), `error` and
+ * `result` are the caller's optional payloads, and `at` is the clock reading.
+ */
+export function evaluateRunTransition({
+  from,
+  to,
+  startedAt,
+  error,
+  result,
+  at
+} = {}) {
+  if (!AGENT_RUN_STATES.has(to)) {
+    return errorResult(400, `Run state must be one of: ${[...AGENT_RUN_STATES].join(', ')}.`)
+  }
+  if (!RUN_TRANSITIONS[from]?.has(to)) {
+    return errorResult(409, `Cannot transition an agent run from ${from} to ${to}.`)
+  }
+  const terminal = isTerminalRunState(to)
+  return {
+    state: to,
+    terminal,
+    patch: {
+      state: to,
+      startedAt: startedAt === undefined && to !== 'draft' ? at : undefined,
+      finishedAt: terminal ? at : undefined,
+      error: error ?? (to === 'failed' ? 'Run failed.' : undefined),
+      result,
+      updatedAt: at
+    },
+    agentState: agentStateForRunState(to),
+    event: { from, to, error: error ?? null }
+  }
 }

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  agentStateForRunState,
   authorizeActor,
   authorizeRunActor,
   canMessageAgent,
   evaluateDispatchGate,
+  evaluateRunTransition,
   needsQuotaCheck,
   resolveRecipientTarget,
   tokenEligible
@@ -202,4 +204,81 @@ test('evaluateDispatchGate enforces the per-provider parallel limit', () => {
     evaluateDispatchGate({ budgetState, model, quota: { ok: true }, providerAssignments: 1, providerLimit: 2 }),
     { allowed: true }
   )
+})
+
+test('agentStateForRunState maps only terminal run states', () => {
+  assert.equal(agentStateForRunState('completed'), 'done')
+  assert.equal(agentStateForRunState('cancelled'), 'cancelled')
+  assert.equal(agentStateForRunState('failed'), 'failed')
+  assert.equal(agentStateForRunState('running'), null)
+  assert.equal(agentStateForRunState('draft'), null)
+})
+
+test('evaluateRunTransition rejects unknown and disallowed states', () => {
+  const unknown = evaluateRunTransition({ from: 'draft', to: 'nonsense', at: 1000 })
+  assert.equal(unknown.error.status, 400)
+  assert.equal(
+    unknown.error.body.error,
+    'Run state must be one of: draft, planning, dispatching, running, reviewing, completed, failed, cancelled.'
+  )
+  const disallowed = evaluateRunTransition({ from: 'draft', to: 'running', at: 1000 })
+  assert.equal(disallowed.error.status, 409)
+  assert.equal(disallowed.error.body.error, 'Cannot transition an agent run from draft to running.')
+})
+
+test('evaluateRunTransition stamps a first start on a non-draft move', () => {
+  const decision = evaluateRunTransition({
+    from: 'draft',
+    to: 'planning',
+    startedAt: undefined,
+    at: 1000
+  })
+  assert.equal(decision.error, undefined)
+  assert.equal(decision.state, 'planning')
+  assert.equal(decision.terminal, false)
+  assert.equal(decision.agentState, null)
+  assert.deepEqual(Object.keys(decision.patch), [
+    'state', 'startedAt', 'finishedAt', 'error', 'result', 'updatedAt'
+  ])
+  assert.equal(decision.patch.startedAt, 1000)
+  assert.equal(decision.patch.finishedAt, undefined)
+  assert.equal(decision.patch.updatedAt, 1000)
+  assert.deepEqual(decision.event, { from: 'draft', to: 'planning', error: null })
+})
+
+test('evaluateRunTransition never overwrites an existing start timestamp', () => {
+  const decision = evaluateRunTransition({
+    from: 'planning',
+    to: 'running',
+    startedAt: 500,
+    at: 1000
+  })
+  assert.equal(decision.patch.startedAt, undefined)
+})
+
+test('evaluateRunTransition defaults the failure reason and carries payloads', () => {
+  const plain = evaluateRunTransition({ from: 'running', to: 'failed', at: 1000 })
+  assert.equal(plain.patch.error, 'Run failed.')
+  assert.equal(plain.agentState, 'failed')
+  assert.equal(plain.terminal, true)
+  assert.equal(plain.patch.finishedAt, 1000)
+
+  const carried = evaluateRunTransition({
+    from: 'running',
+    to: 'failed',
+    error: 'boom',
+    result: { partial: true },
+    at: 1000
+  })
+  assert.equal(carried.patch.error, 'boom')
+  assert.deepEqual(carried.patch.result, { partial: true })
+  assert.deepEqual(carried.event, { from: 'running', to: 'failed', error: 'boom' })
+})
+
+test('evaluateRunTransition maps terminal agent fan-out', () => {
+  assert.equal(evaluateRunTransition({ from: 'reviewing', to: 'completed', at: 1000 }).agentState, 'done')
+  assert.equal(evaluateRunTransition({ from: 'running', to: 'cancelled', at: 1000 }).agentState, 'cancelled')
+  const cancelled = evaluateRunTransition({ from: 'running', to: 'cancelled', at: 1000 })
+  assert.equal(cancelled.patch.error, undefined)
+  assert.deepEqual(cancelled.event, { from: 'running', to: 'cancelled', error: null })
 })

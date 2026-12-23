@@ -7,7 +7,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import {
   DEFAULT_BUDGET,
-  RUN_TRANSITIONS,
   errorResult,
   hashToken,
   normalizeBudget,
@@ -17,7 +16,6 @@ import {
 } from './agentBusCore.js'
 import {
   AGENT_AGENT_STATES,
-  AGENT_RUN_STATES,
   canonicalJson,
   isTerminalRunState,
   validateEnvelope,
@@ -28,6 +26,7 @@ import {
   authorizeRunActor,
   canMessageAgent,
   evaluateDispatchGate,
+  evaluateRunTransition,
   needsQuotaCheck,
   resolveRecipientTarget,
   tokenEligible
@@ -323,32 +322,27 @@ export function createAgentBus({
   function transitionRun(runId, state, { error, result } = {}) {
     const run = database.getAgentRun(runId)
     if (!run) return errorResult(404, 'Agent run not found.')
-    if (!AGENT_RUN_STATES.has(state)) {
-      return errorResult(400, `Run state must be one of: ${[...AGENT_RUN_STATES].join(', ')}.`)
-    }
-    if (!RUN_TRANSITIONS[run.state]?.has(state)) {
-      return errorResult(409, `Cannot transition an agent run from ${run.state} to ${state}.`)
-    }
     const at = now()
-    const terminal = isTerminalRunState(state)
-    const updated = database.setAgentRunState(runId, {
-      state,
-      startedAt: run.startedAt === undefined && state !== 'draft' ? at : undefined,
-      finishedAt: terminal ? at : undefined,
-      error: error ?? (state === 'failed' ? 'Run failed.' : undefined),
+    const decision = evaluateRunTransition({
+      from: run.state,
+      to: state,
+      startedAt: run.startedAt,
+      error,
       result,
-      updatedAt: at
+      at
     })
-    if (terminal) {
+    if (decision.error) return decision
+    const updated = database.setAgentRunState(runId, decision.patch)
+    if (decision.agentState) {
       for (const agent of database.listAgents(runId)) {
         if (['done', 'failed', 'cancelled'].includes(agent.state)) continue
         database.updateAgent(agent.id, {
-          state: state === 'completed' ? 'done' : state === 'cancelled' ? 'cancelled' : 'failed',
+          state: decision.agentState,
           finishedAt: at
         })
       }
     }
-    appendEvent(runId, run.primaryAgentId, 'run_state', { from: run.state, to: state, error: error ?? null })
+    appendEvent(runId, run.primaryAgentId, 'run_state', decision.event)
     return updated
   }
 
