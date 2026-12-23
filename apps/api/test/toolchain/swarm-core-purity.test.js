@@ -138,7 +138,8 @@ test('core graph is repo-contained and stays in the declared pure roots', () => 
     rel === 'apps/api/src/swarmAuthorization.js' ||
     rel === 'apps/api/src/sessionCache.js' ||
     rel === 'apps/api/src/modelBudget.js' ||
-    rel === 'apps/api/src/providerQuota.js'
+    rel === 'apps/api/src/providerQuota.js' ||
+    rel === 'apps/api/src/providerQuotaCore.js'
   const outside = [...graph.keys()].map((file) => relative(ROOT, file)).filter((rel) => !allowed(rel))
   assert.deepEqual(outside, [])
 })
