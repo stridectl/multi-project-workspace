@@ -15,6 +15,19 @@
  *   - Telemetry aggregation never throws: unreadable reports are skipped.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, appendFileSync, statSync } from 'node:fs'
+import {
+  DEFAULT_RECENT_WINDOW_MS,
+  SIBLING_TOKENS,
+  measureLedgerPath,
+  parseArgs,
+} from './swarm-measure-core.mjs'
+
+export {
+  DEFAULT_RECENT_WINDOW_MS,
+  SIBLING_TOKENS,
+  decisionLessonPenalty,
+  measureLedgerPath,
+} from './swarm-measure-core.mjs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { statePaths } from './swarm-state-paths.mjs'
@@ -23,15 +36,6 @@ import { RPM_THROTTLE_PATTERN, AUTH_FAILURE_PATTERN, TRANSIENT_PATTERN } from '.
 import { readCases, readCase, writeCase } from '../apps/api/src/toolchain/dispatch/case-registry.js'
 import { protectedWriteFile } from '../apps/api/src/toolchain/dispatch/mutation-guard.js'
 
-export function measureLedgerPath(caseDir) {
-  return join(resolve(caseDir, '..'), 'measurements', 'decision-outcomes.jsonl')
-}
-
-/**
- * W3 (#290): a measured reopen is a failed decision — emit it as a durable
- * LES-DECISION-* lesson so future Decide passes can penalize the failed option
- * class even with zero relay telemetry (cold-start). Append-only JSONL, 0600.
- */
 export function recordReopenLesson(lessonsDir, row, caseObj, { now = () => new Date().toISOString() } = {}) {
   if (!lessonsDir) return null
   const lessonId = `LES-DECISION-${String(row.caseId).toUpperCase().replace(/[^A-Z0-9-]/g, '-')}-${String(row.selectedOption || 'na').toUpperCase().replace(/[^A-Z0-9-]/g, '-')}`
@@ -82,26 +86,6 @@ export function loadDecisionLessons(lessonsDir) {
 }
 
 /** W3 cold-start penalty: 15 per lesson whose tags overlap the option text (cap 30). */
-export function decisionLessonPenalty(lessons, text, { maxPenalty = 30 } = {}) {
-  const lower = String(text || '').toLowerCase()
-  let penalty = 0
-  for (const l of lessons) {
-    for (const tag of l.tags || []) {
-      if (lower.includes(tag)) {
-        penalty += 15
-        break
-      }
-    }
-  }
-  return Math.min(penalty, maxPenalty)
-}
-
-function measuredKey(row) {
-  // A case may be resolved, measured, reopened, and re-resolved: the ledger key is
-  // the (caseId, resolution instant) pair so each decision is measured exactly once.
-  return `${row.caseId}|${row.decisionAt || ''}`
-}
-
 function readMeasuredKeys(ledgerPath) {
   const keys = new Set()
   if (!existsSync(ledgerPath)) return keys
@@ -221,25 +205,6 @@ export async function measureResolvedCases(caseDir, { apply = false, lessonsDir 
 }
 
 /** Sibling pool tokens shared with case-solve's telemetry penalty (SOLVE-005). */
-export const SIBLING_TOKENS = ['gemini-api', 'hermes', 'opencode', 'agy', 'copilot', 'cline', 'codex', 'vibe', 'direct']
-
-/**
- * Sum the failureClass/ok distribution over relay-pipeline-*.json reports. Never throws per file.
- * failureClassesByToken attributes each failed attempt to any sibling token whose first
- * hyphen segment prefixes the model name (e.g. `gemini-api` matches `gemini-3.8-flash`),
- * so case-solve can penalize only the siblings that actually failed.
- *
- * #310: failures are also split by report recency (file mtime) into
- * failureClassesRecent (within recentWindowMs, default 7 days) and
- * failureClassesHistorical (older). Additionally, evidence-less legacy-shape
- * rows (exit code/signal only, no stderr — pre-#278 instrumentation) are counted
- * in failureClassesBackfilled so the improve loop can treat them as advisory
- * ("re-run to capture evidence") instead of live actionable failures.
- * The total `failureClasses` map is unchanged, so existing consumers keep
- * their semantics.
- */
-export const DEFAULT_RECENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
-
 export function aggregateRelayTelemetry(reportsDir, { recentWindowMs = DEFAULT_RECENT_WINDOW_MS, nowMs = Date.now() } = {}) {
   const agg = { attemptsTotal: 0, ok: 0, failureClasses: {}, failureClassesByToken: {}, missingTelemetryReports: 0 }
   // CACHE-C-314: cached-token telemetry across pools (null when no attempt reported usage).
@@ -338,19 +303,6 @@ export function aggregateRelayTelemetry(reportsDir, { recentWindowMs = DEFAULT_R
     if (!sawAttempt) agg.missingTelemetryReports += 1
   }
   return agg
-}
-
-function parseArgs(argv) {
-  const opts = { apply: false, json: false, caseDir: null, stateDir: null }
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i]
-    if (a === '--apply') opts.apply = true
-    else if (a === '--json') opts.json = true
-    else if (a === '--case-dir') opts.caseDir = resolve(argv[++i])
-    else if (a === '--state-dir') opts.stateDir = resolve(argv[++i])
-    else if (a === '--help' || a === '-h') opts.help = true
-  }
-  return opts
 }
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
