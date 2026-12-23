@@ -1,0 +1,972 @@
+{
+  "scenario": "checkpoint",
+  "steps": [
+    {
+      "call": "createRun",
+      "args": [
+        {
+          "agents": [
+            {
+              "role": "parent",
+              "name": "parent",
+              "model": "test-model"
+            },
+            {
+              "role": "reviewer",
+              "name": "reviewer",
+              "model": "test-model"
+            },
+            {
+              "role": "worker",
+              "name": "worker-a",
+              "model": "test-model"
+            },
+            {
+              "role": "worker",
+              "name": "worker-b",
+              "model": "test-model"
+            }
+          ]
+        }
+      ],
+      "result": {
+        "id": "run_1",
+        "state": "draft",
+        "primaryAgentId": "agt_2",
+        "reviewerAgentId": "agt_3",
+        "modelPlan": {},
+        "budget": {
+          "maxTokens": 20000,
+          "maxCalls": 20,
+          "maxMs": 600000
+        },
+        "plan": {},
+        "checkpoint": {},
+        "createdAt": 1767225600000,
+        "updatedAt": 1767225600000,
+        "agents": [
+          {
+            "id": "agt_2",
+            "runId": "run_1",
+            "role": "parent",
+            "name": "parent",
+            "model": "test-model",
+            "backend": "",
+            "state": "idle",
+            "promptCacheKey": "run_1:parent:test-model:",
+            "createdAt": 1767225600000,
+            "token": "<agent-token>"
+          },
+          {
+            "id": "agt_3",
+            "runId": "run_1",
+            "role": "reviewer",
+            "name": "reviewer",
+            "model": "test-model",
+            "backend": "",
+            "state": "idle",
+            "promptCacheKey": "run_1:reviewer:test-model:",
+            "createdAt": 1767225600000,
+            "token": "<agent-token>"
+          },
+          {
+            "id": "agt_4",
+            "runId": "run_1",
+            "role": "worker",
+            "name": "worker-a",
+            "model": "test-model",
+            "backend": "",
+            "state": "idle",
+            "promptCacheKey": "run_1:worker-a:test-model:",
+            "createdAt": 1767225600000,
+            "token": "<agent-token>"
+          },
+          {
+            "id": "agt_5",
+            "runId": "run_1",
+            "role": "worker",
+            "name": "worker-b",
+            "model": "test-model",
+            "backend": "",
+            "state": "idle",
+            "promptCacheKey": "run_1:worker-b:test-model:",
+            "createdAt": 1767225600000,
+            "token": "<agent-token>"
+          }
+        ],
+        "messages": [],
+        "events": [
+          {
+            "id": 1,
+            "runId": "run_1",
+            "agentId": "agt_2",
+            "type": "run_created",
+            "data": {
+              "taskId": null,
+              "agents": [
+                {
+                  "id": "agt_2",
+                  "role": "parent",
+                  "name": "parent"
+                },
+                {
+                  "id": "agt_3",
+                  "role": "reviewer",
+                  "name": "reviewer"
+                },
+                {
+                  "id": "agt_4",
+                  "role": "worker",
+                  "name": "worker-a"
+                },
+                {
+                  "id": "agt_5",
+                  "role": "worker",
+                  "name": "worker-b"
+                }
+              ]
+            },
+            "createdAt": 1767225600000
+          }
+        ],
+        "taskOps": [],
+        "usage": {
+          "entries": 0,
+          "calls": 0,
+          "promptTokens": 0,
+          "completionTokens": 0,
+          "totalTokens": 0,
+          "durationMs": 0,
+          "byModel": []
+        },
+        "budgetState": {
+          "budget": {
+            "maxTokens": 20000,
+            "maxCalls": 20,
+            "maxMs": 600000
+          },
+          "usage": {
+            "calls": 0,
+            "promptTokens": 0,
+            "completionTokens": 0,
+            "totalTokens": 0,
+            "durationMs": 0
+          },
+          "elapsedMs": 0,
+          "remaining": {
+            "tokens": 20000,
+            "calls": 20,
+            "ms": 600000
+          },
+          "exhausted": false
+        }
+      }
+    },
+    {
+      "call": "startRun",
+      "args": [
+        "run_1"
+      ],
+      "result": {
+        "id": "run_1",
+        "state": "planning",
+        "primaryAgentId": "agt_2",
+        "reviewerAgentId": "agt_3",
+        "modelPlan": {},
+        "budget": {
+          "maxTokens": 20000,
+          "maxCalls": 20,
+          "maxMs": 600000
+        },
+        "plan": {},
+        "checkpoint": {},
+        "createdAt": 1767225600000,
+        "updatedAt": 1767225600000,
+        "startedAt": 1767225600000
+      }
+    },
+    {
+      "call": "checkpointRun",
+      "args": [
+        {
+          "agentId": "agt_2",
+          "runId": "run_1",
+          "checkpoint": {
+            "round": 1,
+            "budgetUsed": {
+              "maxTokens": 100
+            }
+          }
+        }
+      ],
+      "result": {
+        "id": "run_1",
+        "state": "planning",
+        "primaryAgentId": "agt_2",
+        "reviewerAgentId": "agt_3",
+        "modelPlan": {},
+        "budget": {
+          "maxTokens": 20000,
+          "maxCalls": 20,
+          "maxMs": 600000
+        },
+        "plan": {},
+        "checkpoint": {
+          "round": 1,
+          "budgetUsed": {
+            "maxTokens": 100
+          }
+        },
+        "createdAt": 1767225600000,
+        "updatedAt": 1767225600000,
+        "startedAt": 1767225600000
+      }
+    },
+    {
+      "call": "checkpointRun",
+      "args": [
+        {
+          "agentId": "agt_2",
+          "runId": "run_1",
+          "checkpoint": {
+            "round": 2
+          }
+        }
+      ],
+      "result": {
+        "id": "run_1",
+        "state": "planning",
+        "primaryAgentId": "agt_2",
+        "reviewerAgentId": "agt_3",
+        "modelPlan": {},
+        "budget": {
+          "maxTokens": 20000,
+          "maxCalls": 20,
+          "maxMs": 600000
+        },
+        "plan": {},
+        "checkpoint": {
+          "round": 2
+        },
+        "createdAt": 1767225600000,
+        "updatedAt": 1767225600000,
+        "startedAt": 1767225600000
+      }
+    },
+    {
+      "call": "checkpointRun",
+      "args": [
+        {
+          "agentId": "agt_2",
+          "runId": "run_1",
+          "checkpoint": [
+            "not",
+            "an",
+            "object"
+          ]
+        }
+      ],
+      "result": {
+        "error": {
+          "status": 400,
+          "body": {
+            "error": "Checkpoint must be a JSON object."
+          }
+        }
+      }
+    },
+    {
+      "call": "checkpointRun",
+      "args": [
+        {
+          "agentId": "agt_2",
+          "runId": "run_1",
+          "checkpoint": {
+            "blob": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        }
+      ],
+      "result": {
+        "error": {
+          "status": 400,
+          "body": {
+            "error": "Checkpoint must be at most 1024 bytes."
+          }
+        }
+      }
+    },
+    {
+      "call": "checkpointRun",
+      "args": [
+        {
+          "token": "agent_invalid",
+          "runId": "run_1",
+          "checkpoint": {
+            "round": 3
+          }
+        }
+      ],
+      "result": {
+        "error": {
+          "status": 401,
+          "body": {
+            "error": "A valid agent token is required."
+          }
+        }
+      }
+    },
+    {
+      "call": "cancelRun",
+      "args": [
+        "run_1"
+      ],
+      "result": {
+        "id": "run_1",
+        "state": "cancelled",
+        "primaryAgentId": "agt_2",
+        "reviewerAgentId": "agt_3",
+        "modelPlan": {},
+        "budget": {
+          "maxTokens": 20000,
+          "maxCalls": 20,
+          "maxMs": 600000
+        },
+        "plan": {},
+        "checkpoint": {
+          "round": 2
+        },
+        "error": "Run cancelled.",
+        "createdAt": 1767225600000,
+        "updatedAt": 1767225600000,
+        "startedAt": 1767225600000,
+        "finishedAt": 1767225600000
+      }
+    },
+    {
+      "call": "checkpointRun",
+      "args": [
+        {
+          "agentId": "agt_2",
+          "runId": "run_1",
+          "checkpoint": {
+            "round": 3
+          }
+        }
+      ],
+      "result": {
+        "error": {
+          "status": 409,
+          "body": {
+            "error": "Agent run is cancelled."
+          }
+        }
+      }
+    },
+    {
+      "call": "getRun",
+      "args": [
+        "run_1"
+      ],
+      "result": {
+        "id": "run_1",
+        "state": "cancelled",
+        "primaryAgentId": "agt_2",
+        "reviewerAgentId": "agt_3",
+        "modelPlan": {},
+        "budget": {
+          "maxTokens": 20000,
+          "maxCalls": 20,
+          "maxMs": 600000
+        },
+        "plan": {},
+        "checkpoint": {
+          "round": 2
+        },
+        "error": "Run cancelled.",
+        "createdAt": 1767225600000,
+        "updatedAt": 1767225600000,
+        "startedAt": 1767225600000,
+        "finishedAt": 1767225600000,
+        "agents": [
+          {
+            "id": "agt_2",
+            "runId": "run_1",
+            "role": "parent",
+            "name": "parent",
+            "model": "test-model",
+            "backend": "",
+            "state": "cancelled",
+            "promptCacheKey": "run_1:parent:test-model:",
+            "createdAt": 1767225600000,
+            "finishedAt": 1767225600000
+          },
+          {
+            "id": "agt_3",
+            "runId": "run_1",
+            "role": "reviewer",
+            "name": "reviewer",
+            "model": "test-model",
+            "backend": "",
+            "state": "cancelled",
+            "promptCacheKey": "run_1:reviewer:test-model:",
+            "createdAt": 1767225600000,
+            "finishedAt": 1767225600000
+          },
+          {
+            "id": "agt_4",
+            "runId": "run_1",
+            "role": "worker",
+            "name": "worker-a",
+            "model": "test-model",
+            "backend": "",
+            "state": "cancelled",
+            "promptCacheKey": "run_1:worker-a:test-model:",
+            "createdAt": 1767225600000,
+            "finishedAt": 1767225600000
+          },
+          {
+            "id": "agt_5",
+            "runId": "run_1",
+            "role": "worker",
+            "name": "worker-b",
+            "model": "test-model",
+            "backend": "",
+            "state": "cancelled",
+            "promptCacheKey": "run_1:worker-b:test-model:",
+            "createdAt": 1767225600000,
+            "finishedAt": 1767225600000
+          }
+        ],
+        "messages": [],
+        "events": [
+          {
+            "id": 1,
+            "runId": "run_1",
+            "agentId": "agt_2",
+            "type": "run_created",
+            "data": {
+              "taskId": null,
+              "agents": [
+                {
+                  "id": "agt_2",
+                  "role": "parent",
+                  "name": "parent"
+                },
+                {
+                  "id": "agt_3",
+                  "role": "reviewer",
+                  "name": "reviewer"
+                },
+                {
+                  "id": "agt_4",
+                  "role": "worker",
+                  "name": "worker-a"
+                },
+                {
+                  "id": "agt_5",
+                  "role": "worker",
+                  "name": "worker-b"
+                }
+              ]
+            },
+            "createdAt": 1767225600000
+          },
+          {
+            "id": 2,
+            "runId": "run_1",
+            "agentId": "agt_2",
+            "type": "run_started",
+            "data": {
+              "state": "planning"
+            },
+            "createdAt": 1767225600000
+          },
+          {
+            "id": 3,
+            "runId": "run_1",
+            "agentId": "agt_2",
+            "type": "checkpoint",
+            "data": {
+              "keys": [
+                "round",
+                "budgetUsed"
+              ]
+            },
+            "createdAt": 1767225600000
+          },
+          {
+            "id": 4,
+            "runId": "run_1",
+            "agentId": "agt_2",
+            "type": "checkpoint",
+            "data": {
+              "keys": [
+                "round"
+              ]
+            },
+            "createdAt": 1767225600000
+          },
+          {
+            "id": 5,
+            "runId": "run_1",
+            "agentId": "agt_2",
+            "type": "run_cancelled",
+            "data": {
+              "reason": "Run cancelled.",
+              "expiredMessages": 0
+            },
+            "createdAt": 1767225600000
+          }
+        ],
+        "taskOps": [],
+        "usage": {
+          "entries": 0,
+          "calls": 0,
+          "promptTokens": 0,
+          "completionTokens": 0,
+          "totalTokens": 0,
+          "durationMs": 0,
+          "byModel": []
+        },
+        "budgetState": {
+          "budget": {
+            "maxTokens": 20000,
+            "maxCalls": 20,
+            "maxMs": 600000
+          },
+          "usage": {
+            "calls": 0,
+            "promptTokens": 0,
+            "completionTokens": 0,
+            "totalTokens": 0,
+            "durationMs": 0
+          },
+          "elapsedMs": 0,
+          "remaining": {
+            "tokens": 20000,
+            "calls": 20,
+            "ms": 600000
+          },
+          "exhausted": false
+        }
+      }
+    }
+  ],
+  "writes": [
+    {
+      "op": "createAgentRun",
+      "args": {
+        "id": "run_1",
+        "taskId": null,
+        "state": "draft",
+        "primaryAgentId": "agt_2",
+        "reviewerAgentId": "agt_3",
+        "modelPlan": {},
+        "budget": {
+          "maxTokens": 20000,
+          "maxCalls": 20,
+          "maxMs": 600000
+        },
+        "plan": {},
+        "checkpoint": {},
+        "createdAt": 1767225600000,
+        "updatedAt": 1767225600000
+      }
+    },
+    {
+      "op": "createAgent",
+      "args": {
+        "id": "agt_2",
+        "runId": "run_1",
+        "role": "parent",
+        "name": "parent",
+        "model": "test-model",
+        "backend": "",
+        "state": "idle",
+        "tokenHash": "<sha256>",
+        "promptCacheKey": "run_1:parent:test-model:",
+        "createdAt": 1767225600000
+      }
+    },
+    {
+      "op": "createAgent",
+      "args": {
+        "id": "agt_3",
+        "runId": "run_1",
+        "role": "reviewer",
+        "name": "reviewer",
+        "model": "test-model",
+        "backend": "",
+        "state": "idle",
+        "tokenHash": "<sha256>",
+        "promptCacheKey": "run_1:reviewer:test-model:",
+        "createdAt": 1767225600000
+      }
+    },
+    {
+      "op": "createAgent",
+      "args": {
+        "id": "agt_4",
+        "runId": "run_1",
+        "role": "worker",
+        "name": "worker-a",
+        "model": "test-model",
+        "backend": "",
+        "state": "idle",
+        "tokenHash": "<sha256>",
+        "promptCacheKey": "run_1:worker-a:test-model:",
+        "createdAt": 1767225600000
+      }
+    },
+    {
+      "op": "createAgent",
+      "args": {
+        "id": "agt_5",
+        "runId": "run_1",
+        "role": "worker",
+        "name": "worker-b",
+        "model": "test-model",
+        "backend": "",
+        "state": "idle",
+        "tokenHash": "<sha256>",
+        "promptCacheKey": "run_1:worker-b:test-model:",
+        "createdAt": 1767225600000
+      }
+    },
+    {
+      "op": "appendAgentEvent",
+      "args": {
+        "runId": "run_1",
+        "agentId": "agt_2",
+        "type": "run_created",
+        "data": {
+          "taskId": null,
+          "agents": [
+            {
+              "id": "agt_2",
+              "role": "parent",
+              "name": "parent"
+            },
+            {
+              "id": "agt_3",
+              "role": "reviewer",
+              "name": "reviewer"
+            },
+            {
+              "id": "agt_4",
+              "role": "worker",
+              "name": "worker-a"
+            },
+            {
+              "id": "agt_5",
+              "role": "worker",
+              "name": "worker-b"
+            }
+          ]
+        },
+        "createdAt": 1767225600000
+      }
+    },
+    {
+      "op": "setAgentRunState",
+      "args": {
+        "id": "run_1",
+        "state": "planning",
+        "startedAt": 1767225600000,
+        "updatedAt": 1767225600000
+      }
+    },
+    {
+      "op": "appendAgentEvent",
+      "args": {
+        "runId": "run_1",
+        "agentId": "agt_2",
+        "type": "run_started",
+        "data": {
+          "state": "planning"
+        },
+        "createdAt": 1767225600000
+      }
+    },
+    {
+      "op": "setAgentRunCheckpoint",
+      "args": {
+        "id": "run_1",
+        "checkpoint": {
+          "round": 1,
+          "budgetUsed": {
+            "maxTokens": 100
+          }
+        },
+        "updatedAt": 1767225600000
+      }
+    },
+    {
+      "op": "appendAgentEvent",
+      "args": {
+        "runId": "run_1",
+        "agentId": "agt_2",
+        "type": "checkpoint",
+        "data": {
+          "keys": [
+            "round",
+            "budgetUsed"
+          ]
+        },
+        "createdAt": 1767225600000
+      }
+    },
+    {
+      "op": "setAgentRunCheckpoint",
+      "args": {
+        "id": "run_1",
+        "checkpoint": {
+          "round": 2
+        },
+        "updatedAt": 1767225600000
+      }
+    },
+    {
+      "op": "appendAgentEvent",
+      "args": {
+        "runId": "run_1",
+        "agentId": "agt_2",
+        "type": "checkpoint",
+        "data": {
+          "keys": [
+            "round"
+          ]
+        },
+        "createdAt": 1767225600000
+      }
+    },
+    {
+      "op": "setAgentRunState",
+      "args": {
+        "id": "run_1",
+        "state": "cancelled",
+        "finishedAt": 1767225600000,
+        "error": "Run cancelled.",
+        "updatedAt": 1767225600000
+      }
+    },
+    {
+      "op": "updateAgent",
+      "args": {
+        "id": "agt_2",
+        "state": "cancelled",
+        "finishedAt": 1767225600000
+      }
+    },
+    {
+      "op": "updateAgent",
+      "args": {
+        "id": "agt_3",
+        "state": "cancelled",
+        "finishedAt": 1767225600000
+      }
+    },
+    {
+      "op": "updateAgent",
+      "args": {
+        "id": "agt_4",
+        "state": "cancelled",
+        "finishedAt": 1767225600000
+      }
+    },
+    {
+      "op": "updateAgent",
+      "args": {
+        "id": "agt_5",
+        "state": "cancelled",
+        "finishedAt": 1767225600000
+      }
+    },
+    {
+      "op": "expireAgentRunMessages",
+      "args": {
+        "runId": "run_1"
+      }
+    },
+    {
+      "op": "appendAgentEvent",
+      "args": {
+        "runId": "run_1",
+        "agentId": "agt_2",
+        "type": "run_cancelled",
+        "data": {
+          "reason": "Run cancelled.",
+          "expiredMessages": 0
+        },
+        "createdAt": 1767225600000
+      }
+    }
+  ],
+  "final": {
+    "runs": [
+      {
+        "id": "run_1",
+        "state": "cancelled",
+        "primaryAgentId": "agt_2",
+        "reviewerAgentId": "agt_3",
+        "modelPlan": {},
+        "budget": {
+          "maxTokens": 20000,
+          "maxCalls": 20,
+          "maxMs": 600000
+        },
+        "plan": {},
+        "checkpoint": {
+          "round": 2
+        },
+        "error": "Run cancelled.",
+        "createdAt": 1767225600000,
+        "updatedAt": 1767225600000,
+        "startedAt": 1767225600000,
+        "finishedAt": 1767225600000
+      }
+    ],
+    "agents": [
+      {
+        "id": "agt_2",
+        "runId": "run_1",
+        "role": "parent",
+        "name": "parent",
+        "model": "test-model",
+        "backend": "",
+        "state": "cancelled",
+        "promptCacheKey": "run_1:parent:test-model:",
+        "createdAt": 1767225600000,
+        "finishedAt": 1767225600000
+      },
+      {
+        "id": "agt_3",
+        "runId": "run_1",
+        "role": "reviewer",
+        "name": "reviewer",
+        "model": "test-model",
+        "backend": "",
+        "state": "cancelled",
+        "promptCacheKey": "run_1:reviewer:test-model:",
+        "createdAt": 1767225600000,
+        "finishedAt": 1767225600000
+      },
+      {
+        "id": "agt_4",
+        "runId": "run_1",
+        "role": "worker",
+        "name": "worker-a",
+        "model": "test-model",
+        "backend": "",
+        "state": "cancelled",
+        "promptCacheKey": "run_1:worker-a:test-model:",
+        "createdAt": 1767225600000,
+        "finishedAt": 1767225600000
+      },
+      {
+        "id": "agt_5",
+        "runId": "run_1",
+        "role": "worker",
+        "name": "worker-b",
+        "model": "test-model",
+        "backend": "",
+        "state": "cancelled",
+        "promptCacheKey": "run_1:worker-b:test-model:",
+        "createdAt": 1767225600000,
+        "finishedAt": 1767225600000
+      }
+    ],
+    "messages": [],
+    "events": [
+      {
+        "id": 1,
+        "runId": "run_1",
+        "agentId": "agt_2",
+        "type": "run_created",
+        "data": {
+          "taskId": null,
+          "agents": [
+            {
+              "id": "agt_2",
+              "role": "parent",
+              "name": "parent"
+            },
+            {
+              "id": "agt_3",
+              "role": "reviewer",
+              "name": "reviewer"
+            },
+            {
+              "id": "agt_4",
+              "role": "worker",
+              "name": "worker-a"
+            },
+            {
+              "id": "agt_5",
+              "role": "worker",
+              "name": "worker-b"
+            }
+          ]
+        },
+        "createdAt": 1767225600000
+      },
+      {
+        "id": 2,
+        "runId": "run_1",
+        "agentId": "agt_2",
+        "type": "run_started",
+        "data": {
+          "state": "planning"
+        },
+        "createdAt": 1767225600000
+      },
+      {
+        "id": 3,
+        "runId": "run_1",
+        "agentId": "agt_2",
+        "type": "checkpoint",
+        "data": {
+          "keys": [
+            "round",
+            "budgetUsed"
+          ]
+        },
+        "createdAt": 1767225600000
+      },
+      {
+        "id": 4,
+        "runId": "run_1",
+        "agentId": "agt_2",
+        "type": "checkpoint",
+        "data": {
+          "keys": [
+            "round"
+          ]
+        },
+        "createdAt": 1767225600000
+      },
+      {
+        "id": 5,
+        "runId": "run_1",
+        "agentId": "agt_2",
+        "type": "run_cancelled",
+        "data": {
+          "reason": "Run cancelled.",
+          "expiredMessages": 0
+        },
+        "createdAt": 1767225600000
+      }
+    ],
+    "usage": {
+      "run_1": {
+        "entries": 0,
+        "calls": 0,
+        "promptTokens": 0,
+        "completionTokens": 0,
+        "totalTokens": 0,
+        "durationMs": 0,
+        "byModel": []
+      }
+    }
+  }
+}

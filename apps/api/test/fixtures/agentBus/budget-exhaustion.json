@@ -1,0 +1,966 @@
+{
+  "scenario": "budget-exhaustion",
+  "steps": [
+    {
+      "call": "createRun",
+      "args": [
+        {
+          "agents": [
+            {
+              "role": "parent",
+              "name": "parent",
+              "model": "test-model"
+            },
+            {
+              "role": "reviewer",
+              "name": "reviewer",
+              "model": "test-model"
+            },
+            {
+              "role": "worker",
+              "name": "worker-a",
+              "model": "test-model"
+            },
+            {
+              "role": "worker",
+              "name": "worker-b",
+              "model": "test-model"
+            }
+          ],
+          "budget": {
+            "maxTokens": 10,
+            "maxCalls": 10,
+            "maxMs": 600000
+          }
+        }
+      ],
+      "result": {
+        "id": "run_1",
+        "state": "draft",
+        "primaryAgentId": "agt_2",
+        "reviewerAgentId": "agt_3",
+        "modelPlan": {},
+        "budget": {
+          "maxTokens": 10,
+          "maxCalls": 10,
+          "maxMs": 600000
+        },
+        "plan": {},
+        "checkpoint": {},
+        "createdAt": 1767225600000,
+        "updatedAt": 1767225600000,
+        "agents": [
+          {
+            "id": "agt_2",
+            "runId": "run_1",
+            "role": "parent",
+            "name": "parent",
+            "model": "test-model",
+            "backend": "",
+            "state": "idle",
+            "promptCacheKey": "run_1:parent:test-model:",
+            "createdAt": 1767225600000,
+            "token": "<agent-token>"
+          },
+          {
+            "id": "agt_3",
+            "runId": "run_1",
+            "role": "reviewer",
+            "name": "reviewer",
+            "model": "test-model",
+            "backend": "",
+            "state": "idle",
+            "promptCacheKey": "run_1:reviewer:test-model:",
+            "createdAt": 1767225600000,
+            "token": "<agent-token>"
+          },
+          {
+            "id": "agt_4",
+            "runId": "run_1",
+            "role": "worker",
+            "name": "worker-a",
+            "model": "test-model",
+            "backend": "",
+            "state": "idle",
+            "promptCacheKey": "run_1:worker-a:test-model:",
+            "createdAt": 1767225600000,
+            "token": "<agent-token>"
+          },
+          {
+            "id": "agt_5",
+            "runId": "run_1",
+            "role": "worker",
+            "name": "worker-b",
+            "model": "test-model",
+            "backend": "",
+            "state": "idle",
+            "promptCacheKey": "run_1:worker-b:test-model:",
+            "createdAt": 1767225600000,
+            "token": "<agent-token>"
+          }
+        ],
+        "messages": [],
+        "events": [
+          {
+            "id": 1,
+            "runId": "run_1",
+            "agentId": "agt_2",
+            "type": "run_created",
+            "data": {
+              "taskId": null,
+              "agents": [
+                {
+                  "id": "agt_2",
+                  "role": "parent",
+                  "name": "parent"
+                },
+                {
+                  "id": "agt_3",
+                  "role": "reviewer",
+                  "name": "reviewer"
+                },
+                {
+                  "id": "agt_4",
+                  "role": "worker",
+                  "name": "worker-a"
+                },
+                {
+                  "id": "agt_5",
+                  "role": "worker",
+                  "name": "worker-b"
+                }
+              ]
+            },
+            "createdAt": 1767225600000
+          }
+        ],
+        "taskOps": [],
+        "usage": {
+          "entries": 0,
+          "calls": 0,
+          "promptTokens": 0,
+          "completionTokens": 0,
+          "totalTokens": 0,
+          "durationMs": 0,
+          "byModel": []
+        },
+        "budgetState": {
+          "budget": {
+            "maxTokens": 10,
+            "maxCalls": 10,
+            "maxMs": 600000
+          },
+          "usage": {
+            "calls": 0,
+            "promptTokens": 0,
+            "completionTokens": 0,
+            "totalTokens": 0,
+            "durationMs": 0
+          },
+          "elapsedMs": 0,
+          "remaining": {
+            "tokens": 10,
+            "calls": 10,
+            "ms": 600000
+          },
+          "exhausted": false
+        }
+      }
+    },
+    {
+      "call": "startRun",
+      "args": [
+        "run_1"
+      ],
+      "result": {
+        "id": "run_1",
+        "state": "planning",
+        "primaryAgentId": "agt_2",
+        "reviewerAgentId": "agt_3",
+        "modelPlan": {},
+        "budget": {
+          "maxTokens": 10,
+          "maxCalls": 10,
+          "maxMs": 600000
+        },
+        "plan": {},
+        "checkpoint": {},
+        "createdAt": 1767225600000,
+        "updatedAt": 1767225600000,
+        "startedAt": 1767225600000
+      }
+    },
+    {
+      "call": "recordUsage",
+      "args": [
+        {
+          "agentId": "agt_4",
+          "runId": "run_1",
+          "usage": {
+            "calls": 1,
+            "prompt_tokens": 3,
+            "completion_tokens": 2,
+            "duration_ms": 15
+          }
+        }
+      ],
+      "result": {
+        "usage": {
+          "calls": 1,
+          "promptTokens": 3,
+          "completionTokens": 2,
+          "totalTokens": 5,
+          "durationMs": 15,
+          "byModel": [
+            {
+              "model": "test-model",
+              "provider": "",
+              "calls": 1,
+              "promptTokens": 3,
+              "completionTokens": 2,
+              "totalTokens": 5,
+              "durationMs": 15
+            }
+          ]
+        },
+        "budget": {
+          "maxTokens": 10,
+          "maxCalls": 10,
+          "maxMs": 600000
+        },
+        "remaining": {
+          "tokens": 5,
+          "calls": 9,
+          "ms": 600000
+        },
+        "elapsedMs": 0,
+        "exhausted": false
+      }
+    },
+    {
+      "call": "recordUsage",
+      "args": [
+        {
+          "agentId": "agt_4",
+          "runId": "run_1",
+          "usage": {
+            "calls": 1,
+            "promptTokens": 5,
+            "completionTokens": 2,
+            "durationMs": 20
+          }
+        }
+      ],
+      "result": {
+        "usage": {
+          "calls": 2,
+          "promptTokens": 8,
+          "completionTokens": 4,
+          "totalTokens": 12,
+          "durationMs": 35,
+          "byModel": [
+            {
+              "model": "test-model",
+              "provider": "",
+              "calls": 2,
+              "promptTokens": 8,
+              "completionTokens": 4,
+              "totalTokens": 12,
+              "durationMs": 35
+            }
+          ]
+        },
+        "budget": {
+          "maxTokens": 10,
+          "maxCalls": 10,
+          "maxMs": 600000
+        },
+        "remaining": {
+          "tokens": -2,
+          "calls": 8,
+          "ms": 600000
+        },
+        "elapsedMs": 0,
+        "exhausted": true
+      }
+    },
+    {
+      "call": "checkRunBudget",
+      "args": [
+        "run_1"
+      ],
+      "result": {
+        "ok": false,
+        "budget": {
+          "maxTokens": 10,
+          "maxCalls": 10,
+          "maxMs": 600000
+        },
+        "usage": {
+          "calls": 2,
+          "promptTokens": 8,
+          "completionTokens": 4,
+          "totalTokens": 12,
+          "durationMs": 35
+        },
+        "elapsedMs": 0,
+        "remaining": {
+          "tokens": -2,
+          "calls": 8,
+          "ms": 600000
+        },
+        "exhausted": true
+      }
+    },
+    {
+      "call": "sendMessage",
+      "args": [
+        {
+          "agentId": "agt_2",
+          "runId": "run_1",
+          "to": "worker-a",
+          "kind": "assign",
+          "payload": {
+            "goal": "over budget"
+          },
+          "idempotencyKey": "run-budget-1"
+        }
+      ],
+      "result": {
+        "error": {
+          "status": 429,
+          "body": {
+            "error": "The run budget is exhausted; no further work can be assigned.",
+            "exhausted": true,
+            "budget": {
+              "maxTokens": 10,
+              "maxCalls": 10,
+              "maxMs": 600000
+            },
+            "usage": {
+              "calls": 2,
+              "promptTokens": 8,
+              "completionTokens": 4,
+              "totalTokens": 12,
+              "durationMs": 35
+            },
+            "remaining": {
+              "tokens": -2,
+              "calls": 8,
+              "ms": 600000
+            }
+          }
+        }
+      }
+    },
+    {
+      "call": "recordUsage",
+      "args": [
+        {
+          "agentId": "agt_4",
+          "runId": "run_1",
+          "usage": {
+            "calls": -1
+          }
+        }
+      ],
+      "result": {
+        "error": {
+          "status": 400,
+          "body": {
+            "error": "Usage values must be non-negative numbers within range."
+          }
+        }
+      }
+    },
+    {
+      "call": "recordUsage",
+      "args": [
+        {
+          "agentId": "agt_4",
+          "runId": "run_1",
+          "usage": [
+            "nope"
+          ]
+        }
+      ],
+      "result": {
+        "error": {
+          "status": 400,
+          "body": {
+            "error": "Usage must be a JSON object."
+          }
+        }
+      }
+    },
+    {
+      "advance": 600000,
+      "now": 1767226200000
+    },
+    {
+      "call": "checkRunBudget",
+      "args": [
+        "run_1"
+      ],
+      "result": {
+        "ok": false,
+        "budget": {
+          "maxTokens": 10,
+          "maxCalls": 10,
+          "maxMs": 600000
+        },
+        "usage": {
+          "calls": 2,
+          "promptTokens": 8,
+          "completionTokens": 4,
+          "totalTokens": 12,
+          "durationMs": 35
+        },
+        "elapsedMs": 600000,
+        "remaining": {
+          "tokens": -2,
+          "calls": 8,
+          "ms": 0
+        },
+        "exhausted": true
+      }
+    },
+    {
+      "call": "getRun",
+      "args": [
+        "run_1"
+      ],
+      "result": {
+        "id": "run_1",
+        "state": "planning",
+        "primaryAgentId": "agt_2",
+        "reviewerAgentId": "agt_3",
+        "modelPlan": {},
+        "budget": {
+          "maxTokens": 10,
+          "maxCalls": 10,
+          "maxMs": 600000
+        },
+        "plan": {},
+        "checkpoint": {},
+        "createdAt": 1767225600000,
+        "updatedAt": 1767225600000,
+        "startedAt": 1767225600000,
+        "agents": [
+          {
+            "id": "agt_2",
+            "runId": "run_1",
+            "role": "parent",
+            "name": "parent",
+            "model": "test-model",
+            "backend": "",
+            "state": "idle",
+            "promptCacheKey": "run_1:parent:test-model:",
+            "createdAt": 1767225600000
+          },
+          {
+            "id": "agt_3",
+            "runId": "run_1",
+            "role": "reviewer",
+            "name": "reviewer",
+            "model": "test-model",
+            "backend": "",
+            "state": "idle",
+            "promptCacheKey": "run_1:reviewer:test-model:",
+            "createdAt": 1767225600000
+          },
+          {
+            "id": "agt_4",
+            "runId": "run_1",
+            "role": "worker",
+            "name": "worker-a",
+            "model": "test-model",
+            "backend": "",
+            "state": "idle",
+            "promptCacheKey": "run_1:worker-a:test-model:",
+            "createdAt": 1767225600000
+          },
+          {
+            "id": "agt_5",
+            "runId": "run_1",
+            "role": "worker",
+            "name": "worker-b",
+            "model": "test-model",
+            "backend": "",
+            "state": "idle",
+            "promptCacheKey": "run_1:worker-b:test-model:",
+            "createdAt": 1767225600000
+          }
+        ],
+        "messages": [],
+        "events": [
+          {
+            "id": 1,
+            "runId": "run_1",
+            "agentId": "agt_2",
+            "type": "run_created",
+            "data": {
+              "taskId": null,
+              "agents": [
+                {
+                  "id": "agt_2",
+                  "role": "parent",
+                  "name": "parent"
+                },
+                {
+                  "id": "agt_3",
+                  "role": "reviewer",
+                  "name": "reviewer"
+                },
+                {
+                  "id": "agt_4",
+                  "role": "worker",
+                  "name": "worker-a"
+                },
+                {
+                  "id": "agt_5",
+                  "role": "worker",
+                  "name": "worker-b"
+                }
+              ]
+            },
+            "createdAt": 1767225600000
+          },
+          {
+            "id": 2,
+            "runId": "run_1",
+            "agentId": "agt_2",
+            "type": "run_started",
+            "data": {
+              "state": "planning"
+            },
+            "createdAt": 1767225600000
+          },
+          {
+            "id": 3,
+            "runId": "run_1",
+            "agentId": "agt_4",
+            "type": "usage_recorded",
+            "data": {
+              "model": "test-model",
+              "calls": 1,
+              "totalTokens": 5,
+              "durationMs": 15
+            },
+            "createdAt": 1767225600000
+          },
+          {
+            "id": 4,
+            "runId": "run_1",
+            "agentId": "agt_4",
+            "type": "usage_recorded",
+            "data": {
+              "model": "test-model",
+              "calls": 1,
+              "totalTokens": 7,
+              "durationMs": 20
+            },
+            "createdAt": 1767225600000
+          }
+        ],
+        "taskOps": [],
+        "usage": {
+          "entries": 2,
+          "calls": 2,
+          "promptTokens": 8,
+          "completionTokens": 4,
+          "totalTokens": 12,
+          "durationMs": 35,
+          "byModel": [
+            {
+              "model": "test-model",
+              "provider": "",
+              "calls": 2,
+              "promptTokens": 8,
+              "completionTokens": 4,
+              "totalTokens": 12,
+              "durationMs": 35
+            }
+          ]
+        },
+        "budgetState": {
+          "budget": {
+            "maxTokens": 10,
+            "maxCalls": 10,
+            "maxMs": 600000
+          },
+          "usage": {
+            "calls": 2,
+            "promptTokens": 8,
+            "completionTokens": 4,
+            "totalTokens": 12,
+            "durationMs": 35
+          },
+          "elapsedMs": 600000,
+          "remaining": {
+            "tokens": -2,
+            "calls": 8,
+            "ms": 0
+          },
+          "exhausted": true
+        }
+      }
+    }
+  ],
+  "writes": [
+    {
+      "op": "createAgentRun",
+      "args": {
+        "id": "run_1",
+        "taskId": null,
+        "state": "draft",
+        "primaryAgentId": "agt_2",
+        "reviewerAgentId": "agt_3",
+        "modelPlan": {},
+        "budget": {
+          "maxTokens": 10,
+          "maxCalls": 10,
+          "maxMs": 600000
+        },
+        "plan": {},
+        "checkpoint": {},
+        "createdAt": 1767225600000,
+        "updatedAt": 1767225600000
+      }
+    },
+    {
+      "op": "createAgent",
+      "args": {
+        "id": "agt_2",
+        "runId": "run_1",
+        "role": "parent",
+        "name": "parent",
+        "model": "test-model",
+        "backend": "",
+        "state": "idle",
+        "tokenHash": "<sha256>",
+        "promptCacheKey": "run_1:parent:test-model:",
+        "createdAt": 1767225600000
+      }
+    },
+    {
+      "op": "createAgent",
+      "args": {
+        "id": "agt_3",
+        "runId": "run_1",
+        "role": "reviewer",
+        "name": "reviewer",
+        "model": "test-model",
+        "backend": "",
+        "state": "idle",
+        "tokenHash": "<sha256>",
+        "promptCacheKey": "run_1:reviewer:test-model:",
+        "createdAt": 1767225600000
+      }
+    },
+    {
+      "op": "createAgent",
+      "args": {
+        "id": "agt_4",
+        "runId": "run_1",
+        "role": "worker",
+        "name": "worker-a",
+        "model": "test-model",
+        "backend": "",
+        "state": "idle",
+        "tokenHash": "<sha256>",
+        "promptCacheKey": "run_1:worker-a:test-model:",
+        "createdAt": 1767225600000
+      }
+    },
+    {
+      "op": "createAgent",
+      "args": {
+        "id": "agt_5",
+        "runId": "run_1",
+        "role": "worker",
+        "name": "worker-b",
+        "model": "test-model",
+        "backend": "",
+        "state": "idle",
+        "tokenHash": "<sha256>",
+        "promptCacheKey": "run_1:worker-b:test-model:",
+        "createdAt": 1767225600000
+      }
+    },
+    {
+      "op": "appendAgentEvent",
+      "args": {
+        "runId": "run_1",
+        "agentId": "agt_2",
+        "type": "run_created",
+        "data": {
+          "taskId": null,
+          "agents": [
+            {
+              "id": "agt_2",
+              "role": "parent",
+              "name": "parent"
+            },
+            {
+              "id": "agt_3",
+              "role": "reviewer",
+              "name": "reviewer"
+            },
+            {
+              "id": "agt_4",
+              "role": "worker",
+              "name": "worker-a"
+            },
+            {
+              "id": "agt_5",
+              "role": "worker",
+              "name": "worker-b"
+            }
+          ]
+        },
+        "createdAt": 1767225600000
+      }
+    },
+    {
+      "op": "setAgentRunState",
+      "args": {
+        "id": "run_1",
+        "state": "planning",
+        "startedAt": 1767225600000,
+        "updatedAt": 1767225600000
+      }
+    },
+    {
+      "op": "appendAgentEvent",
+      "args": {
+        "runId": "run_1",
+        "agentId": "agt_2",
+        "type": "run_started",
+        "data": {
+          "state": "planning"
+        },
+        "createdAt": 1767225600000
+      }
+    },
+    {
+      "op": "addAgentRunUsage",
+      "args": {
+        "runId": "run_1",
+        "agentId": "agt_4",
+        "model": "test-model",
+        "provider": "",
+        "calls": 1,
+        "promptTokens": 3,
+        "completionTokens": 2,
+        "totalTokens": 5,
+        "durationMs": 15,
+        "createdAt": 1767225600000
+      }
+    },
+    {
+      "op": "appendAgentEvent",
+      "args": {
+        "runId": "run_1",
+        "agentId": "agt_4",
+        "type": "usage_recorded",
+        "data": {
+          "model": "test-model",
+          "calls": 1,
+          "totalTokens": 5,
+          "durationMs": 15
+        },
+        "createdAt": 1767225600000
+      }
+    },
+    {
+      "op": "addAgentRunUsage",
+      "args": {
+        "runId": "run_1",
+        "agentId": "agt_4",
+        "model": "test-model",
+        "provider": "",
+        "calls": 1,
+        "promptTokens": 5,
+        "completionTokens": 2,
+        "totalTokens": 7,
+        "durationMs": 20,
+        "createdAt": 1767225600000
+      }
+    },
+    {
+      "op": "appendAgentEvent",
+      "args": {
+        "runId": "run_1",
+        "agentId": "agt_4",
+        "type": "usage_recorded",
+        "data": {
+          "model": "test-model",
+          "calls": 1,
+          "totalTokens": 7,
+          "durationMs": 20
+        },
+        "createdAt": 1767225600000
+      }
+    }
+  ],
+  "final": {
+    "runs": [
+      {
+        "id": "run_1",
+        "state": "planning",
+        "primaryAgentId": "agt_2",
+        "reviewerAgentId": "agt_3",
+        "modelPlan": {},
+        "budget": {
+          "maxTokens": 10,
+          "maxCalls": 10,
+          "maxMs": 600000
+        },
+        "plan": {},
+        "checkpoint": {},
+        "createdAt": 1767225600000,
+        "updatedAt": 1767225600000,
+        "startedAt": 1767225600000
+      }
+    ],
+    "agents": [
+      {
+        "id": "agt_2",
+        "runId": "run_1",
+        "role": "parent",
+        "name": "parent",
+        "model": "test-model",
+        "backend": "",
+        "state": "idle",
+        "promptCacheKey": "run_1:parent:test-model:",
+        "createdAt": 1767225600000
+      },
+      {
+        "id": "agt_3",
+        "runId": "run_1",
+        "role": "reviewer",
+        "name": "reviewer",
+        "model": "test-model",
+        "backend": "",
+        "state": "idle",
+        "promptCacheKey": "run_1:reviewer:test-model:",
+        "createdAt": 1767225600000
+      },
+      {
+        "id": "agt_4",
+        "runId": "run_1",
+        "role": "worker",
+        "name": "worker-a",
+        "model": "test-model",
+        "backend": "",
+        "state": "idle",
+        "promptCacheKey": "run_1:worker-a:test-model:",
+        "createdAt": 1767225600000
+      },
+      {
+        "id": "agt_5",
+        "runId": "run_1",
+        "role": "worker",
+        "name": "worker-b",
+        "model": "test-model",
+        "backend": "",
+        "state": "idle",
+        "promptCacheKey": "run_1:worker-b:test-model:",
+        "createdAt": 1767225600000
+      }
+    ],
+    "messages": [],
+    "events": [
+      {
+        "id": 1,
+        "runId": "run_1",
+        "agentId": "agt_2",
+        "type": "run_created",
+        "data": {
+          "taskId": null,
+          "agents": [
+            {
+              "id": "agt_2",
+              "role": "parent",
+              "name": "parent"
+            },
+            {
+              "id": "agt_3",
+              "role": "reviewer",
+              "name": "reviewer"
+            },
+            {
+              "id": "agt_4",
+              "role": "worker",
+              "name": "worker-a"
+            },
+            {
+              "id": "agt_5",
+              "role": "worker",
+              "name": "worker-b"
+            }
+          ]
+        },
+        "createdAt": 1767225600000
+      },
+      {
+        "id": 2,
+        "runId": "run_1",
+        "agentId": "agt_2",
+        "type": "run_started",
+        "data": {
+          "state": "planning"
+        },
+        "createdAt": 1767225600000
+      },
+      {
+        "id": 3,
+        "runId": "run_1",
+        "agentId": "agt_4",
+        "type": "usage_recorded",
+        "data": {
+          "model": "test-model",
+          "calls": 1,
+          "totalTokens": 5,
+          "durationMs": 15
+        },
+        "createdAt": 1767225600000
+      },
+      {
+        "id": 4,
+        "runId": "run_1",
+        "agentId": "agt_4",
+        "type": "usage_recorded",
+        "data": {
+          "model": "test-model",
+          "calls": 1,
+          "totalTokens": 7,
+          "durationMs": 20
+        },
+        "createdAt": 1767225600000
+      }
+    ],
+    "usage": {
+      "run_1": {
+        "entries": 2,
+        "calls": 2,
+        "promptTokens": 8,
+        "completionTokens": 4,
+        "totalTokens": 12,
+        "durationMs": 35,
+        "byModel": [
+          {
+            "model": "test-model",
+            "provider": "",
+            "calls": 2,
+            "promptTokens": 8,
+            "completionTokens": 4,
+            "totalTokens": 12,
+            "durationMs": 35
+          }
+        ]
+      }
+    }
+  }
+}
