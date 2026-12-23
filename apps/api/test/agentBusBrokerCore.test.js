@@ -4,6 +4,8 @@ import {
   authorizeActor,
   authorizeRunActor,
   canMessageAgent,
+  evaluateDispatchGate,
+  needsQuotaCheck,
   resolveRecipientTarget,
   tokenEligible
 } from '../src/agentBusBrokerCore.js'
@@ -108,5 +110,96 @@ test('canMessageAgent allows the star edges and guards the primary parent', () =
   assert.equal(
     canMessageAgent({ kind: 'progress', sender: worker, recipient: parent, parentAgentId: parent.id }).ok,
     true
+  )
+})
+
+const budgetState = {
+  budget: { maxTokens: 100, maxCalls: 5, maxMs: 1000 },
+  usage: { calls: 1, promptTokens: 10, completionTokens: 5, totalTokens: 15, durationMs: 20 },
+  elapsedMs: 100,
+  remaining: { tokens: 85, calls: 4, ms: 900 },
+  exhausted: false
+}
+const exhaustedState = {
+  ...budgetState,
+  remaining: { tokens: 0, calls: 4, ms: 900 },
+  exhausted: true
+}
+const model = { id: 'test-model', label: 'Test Model', provider: 'provider-a' }
+const deniedQuota = { ok: false, retryAfter: 30, budget: { remaining: 0 } }
+
+test('needsQuotaCheck mirrors the gate order before the modelBudget port call', () => {
+  assert.equal(needsQuotaCheck({ budgetState, model }), true)
+  assert.equal(needsQuotaCheck({ budgetState: exhaustedState, model }), false)
+  assert.equal(needsQuotaCheck({ budgetState, model: null }), false)
+  assert.equal(needsQuotaCheck({ budgetState, model, preReserved: true }), false)
+  assert.equal(needsQuotaCheck({ budgetState, model, hasBudgetCheck: false }), false)
+})
+
+test('evaluateDispatchGate lets the run budget win over every later gate', () => {
+  const decision = evaluateDispatchGate({
+    budgetState: exhaustedState,
+    model,
+    quota: deniedQuota,
+    providerAssignments: 9,
+    providerLimit: 1
+  })
+  assert.equal(decision.allowed, false)
+  assert.equal(decision.reason, 'run-budget-exhausted')
+  assert.deepEqual(decision.budget, {
+    exhausted: true,
+    budget: exhaustedState.budget,
+    usage: exhaustedState.usage,
+    remaining: exhaustedState.remaining
+  })
+})
+
+test('evaluateDispatchGate allows when the recipient has no model', () => {
+  assert.deepEqual(
+    evaluateDispatchGate({ budgetState, model: null, providerAssignments: 5, providerLimit: 1 }),
+    { allowed: true }
+  )
+})
+
+test('evaluateDispatchGate blocks on quota before concurrency', () => {
+  const decision = evaluateDispatchGate({
+    budgetState,
+    model,
+    quota: deniedQuota,
+    providerAssignments: 1,
+    providerLimit: 1
+  })
+  assert.equal(decision.reason, 'provider-quota-exhausted')
+  assert.equal(decision.model, model)
+  assert.equal(decision.quota, deniedQuota)
+})
+
+test('evaluateDispatchGate skips quota when the slot is pre-reserved', () => {
+  const decision = evaluateDispatchGate({
+    budgetState,
+    model,
+    quota: deniedQuota,
+    preReserved: true,
+    providerAssignments: 0,
+    providerLimit: 1
+  })
+  assert.deepEqual(decision, { allowed: true })
+})
+
+test('evaluateDispatchGate enforces the per-provider parallel limit', () => {
+  const decision = evaluateDispatchGate({
+    budgetState,
+    model,
+    quota: { ok: true },
+    providerAssignments: 2,
+    providerLimit: 2
+  })
+  assert.equal(decision.reason, 'provider-parallel-limit')
+  assert.equal(decision.provider, 'provider-a')
+  assert.equal(decision.activeAssignments, 2)
+  assert.equal(decision.parallelLimit, 2)
+  assert.deepEqual(
+    evaluateDispatchGate({ budgetState, model, quota: { ok: true }, providerAssignments: 1, providerLimit: 2 }),
+    { allowed: true }
   )
 })

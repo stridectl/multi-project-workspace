@@ -27,6 +27,8 @@ import {
   authorizeActor,
   authorizeRunActor,
   canMessageAgent,
+  evaluateDispatchGate,
+  needsQuotaCheck,
   resolveRecipientTarget,
   tokenEligible
 } from './agentBusBrokerCore.js'
@@ -175,51 +177,53 @@ export function createAgentBus({
    */
   function dispatchGate(run, recipient, { preReserved = false } = {}) {
     const budgetState = runBudgetState(run)
-    if (budgetState.exhausted) {
+    const model = modelForAgent(recipient)
+    const quota = needsQuotaCheck({
+      budgetState,
+      model,
+      preReserved,
+      hasBudgetCheck: Boolean(modelBudget && typeof modelBudget.check === 'function')
+    })
+      ? modelBudget.check(model.baseId ?? model.id, quotaScopeForModel(model))
+      : null
+    const provider = model ? modelProviderKey(model) : ''
+    const decision = evaluateDispatchGate({
+      budgetState,
+      model,
+      quota,
+      providerAssignments: provider ? activeAssignmentsForProvider(run.id, provider) : 0,
+      providerLimit: maxParallelPerProvider,
+      preReserved
+    })
+    if (decision.allowed) return null
+    if (decision.reason === 'run-budget-exhausted') {
       return errorResult(
         429,
         'The run budget is exhausted; no further work can be assigned.',
-        {
-          exhausted: budgetState.exhausted,
-          budget: budgetState.budget,
-          usage: budgetState.usage,
-          remaining: budgetState.remaining
-        }
+        decision.budget
       )
     }
-
-    const model = modelForAgent(recipient)
-    if (!model) return null
-
-    if (!preReserved && modelBudget && typeof modelBudget.check === 'function') {
-      const quota = modelBudget.check(model.baseId ?? model.id, quotaScopeForModel(model))
-      if (quota && quota.ok === false) {
-        return errorResult(
-          429,
-          `${model.label} has no provider quota headroom for a new assignment.`,
-          {
-            provider: model.provider,
-            ...(quota.retryAfter !== undefined ? { retryAfter: quota.retryAfter } : {}),
-            ...(quota.budget ? { budget: quota.budget } : {})
-          }
-        )
-      }
-    }
-
-    const provider = modelProviderKey(model)
-    const active = activeAssignmentsForProvider(run.id, provider)
-    if (active >= maxParallelPerProvider) {
+    if (decision.reason === 'provider-quota-exhausted') {
+      const { model: denied, quota: snapshot } = decision
       return errorResult(
         429,
-        `Provider ${model.provider} already has ${active} active assignment(s); wait for one to finish before assigning more.`,
+        `${denied.label} has no provider quota headroom for a new assignment.`,
         {
-          provider: model.provider,
-          activeAssignments: active,
-          parallelLimit: maxParallelPerProvider
+          provider: denied.provider,
+          ...(snapshot.retryAfter !== undefined ? { retryAfter: snapshot.retryAfter } : {}),
+          ...(snapshot.budget ? { budget: snapshot.budget } : {})
         }
       )
     }
-    return null
+    return errorResult(
+      429,
+      `Provider ${decision.provider} already has ${decision.activeAssignments} active assignment(s); wait for one to finish before assigning more.`,
+      {
+        provider: decision.provider,
+        activeAssignments: decision.activeAssignments,
+        parallelLimit: decision.parallelLimit
+      }
+    )
   }
 
   function createRun(body = {}) {

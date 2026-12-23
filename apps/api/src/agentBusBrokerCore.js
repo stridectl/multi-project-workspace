@@ -1,6 +1,6 @@
-// Objective: Pure agent-bus broker algebra - actor authority, recipient targeting and message-edge decisions.
-// Requirements: Zero host I/O. Store read results, runs and agents are plain values; the adapter owns every lookup and error envelope.
-// Decisions: An explicit agent id wins over a bearer token; a token is only eligible at 20+ characters; an actor never exposes its token hash; the star topology has exactly one parent per run, so role edges already imply the primary-parent target.
+// Objective: Pure agent-bus broker algebra - actor authority, recipient targeting, message-edge and dispatch-gate decisions.
+// Requirements: Zero host I/O. Store read results, runs, agents and quota snapshots are plain values; the adapter owns every lookup, the modelBudget call and the error envelope.
+// Decisions: An explicit agent id wins over a bearer token; a token is only eligible at 20+ characters; an actor never exposes its token hash; the star topology has exactly one parent per run, so role edges already imply the primary-parent target; the run budget is checked before any quota consultation, and preReserved never consults modelBudget.
 // Relevant Files: apps/api/src/agentBus.js (adapter), apps/api/src/agentBusBrokerCore.js, apps/api/src/agentBusCore.js, apps/api/src/agentProtocol.js
 // Important Context: Extracted from the user file agentBus.js without behavior change (AGENTBUS-BROKER-PORT-001 Tier 1).
 import { allowedAgentEdge } from './agentProtocol.js'
@@ -97,4 +97,69 @@ export function canMessageAgent({ kind, sender, recipient, parentAgentId = null 
 
 function deny(status, message) {
   return { ok: false, status, message }
+}
+
+/**
+ * Decide whether the adapter should consult modelBudget.check for this
+ * assignment. The check is a port call, so its call condition is itself part of
+ * the contract: never for an exhausted run, never without a model, never when
+ * the caller already reserved a slot, and never when no checker is configured.
+ */
+export function needsQuotaCheck({ budgetState, model, preReserved = false, hasBudgetCheck = true } = {}) {
+  if (!hasBudgetCheck) return false
+  if (!model) return false
+  if (preReserved) return false
+  return !budgetState?.exhausted
+}
+
+/**
+ * Decide whether a new assignment may be dispatched, in the broker's order:
+ * run budget, then provider quota, then per-provider concurrency.
+ *
+ * The adapter passes the read results it already gathered as values:
+ * `budgetState` is runBudgetState(run), `model` is the resolved recipient
+ * model, `quota` is the modelBudget.check result when needsQuotaCheck allowed
+ * the call, `providerAssignments` is the active assignment count for the
+ * provider and `providerLimit` is the configured parallelism.
+ *
+ * Returns `{ allowed: true }` or `{ allowed: false, reason, ...data }` with a
+ * reason of `run-budget-exhausted`, `provider-quota-exhausted` or
+ * `provider-parallel-limit`. The adapter maps reasons to the unchanged error
+ * envelopes.
+ */
+export function evaluateDispatchGate({
+  budgetState,
+  model = null,
+  quota = null,
+  providerAssignments = 0,
+  providerLimit = 1,
+  preReserved = false
+} = {}) {
+  if (budgetState?.exhausted) {
+    return {
+      allowed: false,
+      reason: 'run-budget-exhausted',
+      budget: {
+        exhausted: budgetState.exhausted,
+        budget: budgetState.budget,
+        usage: budgetState.usage,
+        remaining: budgetState.remaining
+      }
+    }
+  }
+  // Without a resolvable model the recipient has no provider to gate.
+  if (!model) return { allowed: true }
+  if (!preReserved && quota && quota.ok === false) {
+    return { allowed: false, reason: 'provider-quota-exhausted', model, quota }
+  }
+  if (providerAssignments >= providerLimit) {
+    return {
+      allowed: false,
+      reason: 'provider-parallel-limit',
+      provider: model.provider,
+      activeAssignments: providerAssignments,
+      parallelLimit: providerLimit
+    }
+  }
+  return { allowed: true }
 }
