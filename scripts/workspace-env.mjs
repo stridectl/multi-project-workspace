@@ -11,6 +11,16 @@ const EXAMPLE_PROFILES_PATH = path.join(ROOT_DIR, 'config', 'workspace-profiles.
 const LOCAL_PROFILES_PATH = path.join(ROOT_DIR, 'config', 'workspace-profiles.local.json')
 const STATE_PATH = path.join(ROOT_DIR, '.workspace-env.json')
 const ENV_FILE = path.join(ROOT_DIR, '.env')
+import {
+  formatEnvStatus,
+  isPythonVersionCompatible,
+  isSecretKey,
+} from './workspace-env-core.mjs'
+
+export {
+  formatEnvStatus,
+  isPythonVersionCompatible,
+} from './workspace-env-core.mjs'
 
 function readJsonSafe(filePath, fallback = null) {
   try {
@@ -108,14 +118,6 @@ export function getAgyPluginState({ offline = false } = {}) {
     .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
     .map((e) => ({ name: e.name, enabled: true, version: null }))
   return { source: 'filesystem-fallback', plugins }
-}
-
-export function isPythonVersionCompatible(versionText) {
-  const match = String(versionText || '').match(/Python\s+(\d+)\.(\d+)(?:\.(\d+))?/i)
-  if (!match) return false
-  const major = Number(match[1])
-  const minor = Number(match[2])
-  return major > 3 || (major === 3 && minor >= 12)
 }
 
 export function getPythonVenvState(_profile, { rootDir = ROOT_DIR, probePython, offline = false } = {}) {
@@ -270,28 +272,6 @@ export function applyProfile(profileName, { dryRun = false } = {}) {
     actions,
     snapshot: getEnvSnapshot(profileName),
   }
-}
-
-export function formatEnvStatus(snapshot) {
-  const lines = []
-  lines.push(`Active profile: ${snapshot.activeProfile}${snapshot.description ? ` — ${snapshot.description}` : ''}`)
-  const enabledPlugins = snapshot.agy.plugins.filter((p) => p.enabled).map((p) => p.name)
-  lines.push(`AGY plugins (${snapshot.agy.pluginSource}): ${enabledPlugins.length ? enabledPlugins.join(', ') : 'none'}`)
-  lines.push(`AGY pools: ${snapshot.agy.preferredPools.join(', ')} | [CONSERVE]: ${snapshot.agy.conserveModels.join(', ')}`)
-  lines.push(`Python satellite venv: ${snapshot.python.exists ? `${snapshot.python.version || 'found'} (${snapshot.python.path})` : `missing (${snapshot.python.path})`}`)
-  lines.push(`Readiness: execution=${snapshot.executionReady ? 'ready' : 'blocked'}, tooling=${snapshot.toolingReady ? 'ready' : 'incomplete'}`)
-  lines.push(`Local inference: ${snapshot.localInference.status}`)
-  if (snapshot.env.required.length > 0) {
-    lines.push(`Required env: ${snapshot.env.required.map((e) => `${e.key}=${e.present ? 'set' : 'MISSING'}`).join(', ')}`)
-  }
-  if (snapshot.issues.length > 0) {
-    lines.push(`Issues: ${snapshot.issues.join('; ')}`)
-  }
-  return lines.join('\n')
-}
-
-function isSecretKey(key) {
-  return /(KEY|TOKEN|SECRET|PASSWORD)/.test(key)
 }
 
 function setEnvValues(assignments) {
