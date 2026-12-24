@@ -115,13 +115,17 @@ can be reverted without touching another.
 - Async paths and `appendEvent` ordering are observable in the persisted
   traces; Tier-0 goldens must include them.
 
-## 8. Open decisions
+## 8. Decisions (resolved)
 
-1. **Store fake vs real SQLite in Tier 0:** a fake store is hermetic and
-   reviewable (recommended); the real database path is already covered by the
-   existing suite.
-2. **Tier granularity:** five tiers as above or collapse 3-4? Recommended:
-   keep separate - lifecycle and inbox rules are where subtle drift hides.
-3. **Message-outcome shape:** return a decision object versus throwing typed
-   errors - the adapter today throws; the core should return a decision and let
-   the adapter throw, preserving messages exactly.
+Resolved before Tier 1 by the recommended defaults (recorded in the status block
+above):
+
+1. **Store fake vs real SQLite in Tier 0 (resolved: fake store):** a fake
+   in-memory store is hermetic and reviewable; the real database path is already
+   covered by the existing suite.
+2. **Tier granularity (resolved: five independent tiers):** keep Tier 0-4
+   separate as above - lifecycle and inbox rules are where subtle drift hides,
+   and independent commits let one tier revert without touching another.
+3. **Message-outcome shape (resolved: decision objects, adapter throws):** the
+   core returns decision objects; the adapter throws/preserves the existing
+   error messages and envelopes exactly.
