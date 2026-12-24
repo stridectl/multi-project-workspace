@@ -1,6 +1,10 @@
 # AGENTBUS-BROKER-PORT-001
 
-**Status:** COMPLETE - Tiers 0-4 landed and merged locally (ff-only) under the recommended defaults\n  (fake store, five independent tiers, decision objects with adapter-thrown errors). Tier 0 `ff92689`,\n  Tier 1 `fb0e6d2`, Tier 2 `cbb7937`, Tier 3 `80131e4`, Tier 4 `355ae86`. Re-verified at Tier 4:\n  parity/broker-core/agentBus 49/49, full apps/api 1460 tests / 1459 pass / 0 fail,\n  `./workspace self-check` exit 0.
+**Status:** COMPLETE - Tiers 0-4 landed and merged locally (ff-only) under the recommended defaults
+  (fake store, five independent tiers, decision objects with adapter-thrown errors). Tier 0 `ff92689`,
+  Tier 1 `fb0e6d2`, Tier 2 `cbb7937`, Tier 3 `80131e4`, Tier 4 `355ae86`. Re-verified at Tier 4:
+  parity/broker-core/agentBus 49/49, full apps/api 1460 tests / 1459 pass / 0 fail,
+  `./workspace self-check` exit 0.
 **Track:** pure-core extraction program (`swarm-core/docs/REMAINING-WORK.md`)
 **Repository:** `multi-project-workspace` only
 **Baseline:** `master` after MPW-AI-DOCTOR-CORE-001 (`c7bce6a`)
