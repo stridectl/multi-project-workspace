@@ -16,6 +16,7 @@
  * No network, no Git calls, no writes: the gate is a pure filesystem check.
  */
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -126,4 +127,31 @@ export function checkExecutionCwdGate({
     }
   }
   return { ok: true, reason: null, expectedRoot, actualCwd }
+}
+
+
+/**
+ * Verify that an execution cwd is a linked Git worktree belonging to the
+ * task's pinned primary repository. The cwd must equal the worktree root.
+ */
+export function checkExecutionWorktreeGate({ repository, worktree, cwd = process.cwd(), reposRoot = null, home = null, selfRoot = MODULE_REPOSITORY_ROOT, fsImpl = defaultFs } = {}) {
+  const expectedRoot = resolveRepositoryRoot({ repository, cwd, reposRoot, home, selfRoot, fsImpl })
+  if (!expectedRoot) return { ok: false, reason: 'repository_root_unresolved', expectedRoot: null, actualCwd: null }
+  const actualCwd = canonicalDirectory(resolve(cwd), fsImpl)
+  const actualWorktree = canonicalDirectory(resolve(worktree || ''), fsImpl)
+  if (!actualWorktree) return { ok: false, reason: 'execution_worktree_unresolved', expectedRoot, actualCwd }
+  if (!actualCwd || actualCwd !== actualWorktree) return { ok: false, reason: 'execution_cwd_worktree_mismatch', expectedRoot, actualCwd, actualWorktree }
+  const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: actualWorktree, encoding: 'utf8' })
+  if (top.status !== 0 || canonicalDirectory(String(top.stdout || '').trim(), fsImpl) !== actualWorktree) {
+    return { ok: false, reason: 'execution_worktree_git_root_invalid', expectedRoot, actualCwd, actualWorktree }
+  }
+  const common = spawnSync('git', ['rev-parse', '--git-common-dir'], { cwd: actualWorktree, encoding: 'utf8' })
+  if (common.status !== 0) return { ok: false, reason: 'execution_worktree_common_dir_unresolved', expectedRoot, actualCwd, actualWorktree }
+  const commonPath = resolve(actualWorktree, String(common.stdout || '').trim())
+  const expectedCommon = canonicalDirectory(join(expectedRoot, '.git'), fsImpl)
+  const actualCommon = canonicalDirectory(commonPath, fsImpl)
+  if (!expectedCommon || actualCommon !== expectedCommon) {
+    return { ok: false, reason: 'execution_worktree_repository_mismatch', expectedRoot, actualCwd, actualWorktree, actualCommon }
+  }
+  return { ok: true, reason: null, expectedRoot, actualCwd, actualWorktree, actualCommon }
 }

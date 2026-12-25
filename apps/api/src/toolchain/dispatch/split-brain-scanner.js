@@ -12,7 +12,7 @@ import { protectedWriteFile } from './mutation-guard.js'
 import { statePaths } from '../../../../../scripts/swarm-state-paths.mjs'
 
 export const WORKSPACE_INDEX_SCHEMA = 'workspace-index/v1'
-export const SKIP_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', '__pycache__', '.venv', 'venv', '.next', '.cache'])
+export const SKIP_DIRS = new Set(['.git', '.backups', '.worktrees', 'node_modules', 'dist', 'build', '__pycache__', '.venv', 'venv', '.next', '.cache'])
 
 function sha256File(filePath) {
   return createHash('sha256').update(readFileSync(filePath)).digest('hex')
@@ -56,7 +56,9 @@ export function scanWorkspaceProgressive({
 
   function walk(dir, depth) {
     if (depth > maxDepth) return
-    for (const name of readdirSync(dir)) {
+    let names
+    try { names = readdirSync(dir) } catch { return } // unreadable subtree is excluded, not fatal to workspace discovery
+    for (const name of names) {
       if (SKIP_DIRS.has(name)) continue
       const abs = join(dir, name)
       let st
@@ -64,16 +66,20 @@ export function scanWorkspaceProgressive({
       if (st.isDirectory()) {
         walk(abs, depth + 1)
       } else if (st.isFile()) {
-        scanned += 1
         const rel = relative(rootDir, abs)
         const prev = priorFiles[rel]
         const mtimeMs = Math.round(st.mtimeMs)
         if (prev && prev.mtimeMs === mtimeMs && prev.size === st.size && prev.sha256) {
           nextFiles[rel] = prev
+          scanned += 1
           cacheHits += 1
         } else {
-          nextFiles[rel] = { mtimeMs, size: st.size, sha256: sha256File(abs) }
-          hashed += 1
+          try {
+            const sha256 = sha256File(abs)
+            nextFiles[rel] = { mtimeMs, size: st.size, sha256 }
+            scanned += 1
+            hashed += 1
+          } catch { /* unreadable file is skipped; never abort the whole root scan */ }
         }
       }
     }

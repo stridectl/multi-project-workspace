@@ -454,6 +454,8 @@ export function buildTaskCapsule(taskId, {
     `Task Identity: ${taskId} (job=${jobType}${task?.state ? `, state=${task.state}` : ''})`,
     `Objective: ${objective}`
   ]
+  if (task?.summary) lines.push('Task Summary: ' + String(task.summary).trim())
+  if (task?.intent?.objective) lines.push('Task Intent: ' + String(task.intent.objective).trim())
 
   if (task?.cirProjection != null) {
     const projection = projectTranslationForRole(task.cirProjection.role, task.cirProjection)
@@ -527,6 +529,11 @@ export function formatBuildPrompt(taskId, taskScope, capsuleOpts = {}) {
     '',
     capsule,
     '',
+    'WORKTREE-ONLY MUTATION BOUNDARY: all file edits and tests must remain inside the assigned task worktree and its task branch.',
+    'Do not modify the primary checkout, home-directory state, live registries, SQLite boards, queue state, credentials, provider configuration, or any path outside the assigned worktree.',
+    'Do not run live migrations, production operations, deployment, gate changes, package publication, remote pushes, or merges. Those are integration/side-effect operations and remain separately gated.',
+    'Local commits are permitted only on the assigned task branch. Never merge or push.',
+    ...(taskId === 'board-477' ? ['For board-477, implement and test migration code only. Do NOT apply the migration to any live registry or state file; live application is a separate governed operation.'] : []),
     `Task scope: ${scope}`
   ].join('\n')
 }

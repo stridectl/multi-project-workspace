@@ -20,6 +20,7 @@ import {
   sha256Buffer
 } from '../../scripts/swarm-state-dual-resolver.mjs'
 import { resolveStateContext } from '../../scripts/swarm-state-context.mjs'
+import { authorizationInputs, StateContextContractError, validateStateContextEnvelope } from '../helpers/state-context-contract-validator.mjs'
 
 const SCRIPT = resolve(fileURLToPath(new URL('../../scripts/swarm-state-context.mjs', import.meta.url)))
 const GOLDEN = JSON.parse(readFileSync(new URL('../fixtures/swarm-state-context/golden.json', import.meta.url), 'utf8'))
@@ -146,6 +147,7 @@ function writeV2(fx, parentManifestDigest, { parentOperationId = V1_ID } = {}) {
 
 function projection(context) {
   return {
+    schemaVersion: context.schemaVersion,
     layout: context.layout,
     generation: context.generation,
     source: context.source,
@@ -617,4 +619,179 @@ test('verify=none leaves marker authority as candidate and does not infer a brok
     assert.ok(context.diagnostics.some((item) => item.code === 'state_authority_verification_required'))
     assert.equal(context.diagnostics.some((item) => item.code === 'state_authority_ambiguous'), false)
   } finally { fx.cleanup() }
+})
+
+function verifiedPayload(fx) {
+  const parent = writeV1(fx)
+  writeV2(fx, parent.manifestDigest)
+  return JSON.parse(JSON.stringify(resolveStateContext({
+    env: envFor(fx),
+    operation: 'read-sensitive',
+    verify: 'authorize'
+  })))
+}
+
+test('schemaVersion: JSON envelope exposes exactly 14 fields', () => {
+  const fx = fixture()
+  try {
+    const context = resolveStateContext({ env: envFor(fx) })
+    assert.equal(context.schemaVersion, 1)
+    assert.equal(Object.keys(context).length, 14)
+  } finally { fx.cleanup() }
+})
+
+test('schemaVersion: --print returns the field', () => {
+  const fx = fixture()
+  try {
+    const res = runCli(['--print', 'schemaVersion'], envFor(fx))
+    assert.equal(res.status, 0, res.stderr)
+    assert.equal(res.stdout, '1\n')
+  } finally { fx.cleanup() }
+})
+
+test('schemaVersion: --null includes the field', () => {
+  const fx = fixture()
+  try {
+    const res = runCli(['--null'], envFor(fx))
+    assert.equal(res.status, 0, res.stderr)
+    assert.ok(res.stdout.split('\0').includes('schemaVersion=1'))
+  } finally { fx.cleanup() }
+})
+
+test('schemaVersion: --shell keeps the allowlist unchanged', () => {
+  const fx = fixture()
+  try {
+    const res = runCli(['--shell'], envFor(fx))
+    assert.equal(res.status, 0, res.stderr)
+    const lines = res.stdout.trim().split('\n')
+    assert.equal(lines.length, 10)
+    assert.equal(lines[0], "SWARM_CTX_SCHEMA='1'")
+  } finally { fx.cleanup() }
+})
+
+test('schemaVersion: a thrown resolver error keeps stdout empty and exits 78', () => {
+  const fx = fixture()
+  try {
+    const res = runCli(['--operation', 'bogus'], envFor(fx))
+    assert.equal(res.status, 78)
+    assert.equal(res.stdout, '')
+    assert.match(res.stderr, /state_operation_invalid/)
+  } finally { fx.cleanup() }
+})
+
+test('schemaVersion: a blocked read still prints the context in JSON mode', () => {
+  const fx = fixture()
+  try {
+    const res = runCli(['--json', '--operation', 'read-state'], envFor(fx))
+    assert.equal(res.status, 78)
+    const payload = JSON.parse(res.stdout)
+    assert.equal(payload.canProceed, false)
+    assert.equal(payload.schemaVersion, 1)
+  } finally { fx.cleanup() }
+})
+
+test('schemaVersion: a blocked read prints output for --print and --null', () => {
+  const fx = fixture()
+  try {
+    const printed = runCli(['--print', 'root', '--operation', 'read-state'], envFor(fx))
+    assert.equal(printed.status, 78)
+    assert.ok(printed.stdout.trim())
+    const nulled = runCli(['--null', '--operation', 'read-state'], envFor(fx))
+    assert.equal(nulled.status, 78)
+    assert.ok(nulled.stdout.length > 0)
+  } finally { fx.cleanup() }
+})
+
+test('schemaVersion: a blocked read in shell mode prints nothing', () => {
+  const fx = fixture()
+  try {
+    const res = runCli(['--shell', '--operation', 'read-state'], envFor(fx))
+    assert.equal(res.status, 78)
+    assert.equal(res.stdout, '')
+    assert.match(res.stderr, /state_context_not_authorized/)
+  } finally { fx.cleanup() }
+})
+
+test('contract validator: accepts a verified v2 envelope', () => {
+  const fx = fixture()
+  try {
+    const result = validateStateContextEnvelope(verifiedPayload(fx))
+    assert.equal(result.ok, true, result.errors.join(','))
+  } finally { fx.cleanup() }
+})
+
+test('contract validator: accepts null and valid UUID operation IDs', () => {
+  const fx = fixture()
+  try {
+    const payload = verifiedPayload(fx)
+    assert.match(payload.authority.operationId, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i)
+    assert.equal(validateStateContextEnvelope(payload).ok, true)
+    payload.authority.operationId = null
+    assert.equal(validateStateContextEnvelope(payload).ok, true)
+  } finally { fx.cleanup() }
+})
+
+test('contract validator: rejects invalid envelopes', () => {
+  const fx = fixture()
+  try {
+    const mutations = {
+      missingSchemaVersion: (p) => { delete p.schemaVersion },
+      badAuthority: (p) => { p.authority.state = 'trusted' },
+      badLayout: (p) => { p.layout = 'shadow' },
+      badGeneration: (p) => { p.generation = 3 },
+      relativePath: (p) => { p.paths.queueDir = 'relative' },
+      traversalPath: (p) => { p.paths.queueDir = '/state/../etc' },
+      newlinePath: (p) => { p.paths.queueDir = '/state/bad\npath' },
+      badCanProceed: (p) => { p.canProceed = 'true' },
+      badRequiredAction: (p) => { p.requiredAction = 'Verify Authority' },
+      numericRequiredAction: (p) => { p.requiredAction = 5 },
+      nonUuidOperationId: (p) => { p.authority.operationId = 'not-a-uuid' },
+      badClassifications: (p) => { p.paths.pathClassifications = ['x'] },
+      badUnresolved: (p) => { p.paths.unresolvedPathKeys = 'x' },
+      unresolvedNotClassified: (p) => { p.paths.pathClassifications.queueDir = 'shared_root'; p.paths.unresolvedPathKeys = ['queueDir'] },
+      unresolvedMissingFromList: (p) => { p.paths.pathClassifications.queueDir = 'unresolved'; p.paths.unresolvedPathKeys = [] },
+      unresolvedUnknownKey: (p) => { p.paths.unresolvedPathKeys = ['nope'] },
+      unresolvedDuplicate: (p) => { p.paths.pathClassifications.queueDir = 'unresolved'; p.paths.unresolvedPathKeys = ['queueDir', 'queueDir'] }
+    }
+    for (const [name, mutate] of Object.entries(mutations)) {
+      const payload = verifiedPayload(fx)
+      mutate(payload)
+      const result = validateStateContextEnvelope(payload)
+      assert.equal(result.ok, false, name)
+    }
+  } finally { fx.cleanup() }
+})
+
+test('authorizationInputs: projects exactly six N2 inputs', () => {
+  const fx = fixture()
+  try {
+    const payload = verifiedPayload(fx)
+    payload.authorityOverride = 'verified'
+    payload.diagnostics.push({ code: 'extra', severity: 'info' })
+    const inputs = authorizationInputs(payload)
+    assert.deepEqual(Object.keys(inputs).sort(), ['authority', 'canProceed', 'generation', 'layout', 'operation', 'schemaVersion'])
+    assert.equal(Object.hasOwn(inputs, 'authorityOverride'), false)
+  } finally { fx.cleanup() }
+})
+
+test('authorizationInputs: rejects malformed payloads', () => {
+  const fx = fixture()
+  try {
+    const cases = [
+      (p) => { delete p.authority },
+      (p) => { p.authority.state = 7 },
+      (p) => { p.canProceed = 'true' }
+    ]
+    for (const mutate of cases) {
+      const payload = verifiedPayload(fx)
+      mutate(payload)
+      assert.throws(() => authorizationInputs(payload), StateContextContractError)
+    }
+  } finally { fx.cleanup() }
+})
+
+test('contract validator: source stays independent', () => {
+  const source = readFileSync(new URL('../helpers/state-context-contract-validator.mjs', import.meta.url), 'utf8')
+  assert.equal(source.includes('swarm-state-context.mjs'), false)
+  assert.equal(source.includes('swarm_state_context'), false)
 })

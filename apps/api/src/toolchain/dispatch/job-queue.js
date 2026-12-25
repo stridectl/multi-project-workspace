@@ -346,6 +346,8 @@ export function createTask(dir, {
   evidence = null,
   evidenceRefs = [],
   provenance = null,
+  repository = undefined,
+  project = undefined,
   acceptanceCriteria = [],
   constraints = [],
   assumptions = [],
@@ -380,6 +382,8 @@ export function createTask(dir, {
       : {}),
     ...(evidence !== null ? { evidence } : {}),
     ...(provenance && typeof provenance === 'object' ? { provenance } : {}),
+    ...(repository !== undefined ? { repository } : {}),
+    ...(project !== undefined ? { project } : {}),
     ...(Array.isArray(evidenceRefs) && evidenceRefs.length ? { evidenceRefs: [...new Set(evidenceRefs.filter((v) => typeof v === 'string' && v.trim()).map((v) => v.trim()))] } : {}),
     ...(Array.isArray(acceptanceCriteria) && acceptanceCriteria.length ? { acceptanceCriteria } : {}),
     ...(Array.isArray(constraints) && constraints.length ? { constraints } : {}),
@@ -457,7 +461,7 @@ export function classifyTaskLifecycle(task) {
   if (TERMINAL_STATES.has(task.state)) return 'terminal'
   if (hasFailedPrerequisite(task)) return 'zombie_failed_prerequisite'
   const job = nextPendingJob(task)
-  if (REVIEW_STATES.has(task.state) || job?.type === 'review') return 'awaiting_review'
+  if (REVIEW_STATES.has(task.state)) return 'awaiting_review'
   if (!isAutoDispatchEligible(task)) return 'governance_unapproved'
   if (job) return 'actionable'
   return 'stalled'
@@ -582,7 +586,7 @@ export function transitionToReplan(task, { reason = null, source = 'worker_rejec
 }
 
 /** Priority-first, pool-LRU deterministic selection (SP-009). */
-const REVIEW_STATES = new Set(['review_plan', 'awaiting_review'])
+const REVIEW_STATES = new Set()
 
 export function isGovernanceOnlyTask(task) {
   if (!task || typeof task !== 'object') return false
@@ -602,7 +606,7 @@ export function selectNextTask(tasks, { lastUsedByPool = {}, includeReview = fal
     const job = nextPendingJob(t)
     if (!job) return false
     // SWARM-HOL-001: tasks awaiting operator review are non-dispatchable unless a verdict is being applied.
-    if (!includeReview && (REVIEW_STATES.has(t.state) || job.type === 'review')) return false
+    if (!includeReview && REVIEW_STATES.has(t.state)) return false
     return true
   })
   if (!actionable.length) return null

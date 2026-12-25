@@ -26,7 +26,7 @@ import { runDispatch } from '../apps/api/src/toolchain/dispatch/dispatch-executo
 import { resolveGateConfig, evaluateResourceGate } from '../apps/api/src/toolchain/dispatch/resource-gate.js'
 import { gatherTelemetry } from '../apps/api/src/toolchain/dispatch/host-telemetry.js'
 import { parseIsoStrict } from '../apps/api/src/toolchain/dispatch/portability.js'
-import { checkExecutionCwdGate } from '../apps/api/src/toolchain/dispatch/repository-root.js'
+import { checkExecutionCwdGate, checkExecutionWorktreeGate } from '../apps/api/src/toolchain/dispatch/repository-root.js'
 
 const argv = process.argv.slice(2)
 const opts = {}
@@ -255,10 +255,16 @@ async function main() {
     const explicitGate = typeof opts.gate === 'string' ? opts.gate.trim() : null
     const runsBuildGate = !opts['plan-only'] && (!explicitGate || explicitGate === 'build')
     if (runsBuildGate) {
-      const cwdGate = checkExecutionCwdGate({
-        repository: opts.repository,
-        cwd: opts.cwd ? resolve(opts.cwd) : process.cwd()
-      })
+      const cwdGate = opts.worktree
+        ? checkExecutionWorktreeGate({
+            repository: opts.repository,
+            worktree: opts.worktree,
+            cwd: opts.cwd ? resolve(opts.cwd) : process.cwd()
+          })
+        : checkExecutionCwdGate({
+            repository: opts.repository,
+            cwd: opts.cwd ? resolve(opts.cwd) : process.cwd()
+          })
       if (!cwdGate.ok) {
         const payload = {
           schemaVersion: 'swarm-run/v1',

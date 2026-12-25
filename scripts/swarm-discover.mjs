@@ -38,7 +38,7 @@ import {
   scanSplitBrainHazards,
   scanWorkspaceProgressive
 } from '../apps/api/src/toolchain/dispatch/split-brain-scanner.js'
-import { createTask, readQueue, queueStats, resolveQueueTaskPath } from '../apps/api/src/toolchain/dispatch/job-queue.js'
+import { createTask, readQueue, readTask, writeTask, queueStats, resolveQueueTaskPath } from '../apps/api/src/toolchain/dispatch/job-queue.js'
 import { rankTasks, scoreTask } from '../apps/api/src/toolchain/dispatch/task-prioritizer.js'
 import { createWorkItem } from '../apps/api/src/toolchain/dispatch/case-task-lifecycle.js'
 import { readCases, writeCase } from '../apps/api/src/toolchain/dispatch/case-registry.js'
@@ -240,7 +240,6 @@ export function resolveDiscoveryRepos(rootDir, { exec = execFileSync } = {}) {
         const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'repo'
         repos.push({ dir: child, prefix: `${slug}-`, repoName: name })
       }
-      if (repos.length >= 20) break
     }
   } catch { /* unreadable dir falls back to root */ }
   return repos.length ? repos : [{ dir: root, prefix: '', repoName: '' }]
@@ -276,6 +275,7 @@ export function discoverCandidates({
   const injectedIssues = Array.isArray(githubIssues) ? githubIssues : null
 
   for (const { dir: scanDir, prefix, repoName } of targetRepos) {
+    const repoCandidateStart = candidates.length
     const repoTag = repoName ? `[${repoName}] ` : ''
 
     // Compare against HEAD so both staged and unstaged tracked changes are visible.
@@ -360,7 +360,7 @@ export function discoverCandidates({
     // $0 case-sensitivity detector: scans scripts/*.mjs and scripts/*.js for
     // hardcoded 'Code/ENTRY' or 'ENTRY/' occurring before or without a lowercase
     // 'Code/entry' or 'entry/' check, and registers a P2 non-blocker candidate.
-    const entryDir = resolve(repoDir)
+    const entryDir = resolve(scanDir)
     const offendingFiles = []
     const entryExts = ['.mjs', '.js']
     for (const ext of entryExts) {
@@ -478,6 +478,20 @@ export function discoverCandidates({
         })
       }
     }
+
+    // Bind every finding to the repository that produced it. A workspace-wide
+    // discovery must never let the queue runner fall back to a tick-wide default.
+    const repositoryPin = resolve(scanDir)
+    const projectName = repoName || basename(scanDir)
+    for (const candidate of candidates.slice(repoCandidateStart)) {
+      candidate.repository = repositoryPin
+      candidate.project = projectName
+      candidate.provenance = {
+        ...(candidate.provenance && typeof candidate.provenance === 'object' ? candidate.provenance : {}),
+        repository: repositoryPin,
+        project: projectName
+      }
+    }
   }
 
   for (const s of seedTasks) {
@@ -503,6 +517,8 @@ export function discoverCandidates({
       unblocksCount: Number(s.unblocksCount || 0),
       costTier: workItem.costTier,
       summary: workItem.title,
+      repository: s.repository,
+      project: s.project,
       objective: s.objective,
       goal: s.goal,
       reason: s.reason,
@@ -518,10 +534,14 @@ export function discoverCandidates({
     })
   }
 
-  const headSha = safeGit(root, ['rev-parse', '--short', 'HEAD']) || 'no-git'
-  const { repository, worktree } = resolveGitEvidenceIdentity(root)
-  const laneId = process.env.SWARM_LANE_ID || basename(worktree) || 'default'
   return rankTasks(candidates).map((c) => {
+    const evidenceRoot = c.repository || root
+    const headSha = safeGit(evidenceRoot, ['rev-parse', '--short', 'HEAD']) || 'no-git'
+    const identity = resolveGitEvidenceIdentity(evidenceRoot)
+    const repository = c.repository || (safeGit(root, ['rev-parse', '--is-inside-work-tree']) === 'true' ? identity.repository : null)
+    const worktree = c.repository ? evidenceRoot : identity.worktree
+    const project = c.project || (repository ? basename(repository) : null)
+    const laneId = process.env.SWARM_LANE_ID || basename(worktree) || 'default'
     const discoveryKey = c.discoveryKey || c.taskId
     const evidenceFingerprint = computeEvidenceFingerprint({
       source: c.source,
@@ -534,10 +554,11 @@ export function discoverCandidates({
     })
     return {
       ...c,
+      ...(repository ? { repository } : {}),
+      ...(project ? { project } : {}),
       headSha,
       discoveryKey,
       laneId,
-      repository,
       worktree,
       evidenceFingerprint,
       fingerprint: evidenceFingerprint.hash,
@@ -548,6 +569,7 @@ export function discoverCandidates({
         headSha,
         summary: c.summary,
         repository,
+        project,
         worktree,
         laneId,
         capturedAt: new Date().toISOString()
@@ -556,7 +578,8 @@ export function discoverCandidates({
         ...(c.provenance && typeof c.provenance === 'object' ? c.provenance : {}),
         discoveryKey,
         laneId,
-        repository,
+        ...(repository ? { repository } : {}),
+        ...(project ? { project } : {}),
         worktree
       },
       score: scoreTask(c)
@@ -729,6 +752,17 @@ export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, cas
       continue
     }
     if (existingIds.has(String(c.taskId).toLowerCase())) {
+      if (apply && c.repository) {
+        const prior = readTask(queueDir, c.taskId)
+        if (prior && !prior.repository && !prior.provenance?.repository) {
+          writeTask(queueDir, {
+            ...prior,
+            repository: c.repository,
+            ...(c.project ? { project: c.project } : {}),
+            provenance: { ...(prior.provenance || {}), repository: c.repository, ...(c.project ? { project: c.project } : {}) }
+          }, { expectedRevision: prior.queue?.revision ?? null })
+        }
+      }
       skipped.push(c.taskId)
       continue
     }
@@ -741,6 +775,8 @@ export function syncDiscoveredToQueue(queueDir, candidates, { apply = false, cas
         costTier: c.costTier,
         source: c.source,
         summary: c.summary,
+        repository: c.repository,
+        project: c.project,
         options: c.options,
         jobs: c.jobs,
         objective: c.objective,

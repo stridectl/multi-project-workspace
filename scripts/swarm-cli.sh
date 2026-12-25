@@ -189,9 +189,9 @@ Commands:
   case-solve [args...] Auto-resolve open cases (pauses on unrecoverable options)
   schedule [args...]   Project SP-009 priority schedule (--simulate dry-run)
   review [args...]     Deterministic + $0 sibling diff review & test gate
-  queue [args...]      Run 1 bounded queue tick (5h window cap enforced)
+  queue [args...]      Run 1 bounded queue tick (workspace-wide, policy gated)
   run [args...]        Run Plan -> Build -> Review -> Publish cycle
-  overnight [args...]  Unattended overnight supervisor (kill-switch + circuit breaker)
+  overnight [args...]  Workspace-wide unattended supervisor (policy + kill-switch + circuit breaker)
   relay [args...]      Graceful multi-sibling relay (discover|fix, no hard close)
   lessons [args...]    Sync advisory lesson register (protected single-file backup)
   compact [args...]    Compact JSONL session history (protected single-file backup)
@@ -212,6 +212,7 @@ Commands:
   workflow [args]      Reusable workflow registry: list / run declarative workflows
   status               Show registry, queue, cases, and kill-switch status (--json supported)
   env [--json]         Show canonical resolved swarm environment contract
+  state-context [opts] Shared state resolution (--json|--shell|--print FIELD|--null; --operation diagnostic|read-state|read-sensitive|mutate)
   serve [--port 4100]  Start swarm-api HTTP/JSON + SSE server (OpenAPI 3.1)
   tui [--url <url>]    Attach thin terminal dashboard to swarm-api (HTTP+SSE)
   scan-workflows       Zero-token scripted scan of SWARM_WORKSPACE_ROOT for portable workflows
@@ -246,9 +247,14 @@ case "$cmd" in
   case-solve)   exec node "$MPW_DIR/scripts/swarm-case-solve.mjs" "$@" ;;
   schedule)     exec node "$MPW_DIR/scripts/swarm-schedule.mjs" "$@" ;;
   review)       exec node "$MPW_DIR/scripts/swarm-review.mjs" "$@" ;;
-  queue)        exec node "$MPW_DIR/scripts/swarm-queue-run.mjs" "$@" ;;
+  queue)
+    case " $* " in *" --workspace-root "*) ;; *) set -- "$@" --workspace-root "$SWARM_WORKSPACE_ROOT" ;; esac
+    exec node "$MPW_DIR/scripts/swarm-queue-run.mjs" "$@" ;;
   run)       exec node "$MPW_DIR/scripts/swarm-run.mjs" "$@" ;;
-  overnight) exec node "$MPW_DIR/scripts/swarm-overnight.mjs" "$@" ;;
+  overnight)
+    case " $* " in *" --workspace-root "*) ;; *) set -- "$@" --workspace-root "$SWARM_WORKSPACE_ROOT" ;; esac
+    case " $* " in *" --obs-refresh "*|*" --no-obs-refresh "*) ;; *) set -- "$@" --no-obs-refresh ;; esac
+    exec node "$MPW_DIR/scripts/swarm-overnight.mjs" "$@" ;;
   relay)
     # Resolve OpenCode only when the selected relay roster actually contains it.
     # This keeps every other subcommand and non-OpenCode relay free of legacy PATH changes.
@@ -498,6 +504,7 @@ case "$cmd" in
         || echo "pool_status: unavailable (telemetry reader failed)"
     fi
     ;;
+  state-context) exec node "$MPW_DIR/scripts/swarm-state-context.mjs" "$@" ;;
   env)
     node --input-type=module -e '
       import fs from "node:fs";

@@ -162,6 +162,7 @@ function pathValue(object, dotted) {
 
 function flattenContext(context) {
   const values = {
+    schemaVersion: String(context.schemaVersion),
     root: context.root,
     layout: context.layout ?? 'ambiguous',
     generation: context.generation == null ? 'none' : String(context.generation),
@@ -421,6 +422,7 @@ export function resolveStateContext({
   const bothTrees = treePresent(root, 'queue') && treePresent(root, 'active/queue')
   if (!markerPresent && bothTrees) addDiagnostic(diagnostics, 'state_authority_missing')
   const context = {
+    schemaVersion: 1,
     operation,
     root,
     layout: layout || (operation === 'diagnostic' && !systemd ? 'legacy' : null),

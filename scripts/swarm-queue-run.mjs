@@ -15,6 +15,7 @@ import { parseQueueRunArgs } from './swarm-queue-core.mjs'
 
 export { parseQueueRunArgs } from './swarm-queue-core.mjs'
 import { fileURLToPath } from 'node:url'
+import { ensureTaskWorktree } from '../apps/api/src/toolchain/dispatch/task-worktree.js'
 import { statePaths } from './swarm-state-paths.mjs'
 import { spawn } from 'node:child_process'
 import {
@@ -39,6 +40,7 @@ import { entrypointAuthorizationGate } from '../apps/api/src/toolchain/dispatch/
 import { collectSwarmReadiness, classifyReadinessDeferral, normalizeModelIdentity } from './swarm-readiness.mjs'
 import { resolveRepositoryRoot, checkExecutionCwdGate } from '../apps/api/src/toolchain/dispatch/repository-root.js'
 import { drainVerdictInbox } from '../apps/api/src/toolchain/dispatch/verdict-inbox.js'
+import { DEFAULT_WORKSPACE_ROOT, evaluateWorkspaceDispatchPolicy, filterWorkspaceDispatchTasks, loadWorkspaceDispatchPolicy } from '../apps/api/src/toolchain/dispatch/workspace-dispatch-policy.js'
 
 const argv = process.argv.slice(2)
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
@@ -64,7 +66,9 @@ One bounded job per tick; defaults to --dry-run (no job execution).
   --wrapper <file>           swarm-run wrapper (default: scripts/swarm-run.mjs)
   --verdict-file <file>      Verdict artifact for the current tick
   --verdict-inbox <dir>      Verdict inbox directory
-  --repository <dir>         Repository override for build jobs
+  --repository <dir>         Legacy repository override for build jobs
+  --workspace-root <dir>     Enforce workspace-wide repository pin and dispatch policy
+  --dispatch-policy-file <file>  Workspace policy file
   --quota-pool <pool>        Quota pool override
   --calls-in-window <n>      Calls already used in the window (overnight spawn)
   --task-id <id>             Task id override
@@ -90,6 +94,9 @@ const opts = parseQueueRunArgs(argv, {
   strict: isMain,
   onUnknown: (a) => { process.stderr.write(`Unknown option: ${a}\n`); process.exit(2) }
 })
+const dispatchPolicy = opts['workspace-root']
+  ? loadWorkspaceDispatchPolicy({ policyPath: opts['dispatch-policy-file'] || undefined, workspaceRoot: resolve(opts['workspace-root']) })
+  : null
 
 const fail = (msg) => { process.stderr.write(`swarm-queue-run: ${msg}\n`); process.exit(1) }
 
@@ -260,25 +267,24 @@ let activeOrchestratorLeaseRunId = null
 function runJob({ job, task, ctx }) {
   return new Promise((resolvePromise) => {
     if (job.type === 'review') {
-      // Review is executed by the Parent between ticks, not by this runner.
-      const verdict = readVerdictFile(opts['verdict-file'])
-      if (!verdict || !['ACCEPT', 'REJECT'].includes(String(verdict.verdict || '').toUpperCase())) {
-        return resolvePromise({ status: 'pending', reason: 'awaiting_review' })
-      }
-      return resolvePromise({ status: 'done', result: { verdict: String(verdict.verdict).toUpperCase(), reason: verdict.reason ?? null, reviewedAt: verdict.reviewedAt ?? null } })
+      // Review/merge approval is performed at the integration boundary.
+      return resolvePromise({ status: 'skipped', reason: 'review_reserved_for_integration_gate', result: { mergeAllowed: false } })
     }
 
     // Per-task repository wins over the tick-wide --repository: queue tasks target
     // different repos (e.g. multi-project-workspace vs agents), and the repository
     // feeds both the wrapper's idempotency key and the build execution cwd.
-    const repoArg = task.repository || opts.repository || 'multi-project-workspace'
-    const execCwd = resolveRepositoryExecutionCwd(repoArg)
+    const repoArg = task.repository || task.provenance?.repository || task.evidence?.repository || (process.env.SWARM_GLOBAL_DISPATCH === '1' ? null : (opts.repository || 'multi-project-workspace'))
+    if (!repoArg) return resolvePromise({ status: 'blocked', reason: 'repository_pin_required_for_workspace_dispatch' })
+    const execCwd = job.type === 'build' && dispatchPolicy ? (task.worktree || (opts['dry-run'] ? resolveRepositoryExecutionCwd(repoArg) : null)) : resolveRepositoryExecutionCwd(repoArg)
+    if (job.type === 'build' && !execCwd) return resolvePromise({ status: 'blocked', reason: 'task_worktree_required_for_build' })
     const args = [
       wrapper,
       '--session-policy', 'pinned',
       '--work-item', task.taskId,
       '--repository', repoArg,
       ...(execCwd ? ['--cwd', execCwd] : []),
+      ...(job.type === 'build' && dispatchPolicy && task.worktree ? ['--worktree', task.worktree] : []),
       '--state-dir', stateDir,
       '--json'
     ]
@@ -306,11 +312,11 @@ function runJob({ job, task, ctx }) {
       if (ctx.sessionId) args.push('--plan-session', ctx.sessionId)
       if (ctx.provider) args.push('--plan-provider', ctx.provider)
     } else if (job.type === 'build') {
-      const planJob = Array.isArray(task.jobs) ? task.jobs.find((j) => j.type === 'plan' && j.result?.planArtifactPath) : null
+      const planJob = Array.isArray(task.jobs) ? task.jobs.find((j) => j.type === 'plan' && (j.result?.planArtifact?.path || j.result?.planArtifactPath)) : null
       // Single-gate dispatch: without --gate build the wrapper also evaluates the plan
       // gate (missing --plan-* inputs -> blocked) and runs the build CLI as a side
       // effect while the overall wrapper still exits 2 (job_blocked).
-      args.push('--gate', 'build', '--build-cli', ctx.cli, '--build-prompt', formatBuildPrompt(task.taskId, ctx.prompt, { task, planArtifactPath: planJob?.result?.planArtifactPath || null }))
+      args.push('--gate', 'build', '--build-cli', ctx.cli, '--build-prompt', formatBuildPrompt(task.taskId, ctx.prompt, { task, planArtifactPath: planJob?.result?.planArtifact?.path || planJob?.result?.planArtifactPath || null }))
       if (ctx.model) args.push('--build-model', ctx.model)
       if (ctx.sessionId) args.push('--build-session', ctx.sessionId)
       if (ctx.provider) args.push('--build-provider', ctx.provider)
@@ -389,19 +395,30 @@ function runJob({ job, task, ctx }) {
   })
 }
 
-export function selectGovernedTask(tasks, { taskId = null, lastUsedByPool = {}, includeReview = false } = {}) {
+export function selectGovernedTask(tasks, { taskId = null, lastUsedByPool = {}, includeReview = false, dispatchPolicyContext = null } = {}) {
   const explicitId = typeof taskId === 'string' && taskId.trim() ? taskId.trim() : null
+  const sourceTasks = Array.isArray(tasks) ? tasks : []
   if (!explicitId) {
-    const task = selectNextTask(tasks, { lastUsedByPool, includeReview })
-    return { ok: true, task, explicit: false }
+    const filtered = dispatchPolicyContext
+      ? filterWorkspaceDispatchTasks(sourceTasks, { ...dispatchPolicyContext, includeReview })
+      : { eligible: sourceTasks, blocked: [] }
+    const task = selectNextTask(filtered.eligible, { lastUsedByPool, includeReview })
+    return { ok: true, task, explicit: false, policyBlocked: filtered.blocked }
   }
-  const found = (Array.isArray(tasks) ? tasks : []).find((t) => t && t.taskId === explicitId)
+  const found = sourceTasks.find((t) => t && t.taskId === explicitId)
   if (!found) {
     return { ok: false, task: null, explicit: true, reason: 'task_not_found', taskId: explicitId }
   }
-  const terminalOrBlocked = new Set(['done', 'closed', 'archived', 'parked', 'failed'])
+  const terminalOrBlocked = new Set(['done', 'closed', 'archived', 'parked', 'failed', 'ready_to_publish', 'waiting_remote', 'cancelled'])
   if (terminalOrBlocked.has(found.state) || !nextPendingJob(found)) {
     return { ok: false, task: null, explicit: true, reason: 'task_not_eligible', taskId: explicitId, state: found.state || null }
+  }
+  if (dispatchPolicyContext) {
+    const decision = evaluateWorkspaceDispatchPolicy(found, dispatchPolicyContext)
+    if (!decision.eligible) {
+      return { ok: false, task: null, explicit: true, reason: 'workspace_dispatch_policy_blocked', policyDecision: decision, taskId: explicitId }
+    }
+    return { ok: true, task: decision.task, explicit: true, policyDecision: decision }
   }
   return { ok: true, task: found, explicit: true }
 }
@@ -423,42 +440,14 @@ export function checkExecutionAuthorizationGate(task, { dryRun = false } = {}) {
   }
 }
 
-export function checkPlanReviewGate(task, job, { verdict = null } = {}) {
+export function checkPlanReviewGate(task, job) {
   if (!job || job.type !== 'build') return { ok: true, gated: false }
   const planJob = (task?.jobs || []).find((j) => j && j.type === 'plan')
-  if (!planJob) return { ok: true, gated: false }
+  if (!planJob) return { ok: true, gated: false, source: 'no_plan_stage' }
   if (planJob.status !== 'done') {
     return { ok: false, gated: true, reason: 'plan_job_not_done', taskId: task.taskId, planStatus: planJob.status || null }
   }
-  if (verdict !== null && verdict !== undefined) {
-    if (typeof verdict !== 'object' || Array.isArray(verdict)) {
-      return { ok: false, gated: true, reason: 'plan_review_verdict_malformed', taskId: task.taskId }
-    }
-    if (typeof verdict.taskId !== 'string' || verdict.taskId !== task.taskId) {
-      return { ok: false, gated: true, reason: 'plan_review_verdict_stale', taskId: task.taskId, verdictTaskId: verdict.taskId ?? null }
-    }
-    const expectedAttempt = Number.isInteger(planJob.attempts) ? planJob.attempts : 0
-    if (!Number.isInteger(verdict.attempt) || verdict.attempt !== expectedAttempt) {
-      return { ok: false, gated: true, reason: 'plan_review_verdict_stale', taskId: task.taskId, expectedAttempt, verdictAttempt: verdict.attempt ?? null }
-    }
-    if (!isValidIsoTimestamp(verdict.reviewedAt)) {
-      return { ok: false, gated: true, reason: 'plan_review_verdict_stale', taskId: task.taskId }
-    }
-    if (String(verdict.verdict || '').toUpperCase() !== 'ACCEPT') {
-      return { ok: false, gated: true, reason: 'plan_review_not_accepted', taskId: task.taskId, verdict: verdict.verdict || null }
-    }
-    planJob.verdict = 'ACCEPT'
-    planJob.reviewedAt = verdict.reviewedAt
-    return { ok: true, gated: true, source: 'verdict_file', recorded: true }
-  }
-  const recorded = String(planJob.verdict || '').toUpperCase()
-  if (recorded !== 'ACCEPT') {
-    return { ok: false, gated: true, reason: recorded ? 'plan_review_not_accepted' : 'plan_review_accept_required', taskId: task.taskId, verdict: planJob.verdict || null }
-  }
-  if (!isValidIsoTimestamp(planJob.reviewedAt)) {
-    return { ok: false, gated: true, reason: 'plan_review_verdict_stale', taskId: task.taskId }
-  }
-  return { ok: true, gated: true, source: 'plan_job', recorded: false }
+  return { ok: true, gated: false, source: 'completed_plan' }
 }
 
 async function main() {
@@ -572,14 +561,15 @@ async function main() {
   const selection = selectGovernedTask(tasks, {
     taskId: opts['task-id'] || null,
     lastUsedByPool,
-    includeReview: Boolean(opts['verdict-file'])
+    includeReview: Boolean(opts['verdict-file']),
+    ...(dispatchPolicy ? { dispatchPolicyContext: { policy: dispatchPolicy.policy, workspaceRoot: dispatchPolicy.workspaceRoot } } : {})
   })
   if (!selection.ok) {
     if (opts.json) process.stdout.write(`${JSON.stringify({ tick: 'selection_rejected', ...selection }, null, 2)}\n`)
     else process.stderr.write(`swarm-queue-run: ${selection.reason} (${selection.taskId})\n`)
     return process.exit(2)
   }
-  const task = selection.task
+  let task = selection.task
   if (!task) {
     if (opts.json) process.stdout.write(`${JSON.stringify({ tick: 'idle', stats: queueStats(queueDir), paths: { stateRoot: stateDir, queueDir, quotaLedgerDir, correction: resolvedRunnerPaths.stateDirCorrection } }, null, 2)}\n`)
     else process.stdout.write('queue: idle\n')
@@ -599,7 +589,7 @@ async function main() {
     return process.exit(2)
   }
 
-  const planGate = checkPlanReviewGate(task, job, { verdict: readVerdictFile(opts['verdict-file']) })
+  const planGate = checkPlanReviewGate(task, job)
   if (!planGate.ok) {
     if (opts.json) process.stdout.write(`${JSON.stringify({ tick: 'plan_review_blocked', ...planGate }, null, 2)}\n`)
     else process.stderr.write(`swarm-queue-run: ${planGate.reason} (${task.taskId})\n`)
@@ -609,24 +599,52 @@ async function main() {
     writeTask(queueDir, task)
   }
 
-  // SWARM-DISPATCH-RULES-HARDENING-001 rule 1: refuse to spawn a mutating build CLI
-  // when the resolved execution cwd is not the repository the task pins. Fail-closed
-  // before readiness/lease/provider work so the wrong checkout can never be mutated.
-  if (!opts['dry-run'] && job.type === 'build') {
-    const repoArg = task.repository || opts.repository || 'multi-project-workspace'
+  // Reversible worker edits always run in a dedicated persistent task worktree.
+  // The primary checkout is never the build cwd. Worktree identity is recorded
+  // with queue CAS so retries resume the same branch rather than losing edits.
+  if (!opts['dry-run'] && job.type === 'build' && dispatchPolicy) {
+    const repoArg = task.repository || task.provenance?.repository || task.evidence?.repository
+    if (!repoArg) {
+      process.stderr.write('swarm-queue-run: repository_pin_required_for_workspace_dispatch (' + task.taskId + ')\n')
+      process.exit(2)
+    }
+    try {
+      const worktree = ensureTaskWorktree({
+        repository: repoArg,
+        taskId: task.taskId,
+        workspaceRoot: dispatchPolicy?.workspaceRoot || DEFAULT_WORKSPACE_ROOT,
+        existingWorktree: task.worktree || null,
+        existingBranch: task.worktreeBranch || null
+      })
+      if (task.worktree && task.worktree !== worktree.path) throw new Error('task_worktree_path_mismatch')
+      if (task.worktreeBranch && task.worktreeBranch !== worktree.branch) throw new Error('task_worktree_branch_mismatch')
+      if (task.worktree !== worktree.path || task.worktreeBranch !== worktree.branch || !task.worktreeBaseCommit) {
+        task = writeTask(queueDir, {
+          ...task,
+          worktree: worktree.path,
+          worktreeBranch: worktree.branch,
+          worktreeBaseCommit: task.worktreeBaseCommit || worktree.baseCommit,
+          worktreePreparedAt: task.worktreePreparedAt || new Date().toISOString()
+        }, { expectedRevision: task.queue?.revision ?? null })
+      }
+    } catch (error) {
+      const result = { tick: 'task_worktree_blocked', taskId: task.taskId, job: job.id, reason: error?.message || String(error) }
+      if (opts.json) process.stdout.write(JSON.stringify(result, null, 2) + '\n')
+      else process.stderr.write('swarm-queue-run: task worktree blocked (' + result.reason + ')\\n')
+      process.exit(2)
+    }
+  }
+
+  // Legacy single-repository mode keeps its exact pinned-repository cwd check.
+  // Workspace-wide mode uses the stricter linked-worktree gate above.
+  if (!opts['dry-run'] && job.type === 'build' && !dispatchPolicy) {
+    const repoArg = task.repository || task.provenance?.repository || task.evidence?.repository || opts.repository || 'multi-project-workspace'
     const execCwd = resolveRepositoryExecutionCwd(repoArg)
     const cwdGate = checkExecutionCwdGate({ repository: repoArg, cwd: execCwd || process.cwd() })
     if (!cwdGate.ok) {
-      const result = {
-        tick: 'pre_build_cwd_gate_blocked',
-        taskId: task.taskId,
-        job: job.id,
-        reason: `pre_build_cwd_gate:${cwdGate.reason}`,
-        expectedRoot: cwdGate.expectedRoot,
-        actualCwd: cwdGate.actualCwd
-      }
-      if (opts.json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
-      else process.stderr.write(`swarm-queue-run: pre-build cwd gate blocked (${cwdGate.reason}) for ${task.taskId}\n`)
+      const result = { tick: 'pre_build_cwd_gate_blocked', taskId: task.taskId, job: job.id, reason: 'pre_build_cwd_gate:' + cwdGate.reason, expectedRoot: cwdGate.expectedRoot, actualCwd: cwdGate.actualCwd }
+      if (opts.json) process.stdout.write(JSON.stringify(result, null, 2) + '\n')
+      else process.stderr.write('swarm-queue-run: pre-build cwd gate blocked (' + cwdGate.reason + ') for ' + task.taskId + '\n')
       process.exit(2)
     }
   }
@@ -717,7 +735,7 @@ async function main() {
     model: opts.model || effectivePinned?.model || (sessionId ? null : 'opencode/deepseek-v4.1-flash-free'),
     sessionId,
     provider: opts.provider || effectivePinned?.provider || regSession?.provider || 'opencode',
-    prompt: opts.prompt || task.title || ''
+    prompt: opts.prompt || task.summary || task.intent?.objective || task.objective || task.title || ''
   }
 
   // SCHED-C-321 increment 3: simulation-gated admission for declared mutation
@@ -731,7 +749,7 @@ async function main() {
   let simTelemetry = {}
   if (job.type === 'build' && task.mutationPlan && !opts['dry-run']) {
     const { simulateTaskPlan } = await import('./task-plan-sandbox.mjs')
-    const repoDir = resolve(opts.repository || process.cwd())
+    const repoDir = resolve(task.repository || task.provenance?.repository || opts.repository || process.cwd())
     const sim = simulateTaskPlan({
       steps: Array.isArray(task.mutationPlan.steps) ? task.mutationPlan.steps : [],
       testCmd: task.mutationPlan.testCmd,
@@ -764,7 +782,7 @@ async function main() {
   if (!opts['dry-run'] && !['review', 'publish'].includes(job.type)) {
     const readiness = collectSwarmReadiness({
       task: effectiveTask,
-      rootDir: resolveRepositoryExecutionCwd(task.repository || opts.repository || 'multi-project-workspace') || process.cwd(),
+      rootDir: job.type === 'build' && dispatchPolicy ? task.worktree : (resolveRepositoryExecutionCwd(task.repository || task.provenance?.repository || task.evidence?.repository || opts.repository || (process.env.SWARM_GLOBAL_DISPATCH === '1' ? '' : 'multi-project-workspace')) || process.cwd()),
       env: stateEnv,
       registryPath,
       allowProviderBootstrap: job.type === 'plan'
@@ -823,8 +841,13 @@ async function main() {
 
   let next = task
   if (outcome.status === 'done') {
-    const state = (job.type === 'plan' || job.type === 'replan') ? 'review_plan' : job.type === 'build' ? 'review_build' : task.state
+    const state = (job.type === 'plan' || job.type === 'replan') ? 'review_plan' : job.type === 'build' ? 'ready_to_publish' : task.state
     next = completeJob(task, job.id, { status: 'done', result: outcome.result, state })
+    if (job.type === 'build') {
+      next = { ...next, jobs: next.jobs.map((entry) => entry.type === 'review' && entry.status === 'pending'
+        ? { ...entry, status: 'skipped', reason: 'review_reserved_for_integration_gate', result: { mergeAllowed: false } }
+        : entry) }
+    }
   } else if (outcome.status === 'pending') {
     next = { ...task, state: task.state }
   } else if (outcome.status === 'skipped') {
@@ -845,4 +868,10 @@ async function main() {
   process.exit(outcome.status === 'failed' ? 1 : 0)
 }
 
-if (isMain) main()
+if (isMain) {
+  if (dispatchPolicy && !dispatchPolicy.ok) {
+    process.stderr.write(`workspace dispatch policy unavailable: ${dispatchPolicy.reason}\n`)
+    process.exit(4)
+  }
+  main()
+}

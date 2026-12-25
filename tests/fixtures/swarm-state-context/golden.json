@@ -11,7 +11,8 @@
         "state_generation_inferred_from_layout",
         "state_authority_missing"
       ],
-      "canProceed": true
+      "canProceed": true,
+      "schemaVersion": 1
     },
     "explicit_canonical_unverified": {
       "layout": "canonical",
@@ -21,7 +22,8 @@
       "diagnostics": [
         "state_authority_missing"
       ],
-      "canProceed": true
+      "canProceed": true,
+      "schemaVersion": 1
     },
     "v1_marker_identified": {
       "layout": "legacy",
@@ -29,7 +31,8 @@
       "source": "env",
       "authority": "identified",
       "diagnostics": [],
-      "canProceed": true
+      "canProceed": true,
+      "schemaVersion": 1
     },
     "v1_cannot_authorize_generation2": {
       "layout": "canonical",
@@ -39,7 +42,8 @@
       "diagnostics": [
         "state_v1_cannot_authorize_generation2"
       ],
-      "canProceed": false
+      "canProceed": false,
+      "schemaVersion": 1
     },
     "v2_invalid_parent_no_v1_fallback": {
       "layout": "canonical",
@@ -50,7 +54,8 @@
         "state_v2_parent_authority_invalid",
         "state_authority_ambiguous"
       ],
-      "canProceed": true
+      "canProceed": true,
+      "schemaVersion": 1
     },
     "canonical_generation2_verified": {
       "layout": "canonical",
@@ -58,7 +63,8 @@
       "source": "env",
       "authority": "verified",
       "diagnostics": [],
-      "canProceed": true
+      "canProceed": true,
+      "schemaVersion": 1
     }
   }
 }

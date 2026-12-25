@@ -222,6 +222,9 @@ test('discoverCandidates scans child git repos when repoDir is a non-git workspa
     assert.ok(candidate, 'expected child repo untracked candidate')
     assert.equal(candidate.source, 'git_untracked')
     assert.match(candidate.summary, /^\[alpha-repo\]/)
+    assert.equal(candidate.repository, childRepo)
+    assert.equal(candidate.project, 'alpha-repo')
+    assert.equal(candidate.provenance.repository, childRepo)
   } finally {
     rmSync(workspace, { recursive: true, force: true })
   }

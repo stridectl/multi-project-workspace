@@ -49,7 +49,7 @@ test('swarm-queue-lifecycle.mjs audit reports lifecycle classifications and stat
     assert.equal(out.stats.zombie, 1)
     assert.equal(out.stats.review_plan, 1)
     assert.equal(out.records.find((r) => r.taskId === 'T-ZOMBIE')?.lifecycle, 'zombie_failed_prerequisite')
-    assert.equal(out.records.find((r) => r.taskId === 'T-REVIEW')?.lifecycle, 'awaiting_review')
+    assert.equal(out.records.find((r) => r.taskId === 'T-REVIEW')?.lifecycle, 'actionable')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

@@ -19,6 +19,8 @@ import {
   evaluateOvernightGuard,
   evaluateChildExit,
   evaluateDiscoveryChild,
+  buildTaskCapsule,
+  formatBuildPrompt,
   killSwitchPath,
   FIVE_HOURS_MS
 } from '../../src/toolchain/dispatch/overnight-supervisor.js'
@@ -26,6 +28,28 @@ import { createTask } from '../../src/toolchain/dispatch/job-queue.js'
 
 const CLI_PATH = fileURLToPath(new URL('../../../../scripts/swarm-overnight.mjs', import.meta.url))
 const DISCOVER_PATH = fileURLToPath(new URL('../../../../scripts/swarm-discover.mjs', import.meta.url))
+
+test('build capsule carries task summary, plan reference, and worktree-only boundary', () => {
+  const capsule = buildTaskCapsule('board-477', {
+    jobType: 'build',
+    scope: 'Implement the registry migration tooling',
+    task: {
+      state: 'queued',
+      summary: 'Migrate registry filename identity with backwards compatibility',
+      repository: '/home/sunilkr/Code/example'
+    },
+    planArtifactPath: '/state/plans/board-477-plan.md'
+  })
+  assert.match(capsule, /Task Summary: Migrate registry filename identity/)
+  assert.match(capsule, /plan_artifact=\/state\/plans\/board-477-plan\.md/)
+  const prompt = formatBuildPrompt('board-477', 'Implement the registry migration tooling', {
+    task: { summary: 'Migrate registry filename identity', repository: '/repo' },
+    planArtifactPath: '/state/plans/board-477-plan.md'
+  })
+  assert.match(prompt, /WORKTREE-ONLY MUTATION BOUNDARY/)
+  assert.match(prompt, /Do NOT apply the migration to any live registry or state file/)
+  assert.match(prompt, /Never merge or push/)
+})
 
 test('persistent 5-hour pool ledger records usage without synthetic pool call caps', () => {
   const dir = mkdtempSync(join(tmpdir(), 'overnight-ledger-'))

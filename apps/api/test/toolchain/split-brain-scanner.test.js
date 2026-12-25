@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
@@ -30,6 +30,35 @@ test('#249: progressive workspace indexer caches mtime/size/sha256 and skips unc
     assert.equal(second.hashed, 0)
     assert.equal(second.cacheHits, 1)
   } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+
+test('workspace index skips protected .backups and continues scanning other workspace files', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'prog-scan-protected-'))
+  try {
+    const repo = join(dir, 'repo')
+    const stateDir = join(dir, 'state')
+    const backups = join(repo, '.backups', 'snapshot')
+    const unreadable = join(repo, 'private-unreadable')
+    mkdirSync(backups, { recursive: true })
+    mkdirSync(unreadable, { recursive: true })
+    writeFileSync(join(repo, 'visible.js'), 'export const visible = true\n', 'utf8')
+    writeFileSync(join(backups, 'protected.json.bak'), '{ protected: true }\n', 'utf8')
+    writeFileSync(join(unreadable, 'secret.json'), '{ private: true }\n', 'utf8')
+    chmodSync(unreadable, 0o000)
+
+    const result = scanWorkspaceProgressive({ rootDir: repo, env: { SWARM_STATE_DIR: stateDir } })
+    assert.equal(result.ok, true)
+    const expectedReadable = typeof process.getuid === 'function' && process.getuid() === 0 ? 2 : 1
+    assert.equal(result.scanned, expectedReadable)
+    const index = JSON.parse(readFileSync(result.indexPath, 'utf8'))
+    assert.ok(index.files['visible.js'])
+    assert.equal(index.files['.backups/snapshot/protected.json.bak'], undefined)
+  } finally {
+    // Restore permissions so the temporary tree can be removed on non-root runners.
+    try { chmodSync(join(dir, 'repo', 'private-unreadable'), 0o700) } catch {}
     rmSync(dir, { recursive: true, force: true })
   }
 })

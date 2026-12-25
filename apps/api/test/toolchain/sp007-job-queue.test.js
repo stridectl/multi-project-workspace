@@ -846,7 +846,7 @@ test('classifyTaskLifecycle and queueStats distinguish terminal, zombie, awaitin
 
     assert.equal(classifyTaskLifecycle(actionable), 'actionable')
     assert.equal(classifyTaskLifecycle(gov), 'governance_unapproved')
-    assert.equal(classifyTaskLifecycle(review), 'awaiting_review')
+    assert.equal(classifyTaskLifecycle(review), 'actionable')
     assert.equal(classifyTaskLifecycle(zombie), 'zombie_failed_prerequisite')
     assert.equal(classifyTaskLifecycle(done), 'terminal')
 

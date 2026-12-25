@@ -45,3 +45,8 @@ apps/api/data/agent-artifacts/
 
 # Generated PR semantic review artifacts
 semantic-review/
+
+# Accidental SQLite literal :memory: files
+:memory:
+:memory:-shm
+:memory:-wal

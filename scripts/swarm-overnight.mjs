@@ -45,6 +45,8 @@ import {
 import { discoverCandidates, reconcileStaleDiscoveredTasks } from './swarm-discover.mjs'
 import { refreshOpenCodeObservations } from '../apps/api/src/toolchain/dispatch/opencode-obs-refresher.js'
 import { collectMergeReadiness, recordMergeReadinessCheck } from '../packages/swarm-sdk/src/merge-readiness.mjs'
+import { filterWorkspaceDispatchTasks, loadWorkspaceDispatchPolicy } from '../apps/api/src/toolchain/dispatch/workspace-dispatch-policy.js'
+import { readActiveBoardTasks, syncBoardTasksToQueue } from './swarm-board-queue-sync.mjs'
 
 const argv = process.argv.slice(2)
 if (argv.includes('--help') || argv.includes('-h')) {
@@ -64,6 +66,8 @@ if (argv.includes('--help') || argv.includes('-h')) {
       --sessions-dir <dir>     Sessions dir for --auto-compact
       --dry-run                Simulate ticks only (default)
       --execute                Run live bounded queue ticks
+      --obs-refresh            Opt in to bounded OpenCode CLI observation probes (default: off)
+      --no-obs-refresh         Disable OpenCode observation probes
       --json                   Output JSON summary
   -h, --help                   Show this help
 `)
@@ -96,8 +100,10 @@ const opts = {
   lessonSync: true,
   autoCompact: true,
   selfImprove: true,
-  obsRefresh: true,
+  obsRefresh: false,
   repository: null,
+  workspaceRoot: null,
+  dispatchPolicyFile: null,
   execute: false,
   json: false
 }
@@ -120,7 +126,7 @@ const OVERNIGHT_BOOL_FLAGS = new Set([
 ])
 const OVERNIGHT_VALUE_FLAGS = new Set([
   'state-root', 'state-dir', 'quota-ledger-dir', 'queue-dir', 'case-dir',
-  'registry', 'sessions-dir', 'repository', 'max-ticks', 'max-minutes',
+  'registry', 'sessions-dir', 'repository', 'workspace-root', 'dispatch-policy-file', 'max-ticks', 'max-minutes',
   'max-failures', 'tick-interval-sec'
 ])
 
@@ -143,6 +149,8 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--lesson-sync') opts.lessonSync = true
   else if (a === '--no-lesson-sync') opts.lessonSync = false
   else if (a === '--repository') opts.repository = argv[++i]
+  else if (a === '--workspace-root') opts.workspaceRoot = resolve(argv[++i])
+  else if (a === '--dispatch-policy-file') opts.dispatchPolicyFile = resolve(argv[++i])
   else if (a === '--auto-compact') opts.autoCompact = true
   else if (a === '--no-auto-compact') opts.autoCompact = false
   else if (a === '--self-improve') opts.selfImprove = true
@@ -162,6 +170,16 @@ for (let i = 0; i < argv.length; i++) {
 }
 
 const stateRoot = resolve(stateRootOverride || statePaths().root)
+const repoDir = resolve(new URL('..', import.meta.url).pathname)
+const workspaceRoot = opts.workspaceRoot || repoDir
+const dispatchPolicy = opts.workspaceRoot
+  ? loadWorkspaceDispatchPolicy({ policyPath: opts.dispatchPolicyFile || undefined, workspaceRoot })
+  : null
+if (dispatchPolicy && !dispatchPolicy.ok) {
+  const failure = { ok: false, status: 'dispatch_policy_unavailable', reason: dispatchPolicy.reason, policyPath: dispatchPolicy.path, workspaceRoot }
+  process.stderr.write(`${JSON.stringify(failure)}\n`)
+  process.exit(4)
+}
 const startedAtMs = Date.now()
 const handoffDelayMs = Number(process.env.SWARM_POOL_HANDOFF_MS ?? (opts.tickIntervalSec * 1000))
 const maxDurationMs = opts.maxMinutes * 60 * 1000
@@ -171,8 +189,16 @@ let consecutiveFailures = 0
 let discoveryRuns = 0
 let discoveryCompletedThisRun = false
 let stopReason = 'completed'
-const repoDir = resolve(new URL('..', import.meta.url).pathname)
 const reapedEntries = []
+let lastPolicyBlocked = []
+let lastBoardSync = null
+
+function selectWorkspaceTask(tasks) {
+  if (!dispatchPolicy) return selectNextTask(tasks)
+  const filtered = filterWorkspaceDispatchTasks(tasks, { policy: dispatchPolicy.policy, workspaceRoot: dispatchPolicy.workspaceRoot })
+  lastPolicyBlocked = filtered.blocked
+  return selectNextTask(filtered.eligible)
+}
 
 try {
   createLeaseStore({ stateDir: resolveDispatchStateDir({ env: process.env }) }).reap()
@@ -226,7 +252,7 @@ if (opts.execute) {
 
 function reconcileStaleTasks() {
   try {
-    const liveCandidates = discoverCandidates({ repoDir })
+    const liveCandidates = discoverCandidates({ repoDir: workspaceRoot })
     const res = reconcileStaleDiscoveredTasks(opts.queueDir, liveCandidates, { apply: opts.execute })
     for (const id of res.expired) {
       if (!reapedEntries.includes(id)) reapedEntries.push(id)
@@ -286,16 +312,32 @@ while (true) {
   }
 
   reconcileStaleTasks()
+  if (dispatchPolicy) {
+    try {
+      const boardTasks = readActiveBoardTasks()
+      lastBoardSync = syncBoardTasksToQueue({
+        tasks: boardTasks,
+        queueDir: opts.queueDir,
+        workspaceRoot: dispatchPolicy.workspaceRoot,
+        apply: Boolean(opts.execute)
+      })
+    } catch (error) {
+      lastBoardSync = { ok: false, reason: `board_sync_failed:${error?.message || 'unknown'}`, createdCount: 0, wouldCreateCount: 0, blocked: [] }
+    }
+  }
   let tasks = readQueue(opts.queueDir)
-  let nextTask = selectNextTask(tasks)
+  if (dispatchPolicy && !opts.execute && Array.isArray(lastBoardSync?.wouldCreate)) {
+    tasks = [...tasks, ...lastBoardSync.wouldCreate]
+  }
+  let nextTask = selectWorkspaceTask(tasks)
   if (opts.autoDiscover && (!discoveryCompletedThisRun || !nextTask)) {
     const discoverCli = resolve(new URL('./swarm-discover.mjs', import.meta.url).pathname)
-    const repoDir = resolve(new URL('..', import.meta.url).pathname)
+    const discoveryRoot = workspaceRoot
     const discoveryRun = spawnSync(
       process.execPath,
-      [discoverCli, '--mode', 'rediscover', '--repo', repoDir, '--queue-dir', opts.queueDir, '--case-dir', opts.caseDir, ...(opts.execute ? ['--apply'] : ['--dry-run']), '--json'],
+      [discoverCli, '--mode', 'rediscover', '--repo', discoveryRoot, '--queue-dir', opts.queueDir, '--case-dir', opts.caseDir, ...(opts.execute ? ['--apply'] : ['--dry-run']), '--json'],
       {
-        cwd: repoDir,
+        cwd: discoveryRoot,
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: 30_000,
@@ -314,11 +356,11 @@ while (true) {
       break
     }
     tasks = readQueue(opts.queueDir)
-    nextTask = selectNextTask(tasks)
+    nextTask = selectWorkspaceTask(tasks)
   }
   if (!nextTask) {
-    ticks.push({ tick: ticks.length + 1, status: 'idle', reason: 'no_actionable_tasks' })
-    stopReason = 'queue_idle'
+    ticks.push({ tick: ticks.length + 1, status: 'idle', reason: dispatchPolicy ? 'no_dispatch_eligible_tasks' : 'no_actionable_tasks', ...(dispatchPolicy ? { policyBlocked: lastPolicyBlocked } : {}) })
+    stopReason = dispatchPolicy ? 'no_dispatch_eligible_tasks' : 'queue_idle'
     break
   }
 
@@ -404,7 +446,8 @@ while (true) {
       '--quota-ledger-dir', opts.quotaLedgerDir,
       '--queue-dir', opts.queueDir,
       '--registry', opts.registry,
-      ...(opts.repository ? ['--repository', opts.repository] : []),
+      ...(dispatchPolicy ? [] : (opts.repository ? ['--repository', opts.repository] : [])),
+      ...(dispatchPolicy ? ['--task-id', nextTask.taskId, '--workspace-root', dispatchPolicy.workspaceRoot, '--dispatch-policy-file', dispatchPolicy.path] : []),
       '--quota-pool', pool,
       '--calls-in-window', String(capCheck.callsInWindow),
       '--json'
@@ -412,7 +455,7 @@ while (true) {
     {
       cwd: resolve(new URL('..', import.meta.url).pathname),
       timeoutMs: 15 * 60_000,
-      env: { ...process.env, SWARM_STATE_DIR: stateRoot, SWARM_ORCHESTRATOR_LEASE_PARENT: overnightLeaseRunId, SWARM_QUOTA_LEDGER_LEASE_PARENT: ledgerRunId, SWARM_QUOTA_LEDGER_LEASE_GENERATION: String(ledgerLease.lock.generation), SWARM_QUOTA_LEDGER_LEASE_PID: String(ledgerLease.lock.pid) }
+      env: { ...process.env, SWARM_STATE_DIR: stateRoot, ...(dispatchPolicy ? { SWARM_GLOBAL_DISPATCH: '1', SWARM_WORKSPACE_ROOT: dispatchPolicy.workspaceRoot, SWARM_DISPATCH_POLICY_FILE: dispatchPolicy.path } : {}), SWARM_ORCHESTRATOR_LEASE_PARENT: overnightLeaseRunId, SWARM_QUOTA_LEDGER_LEASE_PARENT: ledgerRunId, SWARM_QUOTA_LEDGER_LEASE_GENERATION: String(ledgerLease.lock.generation), SWARM_QUOTA_LEDGER_LEASE_PID: String(ledgerLease.lock.pid) }
     }
   )
   const { ok, childJson } = evaluateChildExit(res)
@@ -553,7 +596,8 @@ const report = {
   selfImprove: { enabled: opts.selfImprove, staleArchived: reapedEntries, lessonsRecorded: selfImproveLessons, errors: selfImproveErrors },
   obsRefresh: obsRefreshResult,
   elapsedMs: Date.now() - startedAtMs,
-  paths: { stateRoot, overnightDir: opts.stateDir, quotaLedgerDir: opts.quotaLedgerDir, queueDir: opts.queueDir },
+  paths: { stateRoot, overnightDir: opts.stateDir, quotaLedgerDir: opts.quotaLedgerDir, queueDir: opts.queueDir, ...(dispatchPolicy ? { workspaceRoot: dispatchPolicy.workspaceRoot, dispatchPolicyFile: dispatchPolicy.path } : {}) },
+  workspaceDispatch: dispatchPolicy ? { enabled: true, workspaceRoot: dispatchPolicy.workspaceRoot, policyPath: dispatchPolicy.path, lastBlocked: lastPolicyBlocked, boardSync: lastBoardSync } : { enabled: false },
   queueStats: queueStats(opts.queueDir),
   ticks
 }
