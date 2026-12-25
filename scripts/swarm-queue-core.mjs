@@ -7,7 +7,8 @@ const QUEUE_RUN_BOOL_FLAGS = new Set(['json', 'dry-run', 'allow-publish', 'once'
 const QUEUE_RUN_VALUE_FLAGS = new Set([
   'state-dir', 'queue-dir', 'quota-ledger-dir', 'registry', 'wrapper',
   'verdict-file', 'verdict-inbox', 'repository', 'quota-pool', 'calls-in-window',
-  'task-id', 'session', 'cli', 'provider', 'model', 'prompt'
+  'task-id', 'session', 'cli', 'provider', 'model', 'prompt',
+  'workspace-root', 'dispatch-policy-file'
 ])
 
 export function parseQueueRunArgs(args, { strict, onUnknown = () => {} } = {}) {
