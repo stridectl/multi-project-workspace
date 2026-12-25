@@ -17,7 +17,7 @@ export { parseQueueRunArgs } from './swarm-queue-core.mjs'
 import { fileURLToPath } from 'node:url'
 import { ensureTaskWorktree } from '../apps/api/src/toolchain/dispatch/task-worktree.js'
 import { statePaths } from './swarm-state-paths.mjs'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import {
   readQueue,
   readTask,
@@ -864,6 +864,17 @@ async function main() {
     process.stdout.write(`${JSON.stringify({ tick: 'job', taskId: task.taskId, job: job.id, type: job.type, status: outcome.status, reason: outcome.reason, priority: task.priority || null, sp009Score: Math.round(Number(scoreTask(task)) * 100) / 100, paths: { stateRoot: stateDir, queueDir, quotaLedgerDir, correction: resolvedRunnerPaths.stateDirCorrection }, ...failureTelemetry, ...simTelemetry, state: written.state, revision: written.queue.revision }, null, 2)}\n`)
   } else {
     process.stdout.write(`${task.taskId} ${job.type} -> ${outcome.status}${outcome.reason ? ` (${outcome.reason})` : ''} [${written.state}]\n`)
+  }
+  // Registry sync (Plan->Build->Review->Publish tracking): best-effort, fail-open.
+  // Default on unless --no-registry-sync is passed.
+  const registrySyncEnabled = opts['no-registry-sync'] !== true && opts['registry-sync'] !== false
+  if (registrySyncEnabled && !opts['dry-run'] && task?.taskId) {
+    try {
+      const trioScript = resolve(new URL('./swarm-trio.mjs', import.meta.url).pathname)
+      const verdict = outcome.status === 'failed' ? 'failed' : 'passed'
+      const child = spawnSync(process.execPath, [trioScript, 'verify', task.taskId, '--verdict', verdict, '--apply', '--json'], { encoding: 'utf8', timeout: 30_000 })
+      if (child.status !== 0) process.stderr.write(`registry-sync: ${String(child.stderr || '').trim().slice(0,200)}\n`)
+    } catch (e) { process.stderr.write(`registry-sync error: ${e.message}\n`) }
   }
   process.exit(outcome.status === 'failed' ? 1 : 0)
 }

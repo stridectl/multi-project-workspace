@@ -3,7 +3,7 @@
 // Relevant Files: scripts/swarm-queue-run.mjs (adapter), scripts/swarm-queue-core.mjs
 // Important Context: Extracted from the user file swarm-queue-run.mjs without behavior change.
 
-const QUEUE_RUN_BOOL_FLAGS = new Set(['json', 'dry-run', 'allow-publish', 'once', 'execute'])
+const QUEUE_RUN_BOOL_FLAGS = new Set(['json', 'dry-run', 'allow-publish', 'once', 'execute', 'registry-sync', 'no-registry-sync'])
 const QUEUE_RUN_VALUE_FLAGS = new Set([
   'state-dir', 'queue-dir', 'quota-ledger-dir', 'registry', 'wrapper',
   'verdict-file', 'verdict-inbox', 'repository', 'quota-pool', 'calls-in-window',
