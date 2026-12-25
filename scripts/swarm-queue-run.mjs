@@ -9,7 +9,7 @@
  * Publish is gated by default: unattended swarm-overnight never passes --allow-publish.
  * Explicit operator/parent runs may pass --allow-publish once checkpointed + reviewed + green CI.
  */
-import { readFileSync, existsSync, statSync } from 'node:fs'
+import { readFileSync, existsSync, statSync, appendFileSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
 import { parseQueueRunArgs } from './swarm-queue-core.mjs'
 
@@ -860,21 +860,26 @@ async function main() {
     ? { ...task, state: task.state, queue: task.queue }
     : writeTask(queueDir, next, { expectedRevision: task.queue?.revision ?? null })
 
-  if (opts.json) {
-    process.stdout.write(`${JSON.stringify({ tick: 'job', taskId: task.taskId, job: job.id, type: job.type, status: outcome.status, reason: outcome.reason, priority: task.priority || null, sp009Score: Math.round(Number(scoreTask(task)) * 100) / 100, paths: { stateRoot: stateDir, queueDir, quotaLedgerDir, correction: resolvedRunnerPaths.stateDirCorrection }, ...failureTelemetry, ...simTelemetry, state: written.state, revision: written.queue.revision }, null, 2)}\n`)
-  } else {
-    process.stdout.write(`${task.taskId} ${job.type} -> ${outcome.status}${outcome.reason ? ` (${outcome.reason})` : ''} [${written.state}]\n`)
-  }
   // Registry sync (Plan->Build->Review->Publish tracking): best-effort, fail-open.
-  // Default on unless --no-registry-sync is passed.
   const registrySyncEnabled = opts['no-registry-sync'] !== true && opts['registry-sync'] !== false
+  let registrySyncStatus = 'skipped'
   if (registrySyncEnabled && !opts['dry-run'] && task?.taskId) {
     try {
       const trioScript = resolve(new URL('./swarm-trio.mjs', import.meta.url).pathname)
       const verdict = outcome.status === 'failed' ? 'failed' : 'passed'
       const child = spawnSync(process.execPath, [trioScript, 'verify', task.taskId, '--verdict', verdict, '--apply', '--json'], { encoding: 'utf8', timeout: 30_000 })
+      registrySyncStatus = child.status === 0 ? 'ok' : 'failed'
       if (child.status !== 0) process.stderr.write(`registry-sync: ${String(child.stderr || '').trim().slice(0,200)}\n`)
-    } catch (e) { process.stderr.write(`registry-sync error: ${e.message}\n`) }
+      try {
+        const auditPath = (opts['state-dir'] || '.') + '/registry-events.jsonl'
+        appendFileSync(auditPath, JSON.stringify({ at: new Date().toISOString(), taskId: task.taskId, verdict, status: registrySyncStatus }) + '\n')
+      } catch {}
+    } catch (e) { registrySyncStatus = 'error'; process.stderr.write(`registry-sync error: ${e.message}\n`) }
+  }
+  if (opts.json) {
+    process.stdout.write(`${JSON.stringify({ tick: 'job', taskId: task.taskId, job: job.id, type: job.type, status: outcome.status, reason: outcome.reason, priority: task.priority || null, sp009Score: Math.round(Number(scoreTask(task)) * 100) / 100, paths: { stateRoot: stateDir, queueDir, quotaLedgerDir, correction: resolvedRunnerPaths.stateDirCorrection }, ...failureTelemetry, ...simTelemetry, state: written.state, revision: written.queue.revision, registrySyncStatus }, null, 2)}\n`)
+  } else {
+    process.stdout.write(`${task.taskId} ${job.type} -> ${outcome.status}${outcome.reason ? ` (${outcome.reason})` : ''} [${written.state}]\n`)
   }
   process.exit(outcome.status === 'failed' ? 1 : 0)
 }
