@@ -1,5 +1,6 @@
 export const SELF_CHECK_AI_DOCTOR = 'ai-doctor.mjs'
 export const SELF_CHECK_SYSTEMD = 'check-systemd-units.mjs'
+export const SELF_CHECK_REVIEW_AGENTS = 'check-review-agents.mjs'
 
 export function createSelfCheckPlan() {
   return [
@@ -17,7 +18,8 @@ export function createSelfCheckPlan() {
     ['tools', 'check'],
     ['environment', 'check'],
     [SELF_CHECK_AI_DOCTOR, '--strict'],
-    [SELF_CHECK_SYSTEMD]
+    [SELF_CHECK_SYSTEMD],
+    [SELF_CHECK_REVIEW_AGENTS]
   ]
 }
 
@@ -35,6 +37,14 @@ export function resolveSelfCheckStep(step, { offline = false } = {}) {
   }
 
   if (name === SELF_CHECK_SYSTEMD) {
+    return {
+      script: name,
+      args: [],
+      providerProbes: false
+    }
+  }
+
+  if (name === SELF_CHECK_REVIEW_AGENTS) {
     return {
       script: name,
       args: [],

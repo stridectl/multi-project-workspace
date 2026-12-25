@@ -9,7 +9,8 @@ import {
   createSelfCheckPlan,
   resolveSelfCheckStep,
   SELF_CHECK_AI_DOCTOR,
-  SELF_CHECK_SYSTEMD
+  SELF_CHECK_SYSTEMD,
+  SELF_CHECK_REVIEW_AGENTS
 } from '../scripts/self-check-routing.mjs'
 
 test('offline AI Doctor receives --strict and --offline', () => {
@@ -51,6 +52,17 @@ test('systemd checker never resolves to AI Doctor', () => {
   assert.equal(resolved.script, SELF_CHECK_SYSTEMD)
 })
 
+test('review-agent checker resolves with no args and no provider probes', () => {
+  assert.deepEqual(
+    resolveSelfCheckStep([SELF_CHECK_REVIEW_AGENTS], { offline: true }),
+    {
+      script: SELF_CHECK_REVIEW_AGENTS,
+      args: [],
+      providerProbes: false
+    }
+  )
+})
+
 test('no resolved self-check step can perform provider probes in offline mode', () => {
   const resolvedSteps = createSelfCheckPlan().map((step) =>
     resolveSelfCheckStep(step, { offline: true })
@@ -66,6 +78,7 @@ test('self-check plan contains exactly one AI Doctor and one systemd checker', (
   const plan = createSelfCheckPlan()
   assert.equal(plan.filter(([name]) => name === SELF_CHECK_AI_DOCTOR).length, 1)
   assert.equal(plan.filter(([name]) => name === SELF_CHECK_SYSTEMD).length, 1)
+  assert.equal(plan.filter(([name]) => name === SELF_CHECK_REVIEW_AGENTS).length, 1)
 })
 
 test('systemd drift checker fails when an installed unit differs from repository source', () => {

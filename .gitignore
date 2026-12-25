@@ -50,3 +50,6 @@ semantic-review/
 :memory:
 :memory:-shm
 :memory:-wal
+
+# Swarm runtime/test residue in task worktrees
+.tmp-swarm-state/
