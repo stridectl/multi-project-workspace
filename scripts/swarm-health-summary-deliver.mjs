@@ -124,7 +124,7 @@ export function deliverHealthSummary({
   notifySendBin = DEFAULT_NOTIFY_SEND_BIN,
   nodeBin = process.execPath,
   exec = spawnSync,
-  env = process.env,
+  env = { ...process.env, DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS || `unix:path=/run/user/${process.getuid()}/bus` },
   healthArgs = ['--json']
 } = {}) {
   const healthRun = exec(nodeBin, [healthCliBin, ...healthArgs], {
