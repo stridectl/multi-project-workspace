@@ -57,6 +57,7 @@ if (argv.includes('--help') || argv.includes('-h')) {
       --max-ticks <n>          Max bounded ticks (default: 10)
       --max-minutes <n>        Max wall-clock minutes (default: 480)
       --max-failures <n>       Consecutive failure circuit breaker (default: 3)
+      --circuit-breaker-cooldown-minutes <n>  Auto-reset after N minutes (default: 60)
       --tick-interval-sec <n>  Delay between pool turns (default: 60)
       --case-dir <dir>         Case registry directory for --auto-discover
       --auto-discover          Run swarm-discover --mode rediscover on idle/start
@@ -94,6 +95,7 @@ const opts = {
   maxTicks: 10,
   maxMinutes: 480,
   maxFailures: 3,
+  circuitBreakerCooldownMinutes: 60,
   tickIntervalSec: 60,
   autoDiscover: false,
   fullCycle: false,
@@ -166,6 +168,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--max-ticks') opts.maxTicks = Number(argv[++i]) || 10
   else if (a === '--max-minutes') opts.maxMinutes = Number(argv[++i]) || 480
   else if (a === '--max-failures') opts.maxFailures = Number(argv[++i]) || 3
+  else if (a === '--circuit-breaker-cooldown-minutes') opts.circuitBreakerCooldownMinutes = Number(argv[++i]) || 60
   else if (a === '--tick-interval-sec') opts.tickIntervalSec = Number(argv[++i]) || 0
 }
 
@@ -186,6 +189,7 @@ const maxDurationMs = opts.maxMinutes * 60 * 1000
 const ticks = []
 const deferredPools = new Set()
 let consecutiveFailures = 0
+let lastFailureMs = 0
 let discoveryRuns = 0
 let discoveryCompletedThisRun = false
 let stopReason = 'completed'
@@ -274,6 +278,11 @@ const obsRefreshResult = opts.obsRefresh
   : { ok: true, skipped: true, reason: 'disabled', refreshed: [], skippedPools: [] }
 
 while (true) {
+  // Auto-reset circuit breaker after cooldown
+  if (consecutiveFailures >= opts.maxFailures && opts.circuitBreakerCooldownMinutes > 0 && lastFailureMs > 0) {
+    const cooldownMs = opts.circuitBreakerCooldownMinutes * 60 * 1000
+    if (Date.now() - lastFailureMs >= cooldownMs) { consecutiveFailures = 0; lastFailureMs = 0 }
+  }
   const preHandoffGuard = evaluateOvernightGuard({
     stateDir: opts.stateDir,
     startedAtMs,
@@ -308,6 +317,8 @@ while (true) {
   if (gate.verdict !== 'admitted') {
     ticks.push({ tick: ticks.length + 1, status: 'deferred_resource_gate', reason: gate.primaryReason })
     consecutiveFailures++
+    lastFailureMs = Date.now()
+    lastFailureMs = Date.now()
     continue
   }
 
@@ -352,6 +363,8 @@ while (true) {
     if (!checkedDiscovery.ok) {
       ticks.push({ tick: ticks.length + 1, status: 'discovery_failed', reason: checkedDiscovery.reason })
       consecutiveFailures++
+    lastFailureMs = Date.now()
+      lastFailureMs = Date.now()
       stopReason = 'discovery_failed'
       break
     }
@@ -390,6 +403,7 @@ while (true) {
     })
     stopReason = poolResolution.decision
     consecutiveFailures++
+    lastFailureMs = Date.now()
     break
   }
   const pool = poolResolution.selectedPool
