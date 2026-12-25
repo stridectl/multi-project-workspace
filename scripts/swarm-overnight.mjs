@@ -521,6 +521,32 @@ if (opts.lessonSync) {
   )
   lessonSyncRan = lres.status === 0
 }
+// Registry sync (dry-run by default, --execute to apply): read-only drift check
+// for todos (rollup only; no auto-decomposition). Cases/discoveries stay
+// trio-scoped; board/external registries are excluded (HOLD boundaries).
+let todoDrift = null
+try {
+  const trioCli = resolve(new URL('./swarm-trio.mjs', import.meta.url).pathname)
+  const tres = spawnSync(
+    process.execPath,
+    [trioCli, 'list', '--kind', 'todo', '--json'],
+    { cwd: resolve(new URL('..', import.meta.url).pathname), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000 }
+  )
+  if (tres.status === 0) {
+    const parsed = JSON.parse(String(tres.stdout || '{}'))
+    const todos = Array.isArray(parsed.todos) ? parsed.todos : []
+    todoDrift = {
+      total: todos.length,
+      done: todos.filter((t) => t.state === 'done').length,
+      open: todos.filter((t) => t.state !== 'done').length,
+      wouldRollup: todos.filter((t) => t.state === 'done' && t.parentTaskId).length
+    }
+  } else {
+    todoDrift = { error: String(tres.stderr || '').trim().slice(0, 200) || `exit_${tres.status}` }
+  }
+} catch (e) {
+  todoDrift = { error: String(e?.message || e) }
+}
 
 const autoCompactResults = opts.autoCompact
   ? scanAndCompactLocalSessions(opts.sessionsDir, { apply: opts.execute })
@@ -606,6 +632,7 @@ const report = {
   fullCycle: Boolean(opts.fullCycle),
   fullCyclePhases: Object.keys(fullCyclePhases).length ? fullCyclePhases : undefined,
   lessonSyncRan,
+  registrySync: { enabled: true, mode: opts.execute ? 'execute' : 'dry-run', lessons: opts.lessonSync, todoDrift },
   autoCompact: { enabled: opts.autoCompact, results: autoCompactResults },
   selfImprove: { enabled: opts.selfImprove, staleArchived: reapedEntries, lessonsRecorded: selfImproveLessons, errors: selfImproveErrors },
   obsRefresh: obsRefreshResult,
