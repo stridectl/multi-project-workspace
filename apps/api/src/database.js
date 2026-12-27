@@ -40,13 +40,18 @@ export function createDatabase(
   databasePath = process.env.DATABASE_PATH || defaultDatabasePath,
   { rootDir, artifactDir } = {}
 ) {
-  const resolvedPath = rootDir !== undefined
-    ? resolve(String(rootDir), databasePath)
-    : resolve(databasePath)
-  mkdirSync(dirname(resolvedPath), { recursive: true })
+  // Special-case SQLite's in-memory sentinel so tests using ':memory:' do not
+  // create a literal file named ':memory:' (with -wal/-shm siblings) on disk.
+  const isInMemory = String(databasePath) === ':memory:'
+  const resolvedPath = isInMemory
+    ? ':memory:'
+    : (rootDir !== undefined
+      ? resolve(String(rootDir), databasePath)
+      : resolve(databasePath))
+  if (!isInMemory) mkdirSync(dirname(resolvedPath), { recursive: true })
 
   const connection = new Database(resolvedPath)
-  connection.pragma('journal_mode = WAL')
+  if (!isInMemory) connection.pragma('journal_mode = WAL')
   connection.pragma('foreign_keys = ON')
   runMigrations(connection, { rootDir, databasePath: resolvedPath, defaultDatabasePath })
 

@@ -1,0 +1,4 @@
+# Ignore SQLite databases
+:memory:
+:memory-shm:
+:memory-wal:
