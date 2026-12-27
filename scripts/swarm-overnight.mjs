@@ -529,17 +529,20 @@ try {
   const trioCli = resolve(new URL('./swarm-trio.mjs', import.meta.url).pathname)
   const tres = spawnSync(
     process.execPath,
-    [trioCli, 'list', '--kind', 'todo', '--json'],
+    [trioCli, 'list', '--kind', 'todo', '--json',
+      '--queue-dir', opts.queueDir ?? effectiveStatePaths().queueActiveDir,
+      '--todos-dir', effectiveStatePaths().todosDir],
     { cwd: resolve(new URL('..', import.meta.url).pathname), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000 }
   )
   if (tres.status === 0) {
     const parsed = JSON.parse(String(tres.stdout || '{}'))
     const todos = Array.isArray(parsed.todos) ? parsed.todos : []
+    const isDoneTodo = (t) => t.state === 'done' || t.state === 'completed' || t.state === 'verified'
     todoDrift = {
       total: todos.length,
-      done: todos.filter((t) => t.state === 'done').length,
-      open: todos.filter((t) => t.state !== 'done').length,
-      wouldRollup: todos.filter((t) => t.state === 'done' && t.parentTaskId).length
+      done: todos.filter(isDoneTodo).length,
+      open: todos.filter((t) => !isDoneTodo(t)).length,
+      wouldRollup: todos.filter((t) => isDoneTodo(t) && (t.parentTaskId || t.taskId)).length
     }
   } else {
     todoDrift = { error: String(tres.stderr || '').trim().slice(0, 200) || `exit_${tres.status}` }
@@ -620,6 +623,7 @@ const discoveryFailed = stopReason === 'discovery_failed'
 const runFailed = discoveryFailed
   || ticks.some((tick) => RUN_FAILED_TICK_STATUSES.has(tick.status))
   || selfImproveErrors.length > 0
+  || Boolean(todoDrift?.error)
 const report = {
   ok: !runFailed,
   mode: opts.execute ? 'execute' : 'dry-run',

@@ -25,8 +25,8 @@ const checker = resolve(workspaceRoot, '.opencode', 'scripts', 'review-agents.py
 const python = process.env.SWARM_PYTHON || process.env.PYTHON || resolve(workspaceRoot, '.venv', 'bin', 'python')
 
 if (!existsSync(checker)) {
-  console.log(`[warn] check-review-agents: ${checker} not found, skipping`)
-  process.exit(0)
+  console.error(`[fail] check-review-agents: ${checker} not found, skipping is not allowed`)
+  process.exit(1)
 }
 
 const result = spawnSync(python, [checker, '--check'], {
