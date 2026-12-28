@@ -517,6 +517,28 @@ describe('swarm-health-summary.mjs - Unit Tests', () => {
       assert.ok(report.signals.dropbox)
     })
 
+    it('should map a masked timer unit to disabled timerState (PAUSED, not UNKNOWN)', () => {
+      const mockSystemctl = (unit, properties) => {
+        if (unit === 'swarm-overnight.timer') {
+          return { ActiveState: 'inactive', UnitFileState: 'masked', NextElapseUSecRealtime: '' }
+        }
+        if (unit === 'swarm-overnight.service') {
+          return { ActiveState: 'inactive', Result: 'success', ExecMainStatus: '0', ExecMainExitTimestamp: null, Environment: '' }
+        }
+        return {}
+      }
+
+      const report = collectHealthSummary({
+        systemctl: mockSystemctl,
+        git: () => '',
+        now: () => Date.now(),
+        repoRoot: PROJECT_ROOT,
+        entryRoot: join(PROJECT_ROOT, '..', 'entry')
+      })
+
+      assert.strictEqual(report.signals.scheduler.timerState, 'disabled')
+    })
+
     it('should throw when now provider returns non-finite value', () => {
       assert.throws(() => {
         collectHealthSummary({ now: () => NaN })

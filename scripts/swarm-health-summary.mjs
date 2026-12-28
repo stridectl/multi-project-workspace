@@ -287,11 +287,14 @@ export function collectHealthSummary({
     timerProps = { __error: errorCode(error) }; serviceProps = { __error: errorCode(error) }
   }
   const timerState = timerProps.ActiveState === 'active' ? 'active' : timerProps.ActiveState === 'inactive' ? 'inactive' : 'unknown'
+  // Masked units are never enabled; treat them like 'disabled' so an
+  // intentionally masked timer yields PAUSED (per spec), not UNKNOWN.
   const timerEnabled = ['enabled', 'enabled-runtime', 'linked', 'linked-runtime', 'static'].includes(timerProps.UnitFileState)
+  const unitDisabled = ['disabled', 'masked'].includes(timerProps.UnitFileState)
   const serviceExitStatus = serviceProps.ExecMainStatus === undefined || serviceProps.ExecMainStatus === '' ? null : Number(serviceProps.ExecMainStatus)
   const scheduler = {
     state: timerProps.__error || serviceProps.__error ? 'unknown' : 'healthy',
-    timerState: timerProps.UnitFileState === 'disabled' ? 'disabled' : timerState,
+    timerState: unitDisabled ? 'disabled' : timerState,
     timerEnabled, nextTrigger: timerProps.NextElapseUSecRealtime || null,
     serviceState: serviceProps.ActiveState || 'unknown', serviceResult: serviceProps.Result || null,
     serviceExitStatus, serviceExitTimestamp: serviceProps.ExecMainExitTimestamp || null
