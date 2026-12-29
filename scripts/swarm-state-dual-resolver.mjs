@@ -398,7 +398,7 @@ function verifyCanonicalLegacyState({ stateRoot, canonicalRel, evidence, allowBa
     // grow naturally without freezing the system at the migration cutover.  Only the
     // exact path below is exempted; all other files keep fail-closed hash checks.
     const ROLLING_LEDGER_EXEMPTS = ['overnight/pool-calls-5h.jsonl']
-    const isRollingLedger = ROLLING_LEDGER_EXEMPTS.includes(canonicalRel)
+    const isRollingLedger = ROLLING_LEDGER_EXEMPTS.includes(legacyRel)
     const current = readRegularFileAt(stateRoot, legacyRel)
     if (!current.exists || (sha256Buffer(current.buffer) !== baseline && !isRollingLedger)) {
       throw new ResolverError('legacy_baseline_changed', 'Retained legacy baseline changed: ' + legacyRel)
@@ -1189,7 +1189,7 @@ export function appendBaselineOnlyDurable({
   }
   // Rolling-ledger path exemption (same set as verifyCanonicalLegacyState).
   const ROLLING_LEDGER_EXEMPTS = ['overnight/pool-calls-5h.jsonl']
-  const isRollingLedger = ROLLING_LEDGER_EXEMPTS.includes(canonicalRel)
+  const isRollingLedger = ROLLING_LEDGER_EXEMPTS.includes(legacyRel)
   const legacy = readRegularFileAt(stateRoot, legacyRel)
   if (!legacy.exists || (sha256Buffer(legacy.buffer) !== expectedLegacyHash && !isRollingLedger)) {
     throw new ResolverError('legacy_baseline_changed', 'Retained legacy append baseline changed: ' + legacyRel)
