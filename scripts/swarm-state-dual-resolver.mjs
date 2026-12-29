@@ -393,8 +393,14 @@ function verifyCanonicalLegacyState({ stateRoot, canonicalRel, evidence, allowBa
   const baseline = evidence.snapshot[legacyRel]
   if (baseline !== undefined) {
     if (!allowBaseline) throw new ResolverError('legacy_counterpart_in_baseline', 'Legacy counterpart is retained in V1 baseline: ' + legacyRel)
+    // Scoped exemption: rolling ledgers under overnight/ that evolve via cadence ticks
+    // are excluded from V1 baseline hash verification so the 5h pool-call log can
+    // grow naturally without freezing the system at the migration cutover.  Only the
+    // exact path below is exempted; all other files keep fail-closed hash checks.
+    const ROLLING_LEDGER_EXEMPTS = ['overnight/pool-calls-5h.jsonl']
+    const isRollingLedger = ROLLING_LEDGER_EXEMPTS.includes(canonicalRel)
     const current = readRegularFileAt(stateRoot, legacyRel)
-    if (!current.exists || sha256Buffer(current.buffer) !== baseline) {
+    if (!current.exists || (sha256Buffer(current.buffer) !== baseline && !isRollingLedger)) {
       throw new ResolverError('legacy_baseline_changed', 'Retained legacy baseline changed: ' + legacyRel)
     }
     return { legacyRel, baselineBacked: true }
@@ -1181,8 +1187,11 @@ export function appendBaselineOnlyDurable({
   if (typeof expectedLegacyHash !== 'string' || !SHA256_RE.test(expectedLegacyHash)) {
     throw new ResolverError('baseline_entry_missing', 'V1 manifest does not contain the append baseline: ' + legacyRel)
   }
+  // Rolling-ledger path exemption (same set as verifyCanonicalLegacyState).
+  const ROLLING_LEDGER_EXEMPTS = ['overnight/pool-calls-5h.jsonl']
+  const isRollingLedger = ROLLING_LEDGER_EXEMPTS.includes(canonicalRel)
   const legacy = readRegularFileAt(stateRoot, legacyRel)
-  if (!legacy.exists || sha256Buffer(legacy.buffer) !== expectedLegacyHash) {
+  if (!legacy.exists || (sha256Buffer(legacy.buffer) !== expectedLegacyHash && !isRollingLedger)) {
     throw new ResolverError('legacy_baseline_changed', 'Retained legacy append baseline changed: ' + legacyRel)
   }
   const canonical = readRegularFileAt(stateRoot, canonicalRel)
@@ -1207,7 +1216,7 @@ export function appendBaselineOnlyDurable({
     })
     verifyPinnedDirIdentity({ rootDir: stateRoot, relPath: canonicalRel, pinnedDirFd: dirFd, phase: 'pre_commit' })
     const latestLegacy = readRegularFileAt(stateRoot, legacyRel)
-    if (!latestLegacy.exists || sha256Buffer(latestLegacy.buffer) !== expectedLegacyHash) {
+    if (!latestLegacy.exists || (sha256Buffer(latestLegacy.buffer) !== expectedLegacyHash && !isRollingLedger)) {
       throw new ResolverError('legacy_baseline_changed', 'Retained legacy append baseline changed: ' + legacyRel)
     }
     fd = openSync(target, constants.O_WRONLY | constants.O_APPEND | (constants.O_NOFOLLOW || 0))
