@@ -1497,7 +1497,7 @@ export async function runRelay(argv) {
   const horizonDeadlineMs = computeHorizonDeadlineMs({
     relayStartMs,
     maxHorizonMs: positiveInt(opts.horizonMs, DEFAULT_HORIZON_MS, 'horizonMs'),
-    ledgerPath: join(stateDir, 'pool-calls-5h.jsonl'),
+    ledgerPath: statePaths().poolCallsPath,
     cappedPools: new Set(Object.entries(budgets).filter(([, b]) => b.limitKnown && Number.isFinite(b.cap)).map(([k]) => k))
   })
   let cumulativeDriftMs = 0

@@ -108,6 +108,13 @@ function statePathContext(stateDir) {
 
 export function ledgerPath(stateDir) {
   const context = statePathContext(stateDir)
+  // Fail closed: never write to the legacy overnight/pool-calls-5h.jsonl path,
+  // which is a frozen baseline protected by verifyCanonicalLegacyState.
+  // If stateDir resolves to the overnight directory, redirect to the canonical
+  // poolCallsPath (ledger/overnight in canonical layout, overnight in legacy).
+  if (context.provided !== context.paths.root && context.provided.endsWith('overnight')) {
+    return context.paths.poolCallsPath
+  }
   if (context.configured && context.provided === context.paths.root) return context.paths.poolCallsPath
   return join(String(stateDir), 'pool-calls-5h.jsonl')
 }
