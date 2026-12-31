@@ -6,6 +6,7 @@
   "required": ["schema", "workspace", "repositories", "providers", "simulation", "evaluation"],
   "properties": {
     "schema": {"const": "unified-workspace-manifest/v1"},
+    "report_schema": {"type": "string", "enum": ["unified-workspace-run-report/v1", "unified-workspace-run-report/v2"]},
     "workspace": {
       "type": "object",
       "required": ["id", "portability"],
@@ -47,9 +48,39 @@
           "properties": {
             "id": {"type": "string"},
             "kind": {"const": "mock"},
-            "real": {"const": false}
-          }
+            "real": {"const": false},
+            "provider": {"type": "string"},
+            "model": {"type": "string"},
+            "cost_usd_per_call": {"type": "number", "minimum": 0},
+            "tokens_per_call": {"type": "integer", "minimum": 0},
+            "zero_auto_spawn": {"type": "boolean"},
+            "billing_allowed": {"type": "boolean"},
+            "keystore": {
+              "type": "object",
+              "properties": {
+                "type": {"type": "string"},
+                "path_hint": {"type": "string"},
+                "authorized": {"type": "boolean"},
+                "read_secret": {"type": "boolean"}
+              }
+            }
+            }
         }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "properties": {
+        "policy_version": {"type": "string"},
+        "authorization": {"type": "object"},
+        "lease": {"type": "object"},
+        "spend": {"type": "object"},
+        "runtime": {"type": "object"},
+        "case": {"type": "object"},
+        "task": {"type": "object"},
+        "worktree": {"type": "object"},
+        "console": {"type": "object"},
+        "dry_run": {"type": "boolean"}
       }
     },
     "simulation": {

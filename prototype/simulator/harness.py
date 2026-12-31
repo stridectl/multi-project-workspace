@@ -16,9 +16,12 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import l2b_gates
+
 MANIFEST_SCHEMA = "unified-workspace-manifest/v1"
 WORKFLOW_SCHEMA = "unified-workflow/v1"
 REPORT_SCHEMA = "unified-workspace-run-report/v1"
+REPORT_SCHEMA_V2 = "unified-workspace-run-report/v2"
 STEP_TYPES = {"discover", "plan", "implement", "review", "integrate", "measure", "handoff"}
 BLOCKED_CODES = {"kill_switch_active", "lease_conflict", "plan_blocked", "dependency_not_ready"}
 
@@ -261,22 +264,82 @@ class FakeWorktree:
 
 
 class LeaseStore:
-    def __init__(self, run_dir: Path) -> None:
+    def __init__(self, run_dir: Path, manifest: dict[str, Any] | None = None) -> None:
         self.dir = run_dir / ".leases"
         self.dir.mkdir(parents=True, exist_ok=True)
+        self.manifest = manifest or {}
 
-    def acquire(self, repo_id: str, run_id: str) -> None:
+    def acquire(self, repo_id: str, run_id: str, spec: dict[str, Any] | None = None, base_head: str | None = None) -> None:
         p = self.dir / f"{repo_id}.lease"
-        if p.exists():
-            holder = p.read_text().strip()
-            if holder != run_id:
-                raise LeaseConflict(f"lease for {repo_id} held by {holder}")
+        if spec is None:
+            if p.exists():
+                holder = p.read_text().strip()
+                if holder != run_id:
+                    raise LeaseConflict(f"lease for {repo_id} held by {holder}")
+                return
+            p.write_text(run_id)
             return
-        p.write_text(run_id)
+        if p.exists():
+            raw = p.read_text().strip()
+            if raw.startswith("{"):
+                try:
+                    existing = json.loads(raw)
+                    if existing.get("run_id") == run_id:
+                        return
+                except json.JSONDecodeError:
+                    pass
+            raise LeaseConflict(f"lease for {repo_id} is held by another run")
+        policy = self.manifest.get("policy", {}) if isinstance(self.manifest, dict) else {}
+        task = policy.get("task", {}) if isinstance(policy, dict) else {}
+        workspace = self.manifest.get("workspace", {}) if isinstance(self.manifest, dict) else {}
+        now = time.time()
+        lease = {
+            "lease_id": f"{run_id}:{repo_id}",
+            "project_id": workspace.get("id", run_id),
+            "task_id": task.get("id", run_id),
+            "run_id": run_id,
+            "worker_id": "prototype",
+            "owner_id": run_id,
+            "repositories": [repo_id],
+            "allowlist": spec.get("allowlist", [repo_id]),
+            "allowlist_sha256": spec.get("allowlist_sha256"),
+            "binding_sha256": spec.get("binding_sha256"),
+            "authorization_ref": spec.get("authorization_ref"),
+            "fencing_generation": spec.get("fencing_generation", 1),
+            "acquired_at": now,
+            "heartbeat_at": now,
+            "expires_at": now + float(spec.get("expires_s", 300)),
+            "status": "active",
+            "permitted_write_roots": spec.get("permitted_write_roots", []),
+            "pin_base_HEAD": bool(spec.get("pin_base_HEAD", False)),
+            "base_head": base_head,
+            "heartbeat_s": float(spec.get("heartbeat_s", 30)),
+            "expires_s": float(spec.get("expires_s", 300)),
+            "ai_guard": bool(spec.get("ai_guard", False)),
+            "ask_first": bool(spec.get("ask_first", False)),
+        }
+        p.write_text(json.dumps(lease, indent=2) + "\n")
+
+    def read(self, repo_id: str) -> dict[str, Any]:
+        p = self.dir / f"{repo_id}.lease"
+        raw = p.read_text().strip()
+        if raw.startswith("{"):
+            return json.loads(raw)
+        return {"run_id": raw, "status": "active"}
 
     def release(self, repo_id: str, run_id: str) -> None:
         p = self.dir / f"{repo_id}.lease"
-        if p.exists() and p.read_text().strip() == run_id:
+        if not p.exists():
+            return
+        raw = p.read_text().strip()
+        if raw.startswith("{"):
+            try:
+                data = json.loads(raw)
+                if data.get("run_id") == run_id:
+                    p.unlink()
+            except json.JSONDecodeError:
+                pass
+        elif raw == run_id:
             p.unlink()
 
 
@@ -337,12 +400,41 @@ class Context:
         self.run_dir = run_dir
         self.run_id = run_id
         self.fault = fault
+        self.l2b_prep = "L2b-prep-schema-gates" in manifest.get("evaluation", {}).get("levels", [])
+        self.report_schema = manifest.get("report_schema", REPORT_SCHEMA)
+        self.dry_run = bool(workflow.get("dry_run") or manifest.get("policy", {}).get("dry_run", False))
+        self.telemetry: dict[str, Any] = {"tokens": 0, "usd": 0.0, "calls": 0}
+        self.audit_events: list[dict[str, Any]] = []
+        self.audit_path: Path | None = None
+        self.preflight: dict[str, Any] | None = None
+        self.implemented_results: dict[str, dict[str, Any]] = {}
+        self.approvals: list[dict[str, Any]] = []
+        self.local_merge = False
+        self.worktree_evidence: dict[str, Any] | None = None
+        if self.l2b_prep:
+            self.audit_path = run_dir / ".audit" / "events.jsonl"
+            self.preflight = l2b_gates.preflight_l2b_prep(manifest, workflow)
         self.repos: dict[str, FakeRepo] = {}
-        self.leases = LeaseStore(run_dir)
+        self.leases = LeaseStore(run_dir, manifest)
         self.idempotency = IdempotencyStore(run_dir)
         self.provider = FakeProvider(fault)
         self.implemented_branches: dict[str, str] = {}
         self.started = time.time()
+
+    def audit_event(self, event_type: str, **data: Any) -> None:
+        if not self.audit_path:
+            return
+        event = {
+            "ts": time.time(),
+            "event": event_type,
+            "run_id": self.run_id,
+            "policy_version": self.preflight.get("policy_version") if self.preflight else None,
+            **data,
+        }
+        self.audit_events.append(event)
+        self.audit_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.audit_path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(event, sort_keys=True) + "\n")
 
 
 def _branch_exists(repo: FakeRepo, branch: str) -> bool:
@@ -374,6 +466,9 @@ def _implement(ctx: Context, step: dict[str, Any]) -> dict[str, Any]:
     if not ctx.idempotency.get(key, request_hash) and (wt_path.exists() or _branch_exists(repo, branch)):
         repo._git("worktree", "remove", "-f", str(wt_path), check=False)
         repo._git("branch", "-D", branch, check=False)
+
+    if ctx.l2b_prep:
+        return _implement_l2b_prep(ctx, step, repo_id, key, change, request_hash, branch, wt_path)
 
     acquired: list[str] = []
     try:
@@ -413,6 +508,85 @@ def _implement(ctx: Context, step: dict[str, Any]) -> dict[str, Any]:
             ctx.leases.release(lease_repo, ctx.run_id)
 
 
+def _implement_l2b_prep(
+    ctx: Context,
+    step: dict[str, Any],
+    repo_id: str,
+    key: str,
+    change: dict[str, Any],
+    request_hash: str,
+    branch: str,
+    wt_path: Path,
+) -> dict[str, Any]:
+    repo = ctx.repos[repo_id]
+    change_path = change["path"]
+    l2b_gates.check_console(ctx, step, "implement", change_path)
+    lease_repos = step.get("lease_repos") or [repo_id]
+    leases: dict[str, dict[str, Any]] = {}
+    acquired: list[str] = []
+    try:
+        for lease_repo in lease_repos:
+            lease = l2b_gates.acquire_and_check_lease(ctx, lease_repo, step, change_path, ctx.repos[lease_repo])
+            leases[lease_repo] = lease
+            acquired.append(lease_repo)
+
+        if ctx.dry_run:
+            base_head = leases.get(repo_id, {}).get("base_head")
+            result = {
+                "status": "dry_run",
+                "repo": repo_id,
+                "branch": branch,
+                "worktree": None,
+                "commit": None,
+                "base_head": base_head,
+                "before_status": "clean",
+                "after_status": "clean",
+                "changed_paths": [change_path],
+                "lease": leases.get(repo_id),
+                "leases": leases,
+                "dry_run": True,
+                "writes_disabled": True,
+                "policy_version": ctx.preflight["policy_version"],
+            }
+            ctx.implemented_branches[repo_id] = branch
+            ctx.implemented_results[repo_id] = result
+            if step.get("approval"):
+                ctx.approvals.append({"step": step["id"], "grant_id": step["approval"].get("grant_id"), "policy_version": step["approval"].get("policy_version")})
+            ctx.audit_event("dry_run_implement", repo=repo_id, branch=branch, leases=list(leases))
+            return result
+
+        before_status = repo._git("status", "--porcelain").stdout.strip()
+        wt = repo.worktree(branch)
+        wt.write(change["path"], change["content"])
+        wt.commit("implement l2b-prep marker")
+        after_status = repo._git("status", "--porcelain", cwd=wt.path).stdout.strip()
+        changed = [line for line in repo._git("diff", "--name-only", f"{repo.branch}...{branch}", check=False).stdout.splitlines() if line]
+        result = {
+            "status": "ok",
+            "repo": repo_id,
+            "branch": branch,
+            "worktree": str(wt.path),
+            "commit": wt.head(),
+            "base_head": leases.get(repo_id, {}).get("base_head"),
+            "before_status": before_status,
+            "after_status": after_status,
+            "changed_paths": changed,
+            "lease": leases.get(repo_id),
+            "leases": leases,
+            "policy_version": ctx.preflight["policy_version"],
+        }
+        ctx.idempotency.put(key, request_hash, result)
+        ctx.implemented_branches[repo_id] = branch
+        ctx.implemented_results[repo_id] = result
+        if step.get("approval"):
+            ctx.approvals.append({"step": step["id"], "grant_id": step["approval"].get("grant_id"), "policy_version": step["approval"].get("policy_version")})
+        ctx.audit_event("implement_committed", repo=repo_id, branch=branch, commit=result["commit"], changed_paths=changed, lease_id=(leases.get(repo_id) or {}).get("lease_id"))
+        return result
+    finally:
+        for lease_repo in acquired:
+            ctx.leases.release(lease_repo, ctx.run_id)
+
+
 def _execute_step(ctx: Context, step: dict[str, Any]) -> dict[str, Any]:
     started = time.time()
     step_type = step["type"]
@@ -427,18 +601,33 @@ def _execute_step(ctx: Context, step: dict[str, Any]) -> dict[str, Any]:
         )
         return {"status": "ok", "files": files[:50]}
     if step_type == "plan":
+        if ctx.l2b_prep:
+            l2b_gates.assert_provider_budget(ctx, "plan")
         result = ctx.provider.plan(repo_id, step)
+        if ctx.l2b_prep:
+            l2b_gates.record_provider_call(ctx, "plan", result)
         if result.get("status") != "ok":
             raise WorkflowFailure("plan_blocked", str(result.get("reason", "plan blocked")), {"step": step["id"]})
         return result
     if step_type == "implement":
         return _implement(ctx, step)
     if step_type == "review":
+        if ctx.l2b_prep and ctx.dry_run:
+            if ctx.l2b_prep:
+                l2b_gates.assert_provider_budget(ctx, "review")
+            result = ctx.provider.review(repo_id, step)
+            if ctx.l2b_prep:
+                l2b_gates.record_provider_call(ctx, "review", result)
+            return {"status": "dry_run", "repo": repo_id, "review": result, "dry_run": True, "writes_disabled": True}
         branch = ctx.implemented_branches.get(repo_id)
         if not branch:
             raise WorkflowFailure("missing_implementation", f"no implemented branch for {repo_id}", {"step": step["id"]})
         diff = repo.diff(branch)
+        if ctx.l2b_prep:
+            l2b_gates.assert_provider_budget(ctx, "review")
         result = ctx.provider.review(repo_id, step)
+        if ctx.l2b_prep:
+            l2b_gates.record_provider_call(ctx, "review", result)
         if result.get("status") != "approved":
             raise WorkflowFailure(
                 "review_rejected",
@@ -450,9 +639,35 @@ def _execute_step(ctx: Context, step: dict[str, Any]) -> dict[str, Any]:
         branch = ctx.implemented_branches.get(repo_id)
         if not branch:
             raise WorkflowFailure("missing_implementation", f"no implemented branch for {repo_id}", {"step": step["id"]})
+        if ctx.l2b_prep:
+            implement_result = ctx.implemented_results.get(repo_id)
+            if not implement_result:
+                raise WorkflowFailure("missing_implementation", f"no implement result for {repo_id}", {"step": step["id"]})
+            l2b_gates.check_console(ctx, step, "integrate", None)
+            evidence = l2b_gates.check_worktree_integration(ctx, repo_id, step, branch, repo, implement_result)
+            if ctx.dry_run:
+                ctx.audit_event("dry_run_integrate", repo=repo_id, branch=branch, changed_paths=evidence.get("changed_paths"))
+                return {"status": "dry_run", "repo": repo_id, "merged_branch": None, "dry_run": True, "writes_disabled": True, "worktree": evidence}
+            repo.merge(branch)
+            ctx.local_merge = True
+            ctx.worktree_evidence = evidence
+            return {
+                "status": "ok",
+                "repo": repo_id,
+                "merged_branch": branch,
+                "head": repo.head(),
+                "worktree": evidence,
+                "commit": True,
+                "push": False,
+                "remote_merge": False,
+                "local_merge": True,
+            }
         repo.merge(branch)
         return {"status": "ok", "merged_branch": branch, "head": repo.head()}
     if step_type == "measure":
+        if ctx.l2b_prep and ctx.dry_run:
+            ctx.audit_event("dry_run_measure_skipped", step=step["id"])
+            return {"status": "dry_run", "dry_run": True, "writes_disabled": True, "skipped": True}
         if ctx.fault == "test_fail":
             raise WorkflowFailure("test_failed", "synthetic test failure", {"step": step["id"]})
         p = repo.run(step["test_command"])
@@ -582,6 +797,18 @@ def run_workflow(
                     }
                 )
                 break
+            except l2b_gates.GateError as exc:
+                failure = ("blocked", exc.code, exc.message, exc.partial)
+                report["steps"].append(
+                    {
+                        "id": step["id"],
+                        "type": step["type"],
+                        "status": "blocked",
+                        "duration_s": round(time.time() - started, 6),
+                        "error": {"code": exc.code, "message": exc.message},
+                    }
+                )
+                break
             except WorkflowFailure as exc:
                 code = "blocked" if exc.code in BLOCKED_CODES else "failed"
                 failure = (code, exc.code, exc.message, exc.partial)
@@ -620,6 +847,8 @@ def run_workflow(
             report["error"] = {"code": code, "message": message}
             if partial:
                 report["partial"] = partial
+        if ctx.l2b_prep and ctx.report_schema == REPORT_SCHEMA_V2:
+            report = l2b_gates.build_l2b_report(ctx, report)
     finally:
         for lease in ctx.leases.dir.glob("*.lease"):
             if lease.read_text().strip() == run_id:
@@ -648,6 +877,9 @@ def main(argv: list[str] | None = None) -> int:
         )
     except ContractError as exc:
         print(json.dumps({"contract_error": str(exc)}, indent=2))
+        return 2
+    except l2b_gates.GateError as exc:
+        print(json.dumps({"contract_error": str(exc), "code": exc.code}, indent=2))
         return 2
 
     print(json.dumps(report, indent=2))

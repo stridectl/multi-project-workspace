@@ -9,6 +9,7 @@
     "id": {"type": "string", "minLength": 1},
     "version": {"type": "integer", "minimum": 1},
     "on_failure": {"enum": ["preserve", "stop"]},
+    "dry_run": {"type": "boolean"},
     "steps": {
       "type": "array",
       "minItems": 1,
@@ -29,7 +30,51 @@
               "content": {"type": "string"}
             }
           },
-          "test_command": {"type": "string", "minLength": 1}
+          "test_command": {"type": "string", "minLength": 1},
+          "lease_repos": {"type": "array", "items": {"type": "string"}},
+          "lease": {
+            "type": "object",
+            "properties": {
+              "permitted_write_roots": {"type": "array", "items": {"type": "string"}},
+              "pin_base_HEAD": {"type": "boolean"},
+              "heartbeat_s": {"type": "number", "minimum": 0},
+              "expires_s": {"type": "number", "minimum": 0},
+              "ai_guard": {"type": "boolean"},
+              "ask_first": {"type": "boolean"},
+              "fencing_generation": {"type": "integer", "minimum": 0},
+              "authorization_ref": {"type": "string"}
+            }
+          },
+          "approval": {
+            "type": "object",
+            "properties": {
+              "approved": {"type": "boolean"},
+              "approver": {"type": "string"},
+              "policy_version": {"type": "string"},
+              "authorization_ref": {"type": "string"},
+              "grant_id": {"type": "string"}
+            }
+          },
+          "worktree": {
+            "type": "object",
+            "properties": {
+              "allowlist": {"type": "array", "items": {"type": "string"}},
+              "allowlist_sha256": {"type": "string"},
+              "integration_authorization": {"type": "object"},
+              "evidence": {"type": "string"}
+            }
+          },
+          "console": {
+            "type": "object",
+            "properties": {
+              "action": {"type": "string"},
+              "allowed_actions": {"type": "array", "items": {"type": "string"}},
+              "write_roots": {"type": "array", "items": {"type": "string"}},
+              "ask_first": {"type": "boolean"},
+              "ai_guard": {"type": "boolean"},
+              "approval_ref": {"type": "string"}
+            }
+          }
         }
       }
     }

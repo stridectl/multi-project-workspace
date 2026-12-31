@@ -1,0 +1,24 @@
+{
+  "status": "proposed baseline for review; not L2b dry-run authorization",
+  "mode": "dry-run / no-write first; separate explicit grant required for worktree writes",
+  "session": {
+    "usd_cap": 0.50,
+    "token_cap": 50000
+  },
+  "run": {
+    "usd_cap": 0.15,
+    "token_cap": 15000
+  },
+  "retries": {
+    "max_retries": 1,
+    "max_attempts": 2
+  },
+  "timeouts": {
+    "step_s": 120,
+    "run_s": 300
+  },
+  "zero_auto_spawn": true,
+  "pushes_merges": "prohibited",
+  "worktree_writes": "separate explicit grant required",
+  "l2b_dry_run": "held"
+}
