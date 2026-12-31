@@ -1,0 +1,262 @@
+{
+  "schema": "unified-workflow/v1",
+  "id": "l2f-real-repo-disposable-writes",
+  "version": 1,
+  "description": "L2f real co-cli/stridectl disposable worktree writes, integration, and rollback; real OpenRouter provider, writes enabled only inside disposable worktrees, L3 held.",
+  "on_failure": "preserve",
+  "dry_run": false,
+  "steps": [
+    {
+      "id": "co-cli-discover",
+      "type": "discover",
+      "repo": "co-cli"
+    },
+    {
+      "id": "co-cli-plan",
+      "type": "plan",
+      "repo": "co-cli",
+      "depends_on": [
+        "co-cli-discover"
+      ]
+    },
+    {
+      "id": "co-cli-implement",
+      "type": "implement",
+      "repo": "co-cli",
+      "depends_on": [
+        "co-cli-plan"
+      ],
+      "idempotency_key": "l2f:co-cli:marker",
+      "change": {
+        "path": "docs/marker.txt",
+        "content": "l2b-prep-co-cli\n"
+      },
+      "lease_repos": [
+        "co-cli"
+      ],
+      "lease": {
+        "permitted_write_roots": [
+          "docs"
+        ],
+        "pin_base_HEAD": true,
+        "heartbeat_s": 30,
+        "expires_s": 300,
+        "ai_guard": true,
+        "ask_first": true,
+        "fencing_generation": 1,
+        "authorization_ref": "L2f/operator/2027-01-01"
+      },
+      "approval": {
+        "approved": true,
+        "approver": "operator",
+        "policy_version": "L2b-prep/1",
+        "authorization_ref": "L2f/operator/2027-01-01",
+        "grant_id": "L2f/operator/2027-01-01"
+      },
+      "console": {
+        "action": "implement",
+        "allowed_actions": [
+          "implement",
+          "integrate"
+        ],
+        "write_roots": [
+          "docs"
+        ],
+        "ask_first": true,
+        "ai_guard": true,
+        "approval_ref": "L2f/operator/2027-01-01"
+      }
+    },
+    {
+      "id": "co-cli-review",
+      "type": "review",
+      "repo": "co-cli",
+      "depends_on": [
+        "co-cli-implement"
+      ]
+    },
+    {
+      "id": "co-cli-integrate",
+      "type": "integrate",
+      "repo": "co-cli",
+      "depends_on": [
+        "co-cli-review"
+      ],
+      "approval": {
+        "approved": true,
+        "approver": "operator",
+        "policy_version": "L2b-prep/1",
+        "authorization_ref": "L2f/operator/2027-01-01",
+        "grant_id": "L2f/operator/2027-01-01"
+      },
+      "worktree": {
+        "integration_authorization": {
+          "approved": true,
+          "approver": "operator",
+          "policy_version": "L2b-prep/1",
+          "authorization_ref": "L2f/operator/2027-01-01",
+          "grant_id": "L2f/operator/2027-01-01"
+        },
+        "evidence": "run-report.json + .audit/events.jsonl"
+      },
+      "console": {
+        "action": "integrate",
+        "allowed_actions": [
+          "implement",
+          "integrate"
+        ],
+        "write_roots": [
+          "docs"
+        ],
+        "ask_first": true,
+        "ai_guard": true,
+        "approval_ref": "L2f/operator/2027-01-01"
+      }
+    },
+    {
+      "id": "co-cli-measure",
+      "type": "measure",
+      "repo": "co-cli",
+      "depends_on": [
+        "co-cli-integrate"
+      ],
+      "test_command": "python3 -c \"from pathlib import Path; assert Path('docs/marker.txt').read_text().strip() == 'l2b-prep-co-cli'\""
+    },
+    {
+      "id": "co-cli-handoff",
+      "type": "handoff",
+      "repo": "co-cli",
+      "depends_on": [
+        "co-cli-measure"
+      ]
+    },
+    {
+      "id": "stridectl-discover",
+      "type": "discover",
+      "repo": "stridectl"
+    },
+    {
+      "id": "stridectl-plan",
+      "type": "plan",
+      "repo": "stridectl",
+      "depends_on": [
+        "co-cli-implement",
+        "stridectl-discover"
+      ]
+    },
+    {
+      "id": "stridectl-implement",
+      "type": "implement",
+      "repo": "stridectl",
+      "depends_on": [
+        "stridectl-plan",
+        "co-cli-implement"
+      ],
+      "idempotency_key": "l2f:stridectl:marker",
+      "change": {
+        "path": "runtime/marker.txt",
+        "content": "l2b-prep-stridectl\n"
+      },
+      "lease_repos": [
+        "co-cli",
+        "stridectl"
+      ],
+      "lease": {
+        "permitted_write_roots": [
+          "runtime"
+        ],
+        "pin_base_HEAD": true,
+        "heartbeat_s": 30,
+        "expires_s": 300,
+        "ai_guard": true,
+        "ask_first": true,
+        "fencing_generation": 1,
+        "authorization_ref": "L2f/operator/2027-01-01"
+      },
+      "approval": {
+        "approved": true,
+        "approver": "operator",
+        "policy_version": "L2b-prep/1",
+        "authorization_ref": "L2f/operator/2027-01-01",
+        "grant_id": "L2f/operator/2027-01-01"
+      },
+      "console": {
+        "action": "implement",
+        "allowed_actions": [
+          "implement",
+          "integrate"
+        ],
+        "write_roots": [
+          "runtime"
+        ],
+        "ask_first": true,
+        "ai_guard": true,
+        "approval_ref": "L2f/operator/2027-01-01"
+      }
+    },
+    {
+      "id": "stridectl-review",
+      "type": "review",
+      "repo": "stridectl",
+      "depends_on": [
+        "stridectl-implement"
+      ]
+    },
+    {
+      "id": "stridectl-integrate",
+      "type": "integrate",
+      "repo": "stridectl",
+      "depends_on": [
+        "stridectl-review"
+      ],
+      "approval": {
+        "approved": true,
+        "approver": "operator",
+        "policy_version": "L2b-prep/1",
+        "authorization_ref": "L2f/operator/2027-01-01",
+        "grant_id": "L2f/operator/2027-01-01"
+      },
+      "worktree": {
+        "integration_authorization": {
+          "approved": true,
+          "approver": "operator",
+          "policy_version": "L2b-prep/1",
+          "authorization_ref": "L2f/operator/2027-01-01",
+          "grant_id": "L2f/operator/2027-01-01"
+        },
+        "evidence": "run-report.json + .audit/events.jsonl"
+      },
+      "console": {
+        "action": "integrate",
+        "allowed_actions": [
+          "implement",
+          "integrate"
+        ],
+        "write_roots": [
+          "runtime"
+        ],
+        "ask_first": true,
+        "ai_guard": true,
+        "approval_ref": "L2f/operator/2027-01-01"
+      }
+    },
+    {
+      "id": "stridectl-measure",
+      "type": "measure",
+      "repo": "stridectl",
+      "depends_on": [
+        "stridectl-integrate"
+      ],
+      "test_command": "python3 -c \"from pathlib import Path; assert Path('runtime/marker.txt').read_text().strip() == 'l2b-prep-stridectl'\""
+    },
+    {
+      "id": "stridectl-handoff",
+      "type": "handoff",
+      "repo": "stridectl",
+      "depends_on": [
+        "stridectl-measure"
+      ]
+    }
+  ],
+  "writes_disabled": false
+}
