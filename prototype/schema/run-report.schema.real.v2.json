@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "unified-workspace-run-report/v2-real",
+  "title": "Unified Workspace Real-Provider Run Report v2",
+  "type": "object",
+  "required": [
+    "schema",
+    "run_id",
+    "manifest_sha256",
+    "workflow_sha256",
+    "execution",
+    "verification",
+    "disposition",
+    "steps",
+    "limitations",
+    "policy_version",
+    "authorization",
+    "lease",
+    "worktree",
+    "provider",
+    "telemetry",
+    "audit",
+    "rollback",
+    "demotion",
+    "evidence_refs",
+    "dry_run",
+    "writes_disabled"
+  ],
+  "properties": {
+    "schema": {"const": "unified-workspace-run-report/v2-real"},
+    "run_id": {"type": "string", "minLength": 1},
+    "manifest_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "workflow_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "fault": {"type": "string"},
+    "synthetic": {"type": "boolean"},
+    "real_provider": {"type": "boolean"},
+    "execution": {"enum": ["succeeded", "failed", "blocked"]},
+    "verification": {"enum": ["passed", "failed", "pending"]},
+    "disposition": {"enum": ["completed", "open", "dry_run"]},
+    "dry_run": {"type": "boolean"},
+    "writes_disabled": {"type": "boolean"},
+    "policy_version": {"type": "string", "minLength": 1},
+    "authorization": {
+      "type": "object",
+      "required": ["authorization_ref", "grants_execution_authority"],
+      "properties": {
+        "authorization_ref": {"type": "string"},
+        "grants_execution_authority": {"const": false},
+        "permission_class": {"type": "string"},
+        "mutation_class": {"type": "string"},
+        "reversibility": {"type": "string"},
+        "step_approvals": {"type": "array", "items": {"type": "object"}}
+      }
+    },
+    "lease": {
+      "type": "object",
+      "required": ["scope", "permitted_write_roots", "pin_base_HEAD", "heartbeat_s", "expires_s", "fencing_generation", "ai_guard", "ask_first"],
+      "properties": {
+        "scope": {"const": "run-scope simulation"},
+        "permitted_write_roots": {"type": "array", "items": {"type": "string"}},
+        "pin_base_HEAD": {"type": "boolean"},
+        "heartbeat_s": {"type": "number"},
+        "expires_s": {"type": "number"},
+        "fencing_generation": {"type": "integer"},
+        "ai_guard": {"type": "boolean"},
+        "ask_first": {"type": "boolean"},
+        "allowlist": {"type": "array", "items": {"type": "string"}},
+        "allowlist_sha256": {"type": "string"},
+        "status": {"type": "string"}
+      }
+    },
+    "worktree": {
+      "type": "object",
+      "required": ["allowlist", "allowlist_sha256", "commit_push_merge", "push", "remote_merge"],
+      "properties": {
+        "allowlist": {"type": "array", "items": {"type": "string"}},
+        "allowlist_sha256": {"type": "string"},
+        "base_HEAD": {"type": "string"},
+        "before_status": {"type": "string"},
+        "after_status": {"type": "string"},
+        "changed_paths": {"type": "array", "items": {"type": "string"}},
+        "evidence": {"type": "string"},
+        "commit_push_merge": {"const": "separate"},
+        "push": {"const": false},
+        "remote_merge": {"const": false},
+        "local_merge": {"type": "boolean"}
+      }
+    },
+    "provider": {
+      "type": "object",
+      "required": ["provider", "model", "real", "provider_mode"],
+      "properties": {
+        "provider": {"type": "string"},
+        "model": {"type": "string"},
+        "real": {"type": "boolean"},
+        "provider_mode": {"enum": ["live", "blocked"]},
+        "zero_auto_spawn": {"type": "boolean"},
+        "billing_allowed": {"type": "boolean"},
+        "base_url": {"type": "string"},
+        "keystore_path": {"type": "string"},
+        "keystore_read_only": {"type": "boolean"},
+        "keystore_key_present": {"type": "boolean"}
+      }
+    },
+    "telemetry": {
+      "type": "object",
+      "required": [
+        "tokens",
+        "usd",
+        "calls",
+        "zero_auto_spawn",
+        "keystore",
+        "quota",
+        "billing_allowed",
+        "latency_ms",
+        "prompt_tokens",
+        "completion_tokens",
+        "total_tokens",
+        "cost_usd",
+        "http_status"
+      ],
+      "properties": {
+        "tokens": {"type": "integer", "minimum": 0},
+        "usd": {"type": "number", "minimum": 0},
+        "calls": {"type": "integer", "minimum": 0},
+        "zero_auto_spawn": {"const": true},
+        "keystore": {"type": "object"},
+        "quota": {"type": "object"},
+        "billing_allowed": {"type": "boolean"},
+        "spend_cap_usd": {"type": "number"},
+        "run_cap_usd": {"type": "number"},
+        "token_cap_total": {"type": "integer"},
+        "token_cap_run": {"type": "integer"},
+        "max_retries": {"type": "integer", "minimum": 0},
+        "step_timeout_s": {"type": "number"},
+        "run_timeout_s": {"type": "number"},
+        "latency_ms": {"type": "number", "minimum": 0},
+        "prompt_tokens": {"type": "integer", "minimum": 0},
+        "completion_tokens": {"type": "integer", "minimum": 0},
+        "total_tokens": {"type": "integer", "minimum": 0},
+        "cost_usd": {"type": "number", "minimum": 0},
+        "http_status": {"type": ["integer", "null"]},
+        "keystore_path": {"type": "string"},
+        "keystore_read_only": {"type": "boolean"},
+        "keystore_key_present": {"type": "boolean"}
+      }
+    },
+    "audit": {
+      "type": "object",
+      "required": ["path", "event_count", "events", "provenance"],
+      "properties": {
+        "path": {"type": "string"},
+        "event_count": {"type": "integer", "minimum": 0},
+        "events": {"type": "array", "items": {"type": "object"}},
+        "provenance": {"type": "object"}
+      }
+    },
+    "rollback": {"type": "object"},
+    "demotion": {"type": "object"},
+    "evidence_refs": {"type": "array", "items": {"type": "string"}},
+    "steps": {"type": "array", "items": {"type": "object"}},
+    "partial": {"type": ["object", "null"]},
+    "limitations": {"type": "array", "items": {"type": "string"}, "minItems": 1}
+  }
+}

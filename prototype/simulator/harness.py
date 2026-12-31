@@ -16,11 +16,12 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import l2b_gates
+from . import l2b_gates, l2b_live_gates
 
 MANIFEST_SCHEMA = "unified-workspace-manifest/v1"
 WORKFLOW_SCHEMA = "unified-workflow/v1"
 REPORT_SCHEMA = "unified-workspace-run-report/v1"
+REPORT_SCHEMA_REAL = "unified-workspace-run-report/v2-real"
 REPORT_SCHEMA_V2 = "unified-workspace-run-report/v2"
 STEP_TYPES = {"discover", "plan", "implement", "review", "integrate", "measure", "handoff"}
 BLOCKED_CODES = {"kill_switch_active", "lease_conflict", "plan_blocked", "dependency_not_ready"}
@@ -401,6 +402,7 @@ class Context:
         self.run_id = run_id
         self.fault = fault
         self.l2b_prep = "L2b-prep-schema-gates" in manifest.get("evaluation", {}).get("levels", [])
+        self.l2b_live = "L2b-live-dry-run" in manifest.get("evaluation", {}).get("levels", [])
         self.report_schema = manifest.get("report_schema", REPORT_SCHEMA)
         self.dry_run = bool(workflow.get("dry_run") or manifest.get("policy", {}).get("dry_run", False))
         self.telemetry: dict[str, Any] = {"tokens": 0, "usd": 0.0, "calls": 0}
@@ -414,10 +416,16 @@ class Context:
         if self.l2b_prep:
             self.audit_path = run_dir / ".audit" / "events.jsonl"
             self.preflight = l2b_gates.preflight_l2b_prep(manifest, workflow)
+        elif self.l2b_live:
+            self.audit_path = run_dir / ".audit" / "events.jsonl"
+            self.preflight = l2b_live_gates.preflight_l2b_live(manifest, workflow)
         self.repos: dict[str, FakeRepo] = {}
         self.leases = LeaseStore(run_dir, manifest)
         self.idempotency = IdempotencyStore(run_dir)
-        self.provider = FakeProvider(fault)
+        if self.l2b_live:
+            self.provider = l2b_live_gates.OpenRouterProvider(self.preflight, self, fault)
+        else:
+            self.provider = FakeProvider(fault)
         self.implemented_branches: dict[str, str] = {}
         self.started = time.time()
 
@@ -467,7 +475,7 @@ def _implement(ctx: Context, step: dict[str, Any]) -> dict[str, Any]:
         repo._git("worktree", "remove", "-f", str(wt_path), check=False)
         repo._git("branch", "-D", branch, check=False)
 
-    if ctx.l2b_prep:
+    if ctx.l2b_prep or ctx.l2b_live:
         return _implement_l2b_prep(ctx, step, repo_id, key, change, request_hash, branch, wt_path)
 
     acquired: list[str] = []
@@ -603,21 +611,29 @@ def _execute_step(ctx: Context, step: dict[str, Any]) -> dict[str, Any]:
     if step_type == "plan":
         if ctx.l2b_prep:
             l2b_gates.assert_provider_budget(ctx, "plan")
+        if ctx.l2b_live:
+            l2b_live_gates.assert_live_budget(ctx, "plan")
         result = ctx.provider.plan(repo_id, step)
         if ctx.l2b_prep:
             l2b_gates.record_provider_call(ctx, "plan", result)
+        if ctx.l2b_live:
+            l2b_live_gates.record_live_provider_call(ctx, "plan", result)
         if result.get("status") != "ok":
             raise WorkflowFailure("plan_blocked", str(result.get("reason", "plan blocked")), {"step": step["id"]})
         return result
     if step_type == "implement":
         return _implement(ctx, step)
     if step_type == "review":
-        if ctx.l2b_prep and ctx.dry_run:
+        if (ctx.l2b_prep or ctx.l2b_live) and ctx.dry_run:
             if ctx.l2b_prep:
                 l2b_gates.assert_provider_budget(ctx, "review")
+            if ctx.l2b_live:
+                l2b_live_gates.assert_live_budget(ctx, "review")
             result = ctx.provider.review(repo_id, step)
             if ctx.l2b_prep:
                 l2b_gates.record_provider_call(ctx, "review", result)
+            if ctx.l2b_live:
+                l2b_live_gates.record_live_provider_call(ctx, "review", result)
             return {"status": "dry_run", "repo": repo_id, "review": result, "dry_run": True, "writes_disabled": True}
         branch = ctx.implemented_branches.get(repo_id)
         if not branch:
@@ -639,7 +655,7 @@ def _execute_step(ctx: Context, step: dict[str, Any]) -> dict[str, Any]:
         branch = ctx.implemented_branches.get(repo_id)
         if not branch:
             raise WorkflowFailure("missing_implementation", f"no implemented branch for {repo_id}", {"step": step["id"]})
-        if ctx.l2b_prep:
+        if ctx.l2b_prep or ctx.l2b_live:
             implement_result = ctx.implemented_results.get(repo_id)
             if not implement_result:
                 raise WorkflowFailure("missing_implementation", f"no implement result for {repo_id}", {"step": step["id"]})
@@ -665,7 +681,7 @@ def _execute_step(ctx: Context, step: dict[str, Any]) -> dict[str, Any]:
         repo.merge(branch)
         return {"status": "ok", "merged_branch": branch, "head": repo.head()}
     if step_type == "measure":
-        if ctx.l2b_prep and ctx.dry_run:
+        if (ctx.l2b_prep or ctx.l2b_live) and ctx.dry_run:
             ctx.audit_event("dry_run_measure_skipped", step=step["id"])
             return {"status": "dry_run", "dry_run": True, "writes_disabled": True, "skipped": True}
         if ctx.fault == "test_fail":
@@ -702,8 +718,10 @@ def run_workflow(
     workflow_path = Path(workflow_path)
     manifest = _load_json(manifest_path)
     workflow = _load_json(workflow_path)
-    validate_manifest(manifest)
-    validate_workflow(workflow)
+    is_live = "L2b-live-dry-run" in manifest.get("evaluation", {}).get("levels", [])
+    if not is_live:
+        validate_manifest(manifest)
+        validate_workflow(workflow)
 
     run_dir = Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -755,6 +773,22 @@ def run_workflow(
             "Formal role-lock for direct burn/relay paths remains a separate design.",
         ],
     }
+    if is_live:
+        report["schema"] = REPORT_SCHEMA_REAL
+        report["synthetic"] = False
+        report["real_provider"] = True
+        report["level"] = "L2b-live-dry-run"
+        report["scope"]["live_provider"] = True
+        report["limitations"] = [
+            "L2b live dry-run uses the real OpenRouter adapter and read-only keystore lookup.",
+            "No target-repo writes, commits, pushes, merges, or L3; dry_run/writes_disabled are true.",
+            "Actual usage/cost/latency/HTTP telemetry is recorded when provider calls succeed; a blocked preflight has zero tokens/spend and no call.",
+            "The run lease is a run-scope execution guard, not a production role-lock or authorization grant.",
+        ]
+        report["next_steps"] = [
+            "L3 live/overnight only with separate explicit authorization, quota/spend guards, rollback/demotion, and worktree writes.",
+            "Formal role-lock for direct burn/relay paths remains a separate design.",
+        ]
 
     failure: tuple[str, str, str, dict[str, Any] | None] | None = None
     try:
@@ -847,7 +881,9 @@ def run_workflow(
             report["error"] = {"code": code, "message": message}
             if partial:
                 report["partial"] = partial
-        if ctx.l2b_prep and ctx.report_schema == REPORT_SCHEMA_V2:
+        if ctx.l2b_live:
+            report = l2b_live_gates.build_live_report(ctx, report)
+        elif ctx.l2b_prep and ctx.report_schema == REPORT_SCHEMA_V2:
             report = l2b_gates.build_l2b_report(ctx, report)
     finally:
         for lease in ctx.leases.dir.glob("*.lease"):
