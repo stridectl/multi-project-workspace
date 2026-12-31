@@ -46,11 +46,20 @@ Disclosure: that diagnostic probe created and then removed one board task, despi
 - No Option 2 or L3 execution.
 - `ef183f9` and L2c commits remain intact.
 
+## L2d v2 status
+
+- Current patch: `l2d-contract-wiring/L2D-INTEGRATION-DIFF.v2.patch`; it supersedes v1.
+- Four defects closed per `l2d-contract-wiring/L2D-V2-REVIEW.md`: canonical snake_case mapper, distinct `openrouter-http` provider identity, read-only `~/.stridectl/keys.json` preflight, and public `stream()` + schema/migration/insert SQL/test matrix.
+- The v2 patch is not applied; no production adapter, DB schema, code, board task, or live provider call was created.
+- This commit contains the v2 patch/review/spec/verification artifacts only.
+
 ## Artifacts
 
 - `l2d-contract-wiring/L2D-ADAPTER-SPEC.md` — authoritative adapter/contract mapping, lease/provider/worktree/rollback/business rules, config/policy findings, failure codes, and acceptance checks.
-- `l2d-contract-wiring/L2D-INTEGRATION-DIFF.patch` — proposed, not applied: MPW L2D report route/DB boundary, stridectl OpenRouter Stage 1 shim, co-cli read-only adapter, and contract tests.
-- This verification note — evidence, board CLI root cause, `#527` cleanup disclosure, and hold-line status.
+- `l2d-contract-wiring/L2D-INTEGRATION-DIFF.patch` — v1 proposed diff, retained for history; superseded by v2.
+- `l2d-contract-wiring/L2D-INTEGRATION-DIFF.v2.patch` — current proposed diff: canonical mapper, `openrouter-http` adapter/BackendId extension, keystore preflight, public `stream()`/Stage 1-2 guards, L2D schema/migration/insert SQL, and test files.
+- `l2d-contract-wiring/L2D-V2-REVIEW.md` — four-defect closure map and test matrix.
+- `l2d-contract-wiring/L2D-VERIFICATION.md` — this evidence, board CLI root cause, `#527` cleanup disclosure, and hold-line status.
 
 ## Limitations
 

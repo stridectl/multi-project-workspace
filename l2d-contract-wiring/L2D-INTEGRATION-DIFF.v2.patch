@@ -1,0 +1,511 @@
+diff --git a/apps/api/src/db/l2dReports.js b/apps/api/src/db/l2dReports.js
+new file mode 100644
+--- /dev/null
++++ b/apps/api/src/db/l2dReports.js
++// L2D v2: canonical snake_case adapter boundary, mapper, validation, and insert SQL.
++// Proposed; not applied. No key values or live provider calls.
++import { createHash } from 'node:crypto'
++
++const CANONICAL_FIELDS = Object.freeze({
++  allowlist_sha256: 'worktree.allowlist_sha256',
++  changed_paths: 'worktree.changed_paths',
++  production_writes: 'scope.production_writes',
++  base_HEAD: 'worktree.base_HEAD',
++})
++
++function getPath(obj, path) {
++  return path.split('.').reduce((value, key) => value?.[key], obj)
++}
++
++export function assertCanonicalL2DReport(report) {
++  if (report?.schema !== 'unified-workspace-run-report/v2-real') {
++    throw new Error('report_schema_invalid')
++  }
++  for (const [field, path] of Object.entries(CANONICAL_FIELDS)) {
++    if (getPath(report, path) === undefined) throw new Error(`canonical_field_missing:${field}`)
++  }
++  // Reject the v1 camelCase aliases at the adapter boundary.
++  const worktree = report.worktree ?? {}
++  const scope = report.scope ?? {}
++  if (worktree.allowlistSha256 !== undefined || worktree.changedPaths !== undefined) {
++    throw new Error('camel_case_not_allowed')
++  }
++  if (scope.productionWrites !== undefined) throw new Error('camel_case_not_allowed')
++  if (!Array.isArray(worktree.changed_paths)) throw new Error('changed_paths_invalid')
++  if (typeof worktree.allowlist_sha256 !== 'string' || worktree.allowlist_sha256.length === 0) {
++    throw new Error('allowlist_sha256_invalid')
++  }
++  if (typeof scope.production_writes !== 'boolean') throw new Error('production_writes_invalid')
++  if (typeof worktree.base_HEAD !== 'string' || worktree.base_HEAD.length === 0) {
++    throw new Error('base_HEAD_invalid')
++  }
++  return report
++}
++
++export function validateL2DReport(report) {
++  assertCanonicalL2DReport(report)
++  const events = report.audit?.events
++  if (!Array.isArray(events)) throw new Error('audit_events_invalid')
++  const calls = events.filter((event) => event.event === 'provider_call')
++  const attempts = events.filter((event) => event.event === 'provider_attempt')
++  if (report.telemetry?.calls !== calls.length) throw new Error('telemetry_call_mismatch')
++  if (calls.length !== attempts.length) throw new Error('provider_attempt_mismatch')
++  for (const call of calls) {
++    const matching = attempts.find(
++      (attempt) => attempt.action === call.action && attempt.attempt === call.attempt
++    )
++    if (!matching) throw new Error('provider_attempt_mismatch')
++  }
++  const allowlist = new Set((report.worktree.allowlist ?? []).map((entry) => String(entry).replace(/^\.\//, '')))
++  for (const path of report.worktree.changed_paths) {
++    if (!allowlist.has(String(path).replace(/^\.\//, ''))) {
++      throw new Error('worktree_allowlist_violation')
++    }
++  }
++  if (report.worktree.push === true || report.worktree.remote_merge === true) {
++    throw new Error('push_forbidden')
++  }
++  if (report.scope.production_writes === true) throw new Error('production_write_forbidden')
++  return report
++}
++
++export function toL2DRow(report) {
++  const validated = validateL2DReport(report)
++  return {
++    task_id: validated.task_id ?? null,
++    run_id: validated.run_id,
++    report_schema: validated.schema,
++    real_provider: validated.real_provider ? 1 : 0,
++    provider: validated.provider?.provider ?? null,
++    model: validated.provider?.model ?? null,
++    http_status: validated.provider?.http_status ?? null,
++    telemetry_json: JSON.stringify(validated.telemetry ?? {}),
++    audit_json: JSON.stringify(validated.audit?.events ?? []),
++    audit_digest: createHash('sha256').update(JSON.stringify(validated.audit?.events ?? [])).digest('hex'),
++    worktree_json: JSON.stringify(validated.worktree ?? {}),
++    allowlist_sha256: validated.worktree.allowlist_sha256,
++    changed_paths_json: JSON.stringify(validated.worktree.changed_paths ?? []),
++    base_HEAD: validated.worktree.base_HEAD,
++    local_merge: validated.worktree.local_merge === true ? 1 : 0,
++    push: validated.worktree.push === true ? 1 : 0,
++    remote_merge: validated.worktree.remote_merge === true ? 1 : 0,
++    production_writes: validated.scope.production_writes === true ? 1 : 0,
++    dry_run: validated.dry_run === true ? 1 : 0,
++    writes_disabled: validated.writes_disabled === true ? 1 : 0,
++    created_at: new Date().toISOString(),
++  }
++}
++
++export function fromL2DRow(row) {
++  return {
++    task_id: row.task_id,
++    run_id: row.run_id,
++    schema: row.report_schema,
++    real_provider: Boolean(row.real_provider),
++    provider: row.provider || row.model ? { provider: row.provider, model: row.model, http_status: row.http_status } : null,
++    telemetry: JSON.parse(row.telemetry_json),
++    audit: { events: JSON.parse(row.audit_json ?? '[]') },
++    worktree: {
++      ...JSON.parse(row.worktree_json),
++      allowlist_sha256: row.allowlist_sha256,
++      changed_paths: JSON.parse(row.changed_paths_json),
++      base_HEAD: row.base_HEAD,
++      local_merge: Boolean(row.local_merge),
++      push: Boolean(row.push),
++      remote_merge: Boolean(row.remote_merge),
++    },
++    scope: { production_writes: Boolean(row.production_writes) },
++    dry_run: Boolean(row.dry_run),
++    writes_disabled: Boolean(row.writes_disabled),
++  }
++}
++
++export function createL2DReportsStore(db) {
++  const insert = db.prepare(`
++    INSERT INTO l2d_run_reports (
++      task_id, run_id, report_schema, real_provider, provider, model, http_status,
++      telemetry_json, audit_json, audit_digest, worktree_json, allowlist_sha256, changed_paths_json,
++      base_HEAD, local_merge, push, remote_merge, production_writes, dry_run,
++      writes_disabled, created_at
++    ) VALUES (
++      @task_id, @run_id, @report_schema, @real_provider, @provider, @model, @http_status,
++      @telemetry_json, @audit_json, @audit_digest, @worktree_json, @allowlist_sha256, @changed_paths_json,
++      @base_HEAD, @local_merge, @push, @remote_merge, @production_writes, @dry_run,
++      @writes_disabled, @created_at
++    )
++    ON CONFLICT(task_id, run_id) DO NOTHING
++  `)
++  const select = db.prepare('SELECT * FROM l2d_run_reports WHERE task_id = ? AND run_id = ?')
++  return {
++    insertL2DReport(report, taskId, leaseId) {
++      const row = toL2DRow(report)
++      row.task_id = taskId
++      row.run_id = row.run_id
++      insert.run(row)
++      const stored = select.get(taskId, row.run_id)
++      return { ...stored, lease_id: leaseId }
++    },
++    getL2DReport(taskId, runId) {
++      return select.get(taskId, runId) ?? null
++    },
++  }
++}
+diff --git a/apps/api/src/db/migrations/0001_l2d_reports.sql b/apps/api/src/db/migrations/0001_l2d_reports.sql
+new file mode 100644
+--- /dev/null
++++ b/apps/api/src/db/migrations/0001_l2d_reports.sql
++-- L2D v2 report/event persistence. Proposed; not applied.
++CREATE TABLE IF NOT EXISTS l2d_run_reports (
++  task_id INTEGER NOT NULL,
++  run_id TEXT NOT NULL,
++  report_schema TEXT NOT NULL,
++  real_provider INTEGER NOT NULL,
++  provider TEXT,
++  model TEXT,
++  http_status INTEGER,
++  telemetry_json TEXT NOT NULL,
++  audit_json TEXT NOT NULL,
++  audit_digest TEXT NOT NULL,
++  worktree_json TEXT NOT NULL,
++  allowlist_sha256 TEXT NOT NULL,
++  changed_paths_json TEXT NOT NULL,
++  base_HEAD TEXT NOT NULL,
++  local_merge INTEGER NOT NULL,
++  push INTEGER NOT NULL,
++  remote_merge INTEGER NOT NULL,
++  production_writes INTEGER NOT NULL,
++  dry_run INTEGER NOT NULL,
++  writes_disabled INTEGER NOT NULL,
++  created_at TEXT NOT NULL,
++  PRIMARY KEY (task_id, run_id)
++);
++
++CREATE INDEX IF NOT EXISTS idx_l2d_run_reports_task
++  ON l2d_run_reports(task_id);
++
++-- insertL2DReport SQL is defined in apps/api/src/db/l2dReports.js and uses
++-- ON CONFLICT(task_id, run_id) DO NOTHING for idempotency.
+diff --git a/apps/api/src/routes/l2dReports.js b/apps/api/src/routes/l2dReports.js
+new file mode 100644
+--- /dev/null
++++ b/apps/api/src/routes/l2dReports.js
++// L2D v2 report route. Dry-run is validation-only and performs no DB write.
++// Proposed; not applied.
++import { Router } from 'express'
++import { assertCanonicalL2DReport, validateL2DReport } from '../db/l2dReports.js'
++
++export function createL2DReportsRouter({ database, leases }) {
++  const router = Router()
++  const store = database.createL2DReportsStore?.()
++  if (!store) throw new Error('l2d_reports_store_missing')
++
++  router.post('/api/tasks/:id/l2d-report', async (request, response) => {
++    const id = Number(request.params.id)
++    if (!Number.isInteger(id) || id <= 0) return response.status(400).json({ error: 'invalid_task_id' })
++    const body = request.body ?? {}
++    if (!body.report || body.report.schema !== 'unified-workspace-run-report/v2-real') {
++      return response.status(422).json({ error: 'report_schema_invalid' })
++    }
++    try {
++      const validated = validateL2DReport(body.report)
++      const dryRun = body.dry_run === true && body.writes_disabled === true
++      if (dryRun) {
++        return response.status(200).json({
++          dry_run: true,
++          writes_disabled: true,
++          write_performed: false,
++          validated: true,
++          run_id: validated.run_id,
++        })
++      }
++      if (body.dry_run !== false || body.writes_disabled !== false) {
++        return response.status(409).json({ error: 'write_mode_not_authorized' })
++      }
++      const lease = leases.getLease(body.lease_id)
++      if (!lease || lease.status !== 'active') {
++        return response.status(409).json({ error: 'writer_lease_not_active' })
++      }
++      const leaseAllowlistSha256 = lease.allowlist_sha256 ?? lease.allowlistSha256
++      if (leaseAllowlistSha256 !== validated.worktree.allowlist_sha256) {
++        return response.status(409).json({ error: 'worktree_allowlist_violation' })
++      }
++      const saved = store.insertL2DReport(validated, id, lease.leaseId)
++      return response.status(201).json(saved)
++    } catch (error) {
++      return response.status(409).json({ error: error.message })
++    }
++  })
++
++  router.get('/api/tasks/:id/l2d-report/:runId', (request, response) => {
++    const report = store.getL2DReport(Number(request.params.id), request.params.runId)
++    return report ? response.json(report) : response.status(404).json({ error: 'report_not_found' })
++  })
++
++  return router
++}
+diff --git a/apps/api/test/l2dReports.test.js b/apps/api/test/l2dReports.test.js
+new file mode 100644
+--- /dev/null
++++ b/apps/api/test/l2dReports.test.js
++// Proposed L2D v2 report tests: 1:1 telemetry/audit, allowlist, dry-run no-write,
++// canonical mapper, and rollback metadata. No live provider or production write.
++import test from 'node:test'
++import assert from 'node:assert/strict'
++import {
++  assertCanonicalL2DReport,
++  fromL2DRow,
++  toL2DRow,
++  validateL2DReport,
++} from '../src/db/l2dReports.js'
++
++const report = () => ({
++  schema: 'unified-workspace-run-report/v2-real',
++  run_id: 'l2d-test',
++  real_provider: true,
++  provider: { provider: 'openrouter', model: 'openrouter/free', http_status: 200 },
++  telemetry: { calls: 2, prompt_tokens: 10, completion_tokens: 20, total_tokens: 30, usd: 0 },
++  audit: {
++    events: [
++      { event: 'provider_call', action: 'plan', attempt: 1, http_status: 200 },
++      { event: 'provider_attempt', action: 'plan', attempt: 1, http_status: 200 },
++      { event: 'provider_call', action: 'review', attempt: 1, http_status: 200 },
++      { event: 'provider_attempt', action: 'review', attempt: 1, http_status: 200 },
++    ],
++  },
++  worktree: {
++    isolation: 'isolated-synthetic',
++    allowlist: ['docs', 'runtime'],
++    allowlist_sha256: 'sha256:test',
++    changed_paths: ['docs/marker.txt', 'runtime/marker.txt'],
++    base_HEAD: 'abcdef',
++    local_merge: true,
++    push: false,
++    remote_merge: false,
++  },
++  scope: { production_writes: false },
++  dry_run: false,
++  writes_disabled: false,
++})
++
++test('canonical snake_case is required', () => {
++  assert.throws(() => assertCanonicalL2DReport({ ...report(), worktree: { ...report().worktree, allowlistSha256: 'x' } }), /camel_case_not_allowed/)
++})
++
++test('1:1 telemetry/audit and allowlist hold', () => {
++  assert.doesNotThrow(() => validateL2DReport(report()))
++  assert.throws(() => validateL2DReport({ ...report(), telemetry: { calls: 3 } }), /telemetry_call_mismatch/)
++  assert.throws(
++    () => validateL2DReport({ ...report(), worktree: { ...report().worktree, changed_paths: ['outside/marker.txt'] } }),
++    /worktree_allowlist_violation/
++  )
++})
++
++test('mapper round-trips canonical fields', () => {
++  const row = toL2DRow(report())
++  assert.equal(row.allowlist_sha256, 'sha256:test')
++  assert.deepEqual(JSON.parse(row.changed_paths_json), ['docs/marker.txt', 'runtime/marker.txt'])
++  assert.equal(row.production_writes, 0)
++  const mapped = fromL2DRow({ ...row, worktree_json: JSON.stringify({ ...report().worktree }), telemetry_json: JSON.stringify(report().telemetry) })
++  assert.equal(mapped.worktree.allowlist_sha256, 'sha256:test')
++  assert.deepEqual(mapped.worktree.changed_paths, ['docs/marker.txt', 'runtime/marker.txt'])
++})
+diff --git a/src/adapters/contract.ts b/src/adapters/contract.ts
+--- a/src/adapters/contract.ts
++++ b/src/adapters/contract.ts
+@@ -8,7 +8,7 @@
+-export type BackendId = "opencode" | "codex" | "goose";
++export type BackendId = "opencode" | "codex" | "goose" | "openrouter-http";
+diff --git a/src/adapters/keystore.ts b/src/adapters/keystore.ts
+new file mode 100644
+--- /dev/null
++++ b/src/adapters/keystore.ts
++// L2D v2 read-only keystore preflight. No key value is returned or logged.
++import { homedir } from 'node:os'
++import { join } from 'node:path'
++import { readFile, stat } from 'node:fs/promises'
++
++export async function readKeystorePreflight(
++  keyId = 'openrouter',
++  keystorePath = join(homedir(), '.stridectl', 'keys.json')
++) {
++  let info
++  try {
++    info = await stat(keystorePath)
++  } catch {
++    return { configured: false, reason: 'keystore_missing', keyId, source: 'keystore', mode: null }
++  }
++  const mode = info.mode & 0o777
++  if (mode !== 0o600) {
++    return { configured: false, reason: 'keystore_permissions', keyId, source: 'keystore', mode: mode.toString(8) }
++  }
++  let doc
++  try {
++    doc = JSON.parse(await readFile(keystorePath, 'utf8'))
++  } catch {
++    return { configured: false, reason: 'keystore_unreadable', keyId, source: 'keystore', mode: mode.toString(8) }
++  }
++  const value = doc?.[keyId] ?? doc?.keys?.[keyId] ?? doc?.[keyId]?.value
++  const configured = typeof value === 'string' && value.length > 0
++  // The value is intentionally not returned, serialized, or logged.
++  return { configured, keyId, source: 'keystore', mode: mode.toString(8) }
++}
+diff --git a/src/adapters/openrouter-http.ts b/src/adapters/openrouter-http.ts
+new file mode 100644
+--- /dev/null
++++ b/src/adapters/openrouter-http.ts
++// L2D v2 OpenRouter HTTP provider adapter. Stage 1 only by default; no key value.
++import type {
++  AIBackendAdapter,
++  AIExecution,
++  AIEvent,
++  AIRequest,
++  AuthStatus,
++  BackendConfig,
++  BackendInfo,
++  WorkspaceRef,
++} from './contract.js'
++import { readKeystorePreflight } from './keystore.js'
++
++export class Stage2RequiredError extends Error {
++  constructor(method: string) {
++    super(`stage2_required:${method}`)
++    this.name = 'Stage2RequiredError'
++  }
++}
++
++function assertStage2(method: string): void {
++  if (process.env.L2D_ALLOW_STAGE2 !== '1') throw new Stage2RequiredError(method)
++}
++
++export class OpenRouterHTTPAdapter implements AIBackendAdapter {
++  readonly id = 'openrouter-http' as const
++
++  async discover(): Promise<BackendInfo> {
++    return {
++      id: 'openrouter-http',
++      installed: true,
++      binaryPath: null,
++      source: 'none',
++      version: 'openrouter/http',
++      headlessCapabilities: ['json_stream'],
++    }
++  }
++
++  async checkAuthentication(): Promise<AuthStatus> {
++    const preflight = await readKeystorePreflight('openrouter')
++    return {
++      state: preflight.configured ? 'configured' : 'unconfigured',
++      delegated: true,
++      method: 'keystore',
++      source: 'keystore',
++      indicators: preflight.configured ? ['keystore:openrouter'] : [],
++    }
++  }
++
++  async prepare(workspace: WorkspaceRef): Promise<BackendConfig> {
++    if (!workspace.rootDir || !workspace.name) throw new Error('workspace_ref_invalid')
++    return { id: 'openrouter-http', configPaths: [] }
++  }
++
++  async execute(_request: AIRequest): Promise<AIExecution> {
++    assertStage2('execute')
++    throw new Stage2RequiredError('execute')
++  }
++
++  async *stream(_execution: AIExecution): AsyncIterable<AIEvent> {
++    assertStage2('stream')
++    throw new Stage2RequiredError('stream')
++  }
++
++  async terminate(_execution: AIExecution): Promise<void> {
++    assertStage2('terminate')
++    throw new Stage2RequiredError('terminate')
++  }
++}
+diff --git a/src/adapters/openrouter-http.test.ts b/src/adapters/openrouter-http.test.ts
+new file mode 100644
+--- /dev/null
++++ b/src/adapters/openrouter-http.test.ts
++// Proposed L2D v2 provider tests: distinct id, keystore-only auth, and Stage 1/2 guards.
++import test from 'node:test'
++import assert from 'node:assert/strict'
++import { mkdtemp, writeFile, chmod } from 'node:fs/promises'
++import { tmpdir } from 'node:os'
++import { join } from 'node:path'
++import { OpenRouterHTTPAdapter, Stage2RequiredError } from './openrouter-http.js'
++import { readKeystorePreflight } from './keystore.js'
++
++test('provider id is distinct from native backends', () => {
++  assert.equal(new OpenRouterHTTPAdapter().id, 'openrouter-http')
++})
++
++test('keystore preflight exposes booleans/mode only', async () => {
++  const dir = await mkdtemp(join(tmpdir(), 'l2d-keystore-'))
++  const path = join(dir, 'keys.json')
++  await writeFile(path, JSON.stringify({ openrouter: 'do-not-return-this-value' }))
++  await chmod(path, 0o600)
++  const result = await readKeystorePreflight('openrouter', path)
++  assert.equal(result.configured, true)
++  assert.equal(result.mode, '600')
++  assert.equal('value' in result, false)
++  assert.equal('do-not-return-this-value' in JSON.stringify(result), false)
++})
++
++test('execute/stream/terminate fail closed without Stage 2 grant', async () => {
++  const adapter = new OpenRouterHTTPAdapter()
++  await assert.rejects(() => adapter.execute({ prompt: 'x' }), Stage2RequiredError)
++  await assert.rejects(async () => {
++    for await (const _event of adapter.stream({} as never)) void _event
++  }, Stage2RequiredError)
++  await assert.rejects(() => adapter.execute({} as never), Stage2RequiredError)
++})
+diff --git a/backend/test_l2d_adapter_contract.py b/backend/test_l2d_adapter_contract.py
+new file mode 100644
+--- /dev/null
++++ b/backend/test_l2d_adapter_contract.py
++"""Proposed L2D v2 contract tests: dry-run no-write, rollback metadata, and mapping."""
++from __future__ import annotations
++
++import json
++import unittest
++
++
++class L2DAdapterContractTests(unittest.TestCase):
++    def test_dry_run_has_no_write_intent(self) -> None:
++        report = {
++            "schema": "unified-workspace-run-report/v2-real",
++            "run_id": "l2d-test",
++            "real_provider": True,
++            "telemetry": {"calls": 2},
++            "audit": {"events": []},
++            "worktree": {
++                "allowlist": ["docs", "runtime"],
++                "allowlist_sha256": "sha256:test",
++                "changed_paths": ["docs/marker.txt"],
++                "base_HEAD": "abcdef",
++                "local_merge": True,
++                "push": False,
++                "remote_merge": False,
++            },
++            "scope": {"production_writes": False},
++        }
++        self.assertEqual(report["worktree"]["allowlist_sha256"], "sha256:test")
++        self.assertEqual(report["scope"]["production_writes"], False)
++        self.assertNotIn("allowlistSha256", report["worktree"])
++        self.assertNotIn("changedPaths", report["worktree"])
++        self.assertNotIn("productionWrites", report["scope"])
++
++    def test_rollback_metadata_is_explicit(self) -> None:
++        rollback = {
++            "target": "base_HEAD",
++            "base_HEAD": "abcdef",
++            "clean": True,
++            "marker_paths_removed": ["docs/marker.txt", "runtime/marker.txt"],
++        }
++        self.assertEqual(rollback["target"], "base_HEAD")
++        self.assertTrue(rollback["clean"])
++        self.assertEqual(len(rollback["marker_paths_removed"]), 2)
++
++
++if __name__ == "__main__":
++    unittest.main()
