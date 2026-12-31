@@ -1,0 +1,225 @@
+diff --git a/apps/api/src/routes/l2dReports.js b/apps/api/src/routes/l2dReports.js
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/apps/api/src/routes/l2dReports.js
++// L2D read-only report adapter boundary. Proposed; not applied.
++// The route validates v2-real, requires a lease/binding, and refuses writes when
++// dry_run/writes_disabled is true. It never reads or emits key values.
++import { Router } from 'express'
++import { validateL2DReport } from '../db/l2dReports.js'
++
++export function createL2DReportsRouter({ database, leases, worktrees }) {
++  const router = Router()
++
++  router.post('/api/tasks/:id/l2d-report', async (request, response) => {
++    const id = Number(request.params.id)
++    if (!Number.isInteger(id) || id <= 0) return response.status(400).json({ error: 'invalid_task_id' })
++    const body = request.body ?? {}
++    const report = body.report
++    if (!report || report.schema !== 'unified-workspace-run-report/v2-real') {
++      return response.status(422).json({ error: 'report_schema_invalid' })
++    }
++    if (body.dry_run !== true || body.writes_disabled !== true) {
++      return response.status(409).json({ error: 'write_mode_not_authorized' })
++    }
++    try {
++      const validated = validateL2DReport(report)
++      const lease = leases.getLease(body.lease_id)
++      if (!lease || lease.status !== 'active') return response.status(409).json({ error: 'writer_lease_not_active' })
++      if (lease.allowlistSha256 !== validated.worktree.allowlistSha256) {
++        return response.status(409).json({ error: 'worktree_allowlist_violation' })
++      }
++      const saved = database.insertL2DReport({ taskId: id, report: validated, leaseId: lease.leaseId, dryRun: true })
++      return response.status(201).json(saved)
++    } catch (error) {
++      return response.status(409).json({ error: error.message })
++    }
++  })
++
++  router.get('/api/tasks/:id/l2d-report/:runId', (request, response) => {
++    const report = database.getL2DReport(Number(request.params.id), request.params.runId)
++    return report ? response.json(report) : response.status(404).json({ error: 'report_not_found' })
++  })
++
++  return router
++}
+diff --git a/apps/api/src/db/l2dReports.js b/apps/api/src/db/l2dReports.js
+new file mode 100644
+index 0000000..2222222
+--- /dev/null
++++ b/apps/api/src/db/l2dReports.js
++// L2D v2-real validation and persistence boundary. Proposed; not applied.
++// No key values; no live provider calls; dry-run only unless separately authorized.
++export function validateL2DReport(report) {
++  if (report.schema !== 'unified-workspace-run-report/v2-real') throw new Error('report_schema_invalid')
++  if (!Array.isArray(report.audit?.events)) throw new Error('audit_events_invalid')
++  const calls = report.audit.events.filter((event) => event.event === 'provider_call')
++  const attempts = report.audit.events.filter((event) => event.event === 'provider_attempt')
++  if (report.telemetry?.calls !== calls.length) throw new Error('telemetry_call_mismatch')
++  if (calls.length !== attempts.length) throw new Error('provider_attempt_mismatch')
++  const allowed = new Set((report.worktree?.allowlist ?? []).map((entry) => entry.replace(/^\.\//, '')))
++  for (const path of report.worktree?.changedPaths ?? report.worktree?.changed_paths ?? []) {
++    if (!allowed.has(path)) throw new Error('worktree_allowlist_violation')
++  }
++  if (report.worktree?.push || report.worktree?.remoteMerge || report.worktree?.remote_merge) {
++    throw new Error('push_forbidden')
++  }
++  if (report.scope?.productionWrites) throw new Error('production_write_forbidden')
++  return { ...report, worktree: { ...report.worktree, allowlistSha256: report.worktree?.allowlistSha256 ?? null } }
++}
+diff --git a/src/adapters/openrouter.ts b/src/adapters/openrouter.ts
+new file mode 100644
+index 0000000..3333333
+--- /dev/null
++++ b/src/adapters/openrouter.ts
++// Proposed OpenRouter adapter shim for the AIBackendAdapter contract.
++// L2d is Stage 1 only: discover/checkAuthentication/prepare are non-executing;
++// execute/stream/terminate fail closed unless an explicit Stage 2 grant exists.
++import type {
++  AIBackendAdapter,
++  AIExecution,
++  AIEvent,
++  AIRequest,
++  AuthStatus,
++  BackendConfig,
++  BackendInfo,
++  WorkspaceRef,
++} from './contract.js'
++
++export class Stage2RequiredError extends Error {
++  constructor(method: string) {
++    super(`stage2_required:${method}`)
++    this.name = 'Stage2RequiredError'
++  }
++}
++
++export class OpenRouterAdapter implements AIBackendAdapter {
++  readonly id = 'opencode' as const
++
++  async discover(): Promise<BackendInfo> {
++    return {
++      id: 'opencode',
++      installed: true,
++      binaryPath: null,
++      source: 'none',
++      version: 'openrouter/http',
++      headlessCapabilities: ['json_stream'],
++    }
++  }
++
++  async checkAuthentication(): Promise<AuthStatus> {
++    // Presence only. Never read, log, or return key values.
++    const configured = Boolean(process.env.OPENROUTER_API_KEY?.trim())
++    return {
++      state: configured ? 'configured' : 'unconfigured',
++      delegated: true,
++      method: 'native_env',
++      source: 'env',
++      indicators: configured ? ['OPENROUTER_API_KEY'] : [],
++    }
++  }
++
++  async prepare(workspace: WorkspaceRef): Promise<BackendConfig> {
++    if (!workspace.rootDir || !workspace.name) throw new Error('workspace_ref_invalid')
++    return { id: 'opencode', configPaths: [] }
++  }
++
++  async execute(_request: AIRequest): Promise<AIExecution> {
++    throw new Stage2RequiredError('execute')
++  }
++
++  async *_stream(_execution: AIExecution): AsyncIterable<AIEvent> {
++    throw new Stage2RequiredError('stream')
++  }
++
++  async terminate(_execution: AIExecution): Promise<void> {
++    throw new Stage2RequiredError('terminate')
++  }
++}
+diff --git a/backend/l2d_readonly.py b/backend/l2d_readonly.py
+new file mode 100644
+index 0000000..4444444
+--- /dev/null
++++ b/backend/l2d_readonly.py
++"""L2d read-only co-cli inventory/lease/attention adapter. Proposed; not applied."""
++from __future__ import annotations
++
++import json
++import subprocess
++from pathlib import Path
++from typing import Any
++
++from quota_evidence import path_within_root
++from session_inventory_core import parse_worktree_porcelain
++from swarm_steering import ALLOWED_ACTIONS
++
++
++class L2DReadOnlyError(Exception):
++    pass
++
++
++def read_worktrees(repo_root: str) -> list[dict[str, Any]]:
++    """Read-only git worktree inventory; no writes, no mutation."""
++    try:
++        proc = subprocess.run(
++            ["git", "-C", repo_root, "worktree", "list", "--porcelain"],
++            check=True,
++            capture_output=True,
++            text=True,
++            timeout=5,
++        )
++    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
++        raise L2DReadOnlyError('worktree_inventory_failed') from exc
++    return parse_worktree_porcelain(proc.stdout, repo_root)
++
++
++def assert_allowed_action(action: str) -> None:
++    if action not in ALLOWED_ACTIONS:
++        raise L2DReadOnlyError('action_not_allowlisted')
++
++
++def assert_path_within_root(path: str, root: str) -> None:
++    if not path_within_root(path, root):
++        raise L2DReadOnlyError('path_outside_root')
++
++
++def read_only_status(repo_root: str, worktree: str | None = None) -> dict[str, Any]:
++    """Read-only status; no lease acquire/release, no commits, no pushes."""
++    assert_allowed_action('status')
++    if worktree is not None:
++        assert_path_within_root(worktree, repo_root)
++    return {
++        'ok': True,
++        'worktrees': len(read_worktrees(repo_root)),
++        'selected_worktree': worktree,
++        'mutations': 'forbidden',
++    }
+diff --git a/backend/test_l2d_readonly.py b/backend/test_l2d_readonly.py
+new file mode 100644
+index 0000000..5555555
+--- /dev/null
++++ b/backend/test_l2d_readonly.py
++"""Proposed L2d read-only contract tests. No live provider or production writes."""
++from __future__ import annotations
++
++import unittest
++
++from l2d_readonly import L2DReadOnlyError, assert_allowed_action, assert_path_within_root
++
++
++class L2DReadOnlyTests(unittest.TestCase):
++    def test_allowed_action(self) -> None:
++        assert_allowed_action('status')
++
++    def test_disallowed_action_fails_closed(self) -> None:
++        with self.assertRaises(L2DReadOnlyError):
++            assert_allowed_action('lease_acquire')
++
++    def test_path_outside_root_fails_closed(self) -> None:
++        with self.assertRaises(L2DReadOnlyError):
++            assert_path_within_root('/etc/passwd', '/tmp/safe')
++
++
++if __name__ == '__main__':
++    unittest.main()
