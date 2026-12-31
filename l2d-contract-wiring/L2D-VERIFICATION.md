@@ -46,19 +46,21 @@ Disclosure: that diagnostic probe created and then removed one board task, despi
 - No Option 2 or L3 execution.
 - `ef183f9` and L2c commits remain intact.
 
-## L2d v2 status
+## L2d v2.1 status
 
-- Current patch: `l2d-contract-wiring/L2D-INTEGRATION-DIFF.v2.patch`; it supersedes v1.
-- Four defects closed per `l2d-contract-wiring/L2D-V2-REVIEW.md`: canonical snake_case mapper, distinct `openrouter-http` provider identity, read-only `~/.stridectl/keys.json` preflight, and public `stream()` + schema/migration/insert SQL/test matrix.
-- The v2 patch is not applied; no production adapter, DB schema, code, board task, or live provider call was created.
-- This commit contains the v2 patch/review/spec/verification artifacts only.
+- Current patch: `l2d-contract-wiring/L2D-INTEGRATION-DIFF.v2.1.patch`; it supersedes v2 and v1.
+- Five inspection findings closed per `l2d-contract-wiring/L2D-V2.1-REVIEW.md`: lease/fencing/report-hash persistence and conflict-safe idempotency; route/report flag cross-check with zero dry-run writes/mutations; concrete production rollback guard; `delegated:false` plus explicit Stage 2 grants; strict canonical read sanitization.
+- The v2.1 patch is not applied; no production adapter, DB schema, code, board task, or live provider call was created.
+- This commit contains the v2.1 patch/review/spec/verification artifacts only.
 
 ## Artifacts
 
 - `l2d-contract-wiring/L2D-ADAPTER-SPEC.md` — authoritative adapter/contract mapping, lease/provider/worktree/rollback/business rules, config/policy findings, failure codes, and acceptance checks.
-- `l2d-contract-wiring/L2D-INTEGRATION-DIFF.patch` — v1 proposed diff, retained for history; superseded by v2.
-- `l2d-contract-wiring/L2D-INTEGRATION-DIFF.v2.patch` — current proposed diff: canonical mapper, `openrouter-http` adapter/BackendId extension, keystore preflight, public `stream()`/Stage 1-2 guards, L2D schema/migration/insert SQL, and test files.
-- `l2d-contract-wiring/L2D-V2-REVIEW.md` — four-defect closure map and test matrix.
+- `l2d-contract-wiring/L2D-INTEGRATION-DIFF.patch` — v1 proposed diff, retained for history; superseded.
+- `l2d-contract-wiring/L2D-INTEGRATION-DIFF.v2.patch` — v2 proposed diff, retained for history; superseded by v2.1.
+- `l2d-contract-wiring/L2D-INTEGRATION-DIFF.v2.1.patch` — current proposed diff: persistent lease/fencing/report hashes, conflict-safe idempotency, route/flag cross-check, rollback guard, Stage 2 grants, `delegated:false`, strict read, and test files.
+- `l2d-contract-wiring/L2D-V2-REVIEW.md` — v2 closure map/test matrix (history).
+- `l2d-contract-wiring/L2D-V2.1-REVIEW.md` — five-finding closure map/test matrix.
 - `l2d-contract-wiring/L2D-VERIFICATION.md` — this evidence, board CLI root cause, `#527` cleanup disclosure, and hold-line status.
 
 ## Limitations

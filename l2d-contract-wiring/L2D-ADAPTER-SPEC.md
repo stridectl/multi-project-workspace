@@ -161,9 +161,9 @@ Failure codes: `worktree_allowlist_violation`, `lease_...` (`writer_lease_stale_
 
 ## 6. Integration diff
 
-`L2D-INTEGRATION-DIFF.v2.patch` is the current proposed diff and supersedes `L2D-INTEGRATION-DIFF.patch` (v1). It retains the same cross-language boundaries while correcting field normalization, provider identity, keystore auth source, and contract/schema/test completeness. See `L2D-V2-REVIEW.md` for the defect closure map and test matrix.
+`L2D-INTEGRATION-DIFF.v2.1.patch` is the current proposed diff and supersedes `L2D-INTEGRATION-DIFF.v2.patch` and `L2D-INTEGRATION-DIFF.patch` (v1). It retains the canonical boundaries while adding lease/fencing/report-hash persistence, conflict-safe idempotency, route/report flag cross-check, a concrete rollback guard, explicit Stage 2 grants, `delegated: false` for direct HTTP, and strict read sanitization. See `L2D-V2.1-REVIEW.md` for the five-finding closure map and test matrix.
 
-The v2 patch proposes, but does not apply:
+The v2.1 patch proposes, but does not apply:
 
 - a narrow MPW L2D report/event route and DB boundary with a canonical snake_case mapper and migration;
 - a stridectl `openrouter-http` adapter with a distinct `BackendId`, read-only `~/.stridectl/keys.json` preflight, public `stream()`, and Stage 1/2 fail-closed guards;
