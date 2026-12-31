@@ -215,7 +215,9 @@ def assert_live_budget(ctx: Any, action: str) -> None:
 
 def record_live_provider_call(ctx: Any, action: str, result: dict[str, Any]) -> None:
     """Record actual usage/cost/latency/HTTP telemetry after a successful call."""
-    if result.get("status") != "ok":
+    # Plans return status "ok"; reviews return status "approved". Both are
+    # successful provider calls and must be metered identically.
+    if result.get("status") not in ("ok", "approved"):
         return
     usage = result.get("usage") or {}
     prompt_tokens = int(usage.get("prompt_tokens") or 0)

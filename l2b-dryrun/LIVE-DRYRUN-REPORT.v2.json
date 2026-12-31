@@ -1,6 +1,6 @@
 {
   "schema": "unified-workspace-run-report/v2-real",
-  "run_id": "l2b-live-20261231T195249Z",
+  "run_id": "l2b-live-20261231T195754Z",
   "manifest_sha256": "b9b35bbdc363696fe46ac2ee21eb4cf4ff2dc3c6c4d954d90272365a75623284",
   "workflow_sha256": "282063e23c43c8d0fe3fc435a092f89228505ef5e7d1f532d9719bf9387ed227",
   "fault": "none",
@@ -24,7 +24,7 @@
       "id": "co-cli-discover",
       "type": "discover",
       "status": "ok",
-      "duration_s": 0.001375,
+      "duration_s": 0.001374,
       "result": {
         "status": "ok",
         "files": [
@@ -37,18 +37,18 @@
       "id": "co-cli-plan",
       "type": "plan",
       "status": "ok",
-      "duration_s": 1.991699,
+      "duration_s": 2.376332,
       "result": {
         "status": "ok",
         "http_status": 200,
-        "latency_ms": 1990.215063,
+        "latency_ms": 2374.558926,
         "usage": {
           "prompt_tokens": 29,
-          "completion_tokens": 44,
-          "total_tokens": 73
+          "completion_tokens": 128,
+          "total_tokens": 157
         },
         "cost_usd": 0.0,
-        "response_id": "gen-1798746770-rvia9CuBJLSKxlFJ7VdY",
+        "response_id": "gen-1798747075-WD22cJ6FOWOMaGZHihPI",
         "provider": "openrouter",
         "model": "openrouter/free",
         "attempt": 1
@@ -58,7 +58,7 @@
       "id": "co-cli-implement",
       "type": "implement",
       "status": "ok",
-      "duration_s": 0.019039,
+      "duration_s": 0.016507,
       "result": {
         "status": "dry_run",
         "repo": "co-cli",
@@ -72,12 +72,12 @@
           "docs/marker.txt"
         ],
         "lease": {
-          "lease_id": "l2b-live-20261231T195249Z:co-cli",
+          "lease_id": "l2b-live-20261231T195754Z:co-cli",
           "project_id": "~/Code",
           "task_id": "L2b-prep-TASK",
-          "run_id": "l2b-live-20261231T195249Z",
+          "run_id": "l2b-live-20261231T195754Z",
           "worker_id": "prototype",
-          "owner_id": "l2b-live-20261231T195249Z",
+          "owner_id": "l2b-live-20261231T195754Z",
           "repositories": [
             "co-cli"
           ],
@@ -89,9 +89,9 @@
           "binding_sha256": "L2b-prep/lease-binding-v1",
           "authorization_ref": "L2b-prep/operator/2026-12-31",
           "fencing_generation": 1,
-          "acquired_at": 1798746771.973338,
-          "heartbeat_at": 1798746771.973338,
-          "expires_at": 1798747071.973338,
+          "acquired_at": 1798747076.5447726,
+          "heartbeat_at": 1798747076.5447726,
+          "expires_at": 1798747376.5447726,
           "status": "active",
           "permitted_write_roots": [
             "docs"
@@ -105,12 +105,12 @@
         },
         "leases": {
           "co-cli": {
-            "lease_id": "l2b-live-20261231T195249Z:co-cli",
+            "lease_id": "l2b-live-20261231T195754Z:co-cli",
             "project_id": "~/Code",
             "task_id": "L2b-prep-TASK",
-            "run_id": "l2b-live-20261231T195249Z",
+            "run_id": "l2b-live-20261231T195754Z",
             "worker_id": "prototype",
-            "owner_id": "l2b-live-20261231T195249Z",
+            "owner_id": "l2b-live-20261231T195754Z",
             "repositories": [
               "co-cli"
             ],
@@ -122,9 +122,9 @@
             "binding_sha256": "L2b-prep/lease-binding-v1",
             "authorization_ref": "L2b-prep/operator/2026-12-31",
             "fencing_generation": 1,
-            "acquired_at": 1798746771.973338,
-            "heartbeat_at": 1798746771.973338,
-            "expires_at": 1798747071.973338,
+            "acquired_at": 1798747076.5447726,
+            "heartbeat_at": 1798747076.5447726,
+            "expires_at": 1798747376.5447726,
             "status": "active",
             "permitted_write_roots": [
               "docs"
@@ -146,21 +146,21 @@
       "id": "co-cli-review",
       "type": "review",
       "status": "ok",
-      "duration_s": 1.417188,
+      "duration_s": 4.847558,
       "result": {
         "status": "dry_run",
         "repo": "co-cli",
         "review": {
           "status": "approved",
           "http_status": 200,
-          "latency_ms": 1415.809631,
+          "latency_ms": 4846.106052,
           "usage": {
-            "prompt_tokens": 94,
-            "completion_tokens": 41,
-            "total_tokens": 135
+            "prompt_tokens": 14,
+            "completion_tokens": 82,
+            "total_tokens": 96
           },
           "cost_usd": 0.0,
-          "response_id": "gen-1798746772-31P6dVkqYflj8PKBGE2y",
+          "response_id": "gen-1798747077-n1P9D9vE3yyOELkBeLC8",
           "provider": "openrouter",
           "model": "openrouter/free",
           "attempt": 1,
@@ -174,7 +174,7 @@
       "id": "co-cli-integrate",
       "type": "integrate",
       "status": "ok",
-      "duration_s": 0.007889,
+      "duration_s": 0.009292,
       "result": {
         "status": "dry_run",
         "repo": "co-cli",
@@ -215,7 +215,7 @@
       "id": "co-cli-measure",
       "type": "measure",
       "status": "ok",
-      "duration_s": 0.000224,
+      "duration_s": 0.000426,
       "result": {
         "status": "dry_run",
         "dry_run": true,
@@ -227,7 +227,7 @@
       "id": "co-cli-handoff",
       "type": "handoff",
       "status": "ok",
-      "duration_s": 4.2e-05,
+      "duration_s": 1e-05,
       "result": {
         "status": "ok",
         "artifact": "run-report.json"
@@ -237,7 +237,7 @@
       "id": "stridectl-discover",
       "type": "discover",
       "status": "ok",
-      "duration_s": 0.003212,
+      "duration_s": 0.005493,
       "result": {
         "status": "ok",
         "files": [
@@ -250,18 +250,18 @@
       "id": "stridectl-plan",
       "type": "plan",
       "status": "ok",
-      "duration_s": 1.513415,
+      "duration_s": 1.75236,
       "result": {
         "status": "ok",
         "http_status": 200,
-        "latency_ms": 1511.47151,
+        "latency_ms": 1749.909163,
         "usage": {
-          "prompt_tokens": 94,
-          "completion_tokens": 41,
-          "total_tokens": 135
+          "prompt_tokens": 29,
+          "completion_tokens": 38,
+          "total_tokens": 67
         },
         "cost_usd": 0.0,
-        "response_id": "gen-1798746773-AW2BJRB2bBHis3jtyBg5",
+        "response_id": "gen-1798747081-oXmdjGq3Sm9zqtvXRKSs",
         "provider": "openrouter",
         "model": "openrouter/free",
         "attempt": 1
@@ -271,7 +271,7 @@
       "id": "stridectl-implement",
       "type": "implement",
       "status": "ok",
-      "duration_s": 0.031102,
+      "duration_s": 0.040333,
       "result": {
         "status": "dry_run",
         "repo": "stridectl",
@@ -285,12 +285,12 @@
           "runtime/marker.txt"
         ],
         "lease": {
-          "lease_id": "l2b-live-20261231T195249Z:stridectl",
+          "lease_id": "l2b-live-20261231T195754Z:stridectl",
           "project_id": "~/Code",
           "task_id": "L2b-prep-TASK",
-          "run_id": "l2b-live-20261231T195249Z",
+          "run_id": "l2b-live-20261231T195754Z",
           "worker_id": "prototype",
-          "owner_id": "l2b-live-20261231T195249Z",
+          "owner_id": "l2b-live-20261231T195754Z",
           "repositories": [
             "stridectl"
           ],
@@ -302,9 +302,9 @@
           "binding_sha256": "L2b-prep/lease-binding-v1",
           "authorization_ref": "L2b-prep/operator/2026-12-31",
           "fencing_generation": 1,
-          "acquired_at": 1798746774.9454975,
-          "heartbeat_at": 1798746774.9454975,
-          "expires_at": 1798747074.9454975,
+          "acquired_at": 1798747083.1970973,
+          "heartbeat_at": 1798747083.1970973,
+          "expires_at": 1798747383.1970973,
           "status": "active",
           "permitted_write_roots": [
             "runtime"
@@ -318,12 +318,12 @@
         },
         "leases": {
           "co-cli": {
-            "lease_id": "l2b-live-20261231T195249Z:co-cli",
+            "lease_id": "l2b-live-20261231T195754Z:co-cli",
             "project_id": "~/Code",
             "task_id": "L2b-prep-TASK",
-            "run_id": "l2b-live-20261231T195249Z",
+            "run_id": "l2b-live-20261231T195754Z",
             "worker_id": "prototype",
-            "owner_id": "l2b-live-20261231T195249Z",
+            "owner_id": "l2b-live-20261231T195754Z",
             "repositories": [
               "co-cli"
             ],
@@ -335,9 +335,9 @@
             "binding_sha256": "L2b-prep/lease-binding-v1",
             "authorization_ref": "L2b-prep/operator/2026-12-31",
             "fencing_generation": 1,
-            "acquired_at": 1798746774.9349976,
-            "heartbeat_at": 1798746774.9349976,
-            "expires_at": 1798747074.9349976,
+            "acquired_at": 1798747083.1814623,
+            "heartbeat_at": 1798747083.1814623,
+            "expires_at": 1798747383.1814623,
             "status": "active",
             "permitted_write_roots": [
               "runtime"
@@ -350,12 +350,12 @@
             "ask_first": true
           },
           "stridectl": {
-            "lease_id": "l2b-live-20261231T195249Z:stridectl",
+            "lease_id": "l2b-live-20261231T195754Z:stridectl",
             "project_id": "~/Code",
             "task_id": "L2b-prep-TASK",
-            "run_id": "l2b-live-20261231T195249Z",
+            "run_id": "l2b-live-20261231T195754Z",
             "worker_id": "prototype",
-            "owner_id": "l2b-live-20261231T195249Z",
+            "owner_id": "l2b-live-20261231T195754Z",
             "repositories": [
               "stridectl"
             ],
@@ -367,9 +367,9 @@
             "binding_sha256": "L2b-prep/lease-binding-v1",
             "authorization_ref": "L2b-prep/operator/2026-12-31",
             "fencing_generation": 1,
-            "acquired_at": 1798746774.9454975,
-            "heartbeat_at": 1798746774.9454975,
-            "expires_at": 1798747074.9454975,
+            "acquired_at": 1798747083.1970973,
+            "heartbeat_at": 1798747083.1970973,
+            "expires_at": 1798747383.1970973,
             "status": "active",
             "permitted_write_roots": [
               "runtime"
@@ -391,21 +391,21 @@
       "id": "stridectl-review",
       "type": "review",
       "status": "ok",
-      "duration_s": 2.045649,
+      "duration_s": 4.9201,
       "result": {
         "status": "dry_run",
         "repo": "stridectl",
         "review": {
           "status": "approved",
           "http_status": 200,
-          "latency_ms": 2044.376135,
+          "latency_ms": 4916.747093,
           "usage": {
-            "prompt_tokens": 29,
-            "completion_tokens": 45,
-            "total_tokens": 74
+            "prompt_tokens": 14,
+            "completion_tokens": 82,
+            "total_tokens": 96
           },
           "cost_usd": 0.0,
-          "response_id": "gen-1798746775-hStuDLpGjogrNv9H1L10",
+          "response_id": "gen-1798747083-uskBWNRI9W9O3yZTe6dV",
           "provider": "openrouter",
           "model": "openrouter/free",
           "attempt": 1,
@@ -419,7 +419,7 @@
       "id": "stridectl-integrate",
       "type": "integrate",
       "status": "ok",
-      "duration_s": 0.005554,
+      "duration_s": 0.009824,
       "result": {
         "status": "dry_run",
         "repo": "stridectl",
@@ -460,7 +460,7 @@
       "id": "stridectl-measure",
       "type": "measure",
       "status": "ok",
-      "duration_s": 0.00019,
+      "duration_s": 0.000245,
       "result": {
         "status": "dry_run",
         "dry_run": true,
@@ -472,7 +472,7 @@
       "id": "stridectl-handoff",
       "type": "handoff",
       "status": "ok",
-      "duration_s": 5e-06,
+      "duration_s": 7e-06,
       "result": {
         "status": "ok",
         "artifact": "run-report.json"
@@ -570,13 +570,13 @@
     "keystore_key_present": true
   },
   "telemetry": {
-    "tokens": 208,
+    "tokens": 416,
     "usd": 0.0,
-    "calls": 2,
-    "latency_ms": 3501.686573,
-    "prompt_tokens": 123,
-    "completion_tokens": 85,
-    "total_tokens": 208,
+    "calls": 4,
+    "latency_ms": 13887.321234,
+    "prompt_tokens": 86,
+    "completion_tokens": 330,
+    "total_tokens": 416,
     "cost_usd": 0.0,
     "http_status": 200,
     "provider": "openrouter",
@@ -610,12 +610,12 @@
   },
   "audit": {
     "path": "/home/sunilkr/.local/state/curl-ai-bridge/l2b/live-run/.audit/events.jsonl",
-    "event_count": 29,
+    "event_count": 31,
     "events": [
       {
-        "ts": 1798746769.9696007,
+        "ts": 1798747074.1569378,
         "event": "provider_budget_check",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "action": "plan",
         "provider": "openrouter",
@@ -632,9 +632,9 @@
         }
       },
       {
-        "ts": 1798746769.9697878,
+        "ts": 1798747074.157442,
         "event": "provider_budget_check",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "action": "plan",
         "provider": "openrouter",
@@ -651,31 +651,31 @@
         }
       },
       {
-        "ts": 1798746771.9603574,
+        "ts": 1798747076.5323732,
         "event": "provider_attempt",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "action": "plan",
         "attempt": 1,
         "http_status": 200,
-        "latency_ms": 1990.215063,
+        "latency_ms": 2374.558926,
         "error": null,
         "provider": "openrouter",
         "model": "openrouter/free"
       },
       {
-        "ts": 1798746771.960953,
+        "ts": 1798747076.5329552,
         "event": "provider_call",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "action": "plan",
         "provider": "openrouter",
         "model": "openrouter/free",
         "http_status": 200,
-        "latency_ms": 1990.215063,
+        "latency_ms": 2374.558926,
         "prompt_tokens": 29,
-        "completion_tokens": 44,
-        "total_tokens": 73,
+        "completion_tokens": 128,
+        "total_tokens": 157,
         "cost_usd": 0.0,
         "attempts": 1,
         "keystore_path": "/home/sunilkr/.stridectl/keys.json",
@@ -683,9 +683,9 @@
         "keystore_key_present": true
       },
       {
-        "ts": 1798746771.9676125,
+        "ts": 1798747076.5396552,
         "event": "console_check",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "step": "co-cli-implement",
         "action": "implement",
@@ -698,24 +698,24 @@
         ]
       },
       {
-        "ts": 1798746771.9793677,
+        "ts": 1798747076.5494008,
         "event": "lease_checked",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "repo_id": "co-cli",
-        "lease_id": "l2b-live-20261231T195249Z:co-cli",
+        "lease_id": "l2b-live-20261231T195754Z:co-cli",
         "base_head": "4d27e30",
         "permitted_write_roots": [
           "docs"
         ],
-        "expires_at": 1798747071.973338,
+        "expires_at": 1798747376.5447726,
         "fencing_generation": 1,
         "step": "co-cli-implement"
       },
       {
-        "ts": 1798746771.979685,
+        "ts": 1798747076.5495517,
         "event": "dry_run_implement",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "repo": "co-cli",
         "branch": "prototype-implement-63c7dabe11a7",
@@ -724,9 +724,9 @@
         ]
       },
       {
-        "ts": 1798746771.980394,
+        "ts": 1798747076.5498033,
         "event": "provider_budget_check",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "action": "review",
         "provider": "openrouter",
@@ -734,7 +734,7 @@
         "projected_usd": 0.0,
         "projected_tokens": 256,
         "telemetry_usd": 0.0,
-        "telemetry_tokens": 73,
+        "telemetry_tokens": 157,
         "caps": {
           "total_cap_usd": 0.5,
           "run_cap_usd": 0.15,
@@ -743,9 +743,9 @@
         }
       },
       {
-        "ts": 1798746771.9806695,
+        "ts": 1798747076.5499024,
         "event": "provider_budget_check",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "action": "review",
         "provider": "openrouter",
@@ -753,7 +753,7 @@
         "projected_usd": 0.0,
         "projected_tokens": 256,
         "telemetry_usd": 0.0,
-        "telemetry_tokens": 73,
+        "telemetry_tokens": 157,
         "caps": {
           "total_cap_usd": 0.5,
           "run_cap_usd": 0.15,
@@ -762,22 +762,41 @@
         }
       },
       {
-        "ts": 1798746773.3971412,
+        "ts": 1798747081.396359,
         "event": "provider_attempt",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "action": "review",
         "attempt": 1,
         "http_status": 200,
-        "latency_ms": 1415.809631,
+        "latency_ms": 4846.106052,
         "error": null,
         "provider": "openrouter",
         "model": "openrouter/free"
       },
       {
-        "ts": 1798746773.3976107,
+        "ts": 1798747081.3969576,
+        "event": "provider_call",
+        "run_id": "l2b-live-20261231T195754Z",
+        "policy_version": "L2b-prep/1",
+        "action": "review",
+        "provider": "openrouter",
+        "model": "openrouter/free",
+        "http_status": 200,
+        "latency_ms": 4846.106052,
+        "prompt_tokens": 14,
+        "completion_tokens": 82,
+        "total_tokens": 96,
+        "cost_usd": 0.0,
+        "attempts": 1,
+        "keystore_path": "/home/sunilkr/.stridectl/keys.json",
+        "keystore_read_only": true,
+        "keystore_key_present": true
+      },
+      {
+        "ts": 1798747081.397409,
         "event": "console_check",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "step": "co-cli-integrate",
         "action": "integrate",
@@ -790,9 +809,9 @@
         ]
       },
       {
-        "ts": 1798746773.4048553,
+        "ts": 1798747081.4056864,
         "event": "worktree_integration_check",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "repo_id": "co-cli",
         "step": "co-cli-integrate",
@@ -806,9 +825,9 @@
         ]
       },
       {
-        "ts": 1798746773.4052167,
+        "ts": 1798747081.4062674,
         "event": "dry_run_integrate",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "repo": "co-cli",
         "branch": "prototype-implement-63c7dabe11a7",
@@ -817,16 +836,16 @@
         ]
       },
       {
-        "ts": 1798746773.4054878,
+        "ts": 1798747081.4067047,
         "event": "dry_run_measure_skipped",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "step": "co-cli-measure"
       },
       {
-        "ts": 1798746773.409042,
+        "ts": 1798747081.412784,
         "event": "provider_budget_check",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "action": "plan",
         "provider": "openrouter",
@@ -834,7 +853,7 @@
         "projected_usd": 0.0,
         "projected_tokens": 256,
         "telemetry_usd": 0.0,
-        "telemetry_tokens": 73,
+        "telemetry_tokens": 253,
         "caps": {
           "total_cap_usd": 0.5,
           "run_cap_usd": 0.15,
@@ -843,9 +862,9 @@
         }
       },
       {
-        "ts": 1798746773.4093564,
+        "ts": 1798747081.41331,
         "event": "provider_budget_check",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "action": "plan",
         "provider": "openrouter",
@@ -853,7 +872,7 @@
         "projected_usd": 0.0,
         "projected_tokens": 256,
         "telemetry_usd": 0.0,
-        "telemetry_tokens": 73,
+        "telemetry_tokens": 253,
         "caps": {
           "total_cap_usd": 0.5,
           "run_cap_usd": 0.15,
@@ -862,31 +881,31 @@
         }
       },
       {
-        "ts": 1798746774.9214733,
+        "ts": 1798747083.1641252,
         "event": "provider_attempt",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "action": "plan",
         "attempt": 1,
         "http_status": 200,
-        "latency_ms": 1511.47151,
+        "latency_ms": 1749.909163,
         "error": null,
         "provider": "openrouter",
         "model": "openrouter/free"
       },
       {
-        "ts": 1798746774.9221225,
+        "ts": 1798747083.164682,
         "event": "provider_call",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "action": "plan",
         "provider": "openrouter",
         "model": "openrouter/free",
         "http_status": 200,
-        "latency_ms": 1511.47151,
-        "prompt_tokens": 94,
-        "completion_tokens": 41,
-        "total_tokens": 135,
+        "latency_ms": 1749.909163,
+        "prompt_tokens": 29,
+        "completion_tokens": 38,
+        "total_tokens": 67,
         "cost_usd": 0.0,
         "attempts": 1,
         "keystore_path": "/home/sunilkr/.stridectl/keys.json",
@@ -894,9 +913,9 @@
         "keystore_key_present": true
       },
       {
-        "ts": 1798746774.928873,
+        "ts": 1798747083.1734488,
         "event": "console_check",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "step": "stridectl-implement",
         "action": "implement",
@@ -909,39 +928,39 @@
         ]
       },
       {
-        "ts": 1798746774.9404104,
+        "ts": 1798747083.1898582,
         "event": "lease_checked",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "repo_id": "co-cli",
-        "lease_id": "l2b-live-20261231T195249Z:co-cli",
+        "lease_id": "l2b-live-20261231T195754Z:co-cli",
         "base_head": "4d27e30",
         "permitted_write_roots": [
           "runtime"
         ],
-        "expires_at": 1798747074.9349976,
+        "expires_at": 1798747383.1814623,
         "fencing_generation": 1,
         "step": "stridectl-implement"
       },
       {
-        "ts": 1798746774.9509447,
+        "ts": 1798747083.2040813,
         "event": "lease_checked",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "repo_id": "stridectl",
-        "lease_id": "l2b-live-20261231T195249Z:stridectl",
+        "lease_id": "l2b-live-20261231T195754Z:stridectl",
         "base_head": "c0c5013",
         "permitted_write_roots": [
           "runtime"
         ],
-        "expires_at": 1798747074.9454975,
+        "expires_at": 1798747383.1970973,
         "fencing_generation": 1,
         "step": "stridectl-implement"
       },
       {
-        "ts": 1798746774.951268,
+        "ts": 1798747083.2044315,
         "event": "dry_run_implement",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "repo": "stridectl",
         "branch": "prototype-implement-5cb0b81dea67",
@@ -951,9 +970,9 @@
         ]
       },
       {
-        "ts": 1798746774.9536095,
+        "ts": 1798747083.2054858,
         "event": "provider_budget_check",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "action": "review",
         "provider": "openrouter",
@@ -961,7 +980,7 @@
         "projected_usd": 0.0,
         "projected_tokens": 256,
         "telemetry_usd": 0.0,
-        "telemetry_tokens": 208,
+        "telemetry_tokens": 320,
         "caps": {
           "total_cap_usd": 0.5,
           "run_cap_usd": 0.15,
@@ -970,9 +989,9 @@
         }
       },
       {
-        "ts": 1798746774.954012,
+        "ts": 1798747083.205829,
         "event": "provider_budget_check",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "action": "review",
         "provider": "openrouter",
@@ -980,7 +999,7 @@
         "projected_usd": 0.0,
         "projected_tokens": 256,
         "telemetry_usd": 0.0,
-        "telemetry_tokens": 208,
+        "telemetry_tokens": 320,
         "caps": {
           "total_cap_usd": 0.5,
           "run_cap_usd": 0.15,
@@ -989,22 +1008,41 @@
         }
       },
       {
-        "ts": 1798746776.9989305,
+        "ts": 1798747088.1231847,
         "event": "provider_attempt",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "action": "review",
         "attempt": 1,
         "http_status": 200,
-        "latency_ms": 2044.376135,
+        "latency_ms": 4916.747093,
         "error": null,
         "provider": "openrouter",
         "model": "openrouter/free"
       },
       {
-        "ts": 1798746776.999268,
+        "ts": 1798747088.123869,
+        "event": "provider_call",
+        "run_id": "l2b-live-20261231T195754Z",
+        "policy_version": "L2b-prep/1",
+        "action": "review",
+        "provider": "openrouter",
+        "model": "openrouter/free",
+        "http_status": 200,
+        "latency_ms": 4916.747093,
+        "prompt_tokens": 14,
+        "completion_tokens": 82,
+        "total_tokens": 96,
+        "cost_usd": 0.0,
+        "attempts": 1,
+        "keystore_path": "/home/sunilkr/.stridectl/keys.json",
+        "keystore_read_only": true,
+        "keystore_key_present": true
+      },
+      {
+        "ts": 1798747088.1256337,
         "event": "console_check",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "step": "stridectl-integrate",
         "action": "integrate",
@@ -1017,9 +1055,9 @@
         ]
       },
       {
-        "ts": 1798746777.004315,
+        "ts": 1798747088.1347709,
         "event": "worktree_integration_check",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "repo_id": "stridectl",
         "step": "stridectl-integrate",
@@ -1033,9 +1071,9 @@
         ]
       },
       {
-        "ts": 1798746777.0045834,
+        "ts": 1798747088.1351655,
         "event": "dry_run_integrate",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "repo": "stridectl",
         "branch": "prototype-implement-5cb0b81dea67",
@@ -1044,15 +1082,15 @@
         ]
       },
       {
-        "ts": 1798746777.0048263,
+        "ts": 1798747088.1354487,
         "event": "dry_run_measure_skipped",
-        "run_id": "l2b-live-20261231T195249Z",
+        "run_id": "l2b-live-20261231T195754Z",
         "policy_version": "L2b-prep/1",
         "step": "stridectl-measure"
       }
     ],
     "provenance": {
-      "run_id": "l2b-live-20261231T195249Z",
+      "run_id": "l2b-live-20261231T195754Z",
       "policy_version": "L2b-prep/1",
       "manifest_sha256": "b9b35bbdc363696fe46ac2ee21eb4cf4ff2dc3c6c4d954d90272365a75623284",
       "workflow_sha256": "282063e23c43c8d0fe3fc435a092f89228505ef5e7d1f532d9719bf9387ed227"
