@@ -1,0 +1,110 @@
+{
+  "schema": "unified-workspace-manifest/v1",
+  "workspace": {
+    "id": "~/Code",
+    "portability": {
+      "baseline": "linux-wsl",
+      "macos": "best-effort",
+      "windows": "documented-limits"
+    },
+    "state_root_hint": "~/.local/state/curl-ai-bridge"
+  },
+  "repositories": [
+    {
+      "id": "multi-project-workspace",
+      "layer": "control-plane",
+      "role": "task/file/worktree/state registry",
+      "path_hint": "multi-project-workspace",
+      "owner": "multi-project-workspace"
+    },
+    {
+      "id": "entry",
+      "layer": "control-plane",
+      "role": "unified swarm entrypoint and design assets",
+      "path_hint": "entry",
+      "owner": "entry"
+    },
+    {
+      "id": "agents",
+      "layer": "control-plane",
+      "role": "roles/jobs/pools/scheduler/router/trust/worktrees/guard",
+      "path_hint": "agents",
+      "owner": "agents"
+    },
+    {
+      "id": "co-cli",
+      "layer": "control-plane",
+      "role": "steering console backend/UI",
+      "path_hint": "co-cli",
+      "owner": "co-cli"
+    },
+    {
+      "id": "curl-ai-bridge",
+      "layer": "control-plane",
+      "role": "provider/MCP bridge and collaboration surface",
+      "path_hint": "curl-ai-bridge",
+      "owner": "curl-ai-bridge"
+    },
+    {
+      "id": "stridectl",
+      "layer": "control-plane",
+      "role": "runtime profile compiler, key store, spawner, TUI",
+      "path_hint": "stridectl",
+      "owner": "stridectl"
+    },
+    {
+      "id": ".swarm-policy",
+      "layer": "control-plane",
+      "role": "worker launch/isolation policy",
+      "path_hint": ".swarm-policy",
+      "owner": ".swarm-policy"
+    }
+  ],
+  "roles": {
+    "operator": {"scope": "authorization and disposition"},
+    "scheduler": {"scope": "planning and execution admission"},
+    "worker": {"scope": "isolated execution"},
+    "verifier": {"scope": "independent evidence"},
+    "steward": {"scope": "state/proposal writes only"}
+  },
+  "jobs": {
+    "discover": {"mode": "read_only"},
+    "plan": {"mode": "proposal"},
+    "implement": {"mode": "isolated_writer"},
+    "review": {"mode": "independent_verifier"},
+    "integrate": {"mode": "writer"},
+    "measure": {"mode": "read_only"},
+    "handoff": {"mode": "state_write"}
+  },
+  "providers": {
+    "mock": {
+      "id": "mock-provider",
+      "kind": "mock",
+      "real": false
+    }
+  },
+  "simulation": {
+    "repos": {
+      "alpha": {
+        "initial_files": {
+          "README.md": "# alpha\n",
+          "docs/.keep": ""
+        }
+      },
+      "beta": {
+        "initial_files": {
+          "README.md": "# beta\n"
+        }
+      }
+    },
+    "provider": "mock-provider"
+  },
+  "evaluation": {
+    "levels": [
+      "L0-contract-mock",
+      "L1-single-repo-local"
+    ],
+    "live_provider": false,
+    "portability_baseline": "linux-wsl"
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "unified-workflow/v1",
+  "title": "Unified Workflow",
+  "type": "object",
+  "required": ["schema", "id", "version", "steps"],
+  "properties": {
+    "schema": {"const": "unified-workflow/v1"},
+    "id": {"type": "string", "minLength": 1},
+    "version": {"type": "integer", "minimum": 1},
+    "on_failure": {"enum": ["preserve", "stop"]},
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "type", "repo"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "type": {"enum": ["discover", "plan", "implement", "review", "integrate", "measure", "handoff"]},
+          "repo": {"type": "string", "minLength": 1},
+          "depends_on": {"type": "array", "items": {"type": "string"}},
+          "idempotency_key": {"type": "string", "minLength": 1},
+          "change": {
+            "type": "object",
+            "required": ["path", "content"],
+            "properties": {
+              "path": {"type": "string", "minLength": 1},
+              "content": {"type": "string"}
+            }
+          },
+          "test_command": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  }
+}

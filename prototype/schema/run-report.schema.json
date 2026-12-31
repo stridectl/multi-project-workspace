@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "unified-workspace-run-report/v1",
+  "title": "Unified Workspace Run Report",
+  "type": "object",
+  "required": ["schema", "run_id", "manifest_sha256", "workflow_sha256", "execution", "verification", "disposition", "steps", "limitations"],
+  "properties": {
+    "schema": {"const": "unified-workspace-run-report/v1"},
+    "run_id": {"type": "string", "minLength": 1},
+    "manifest_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "workflow_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "fault": {"type": "string"},
+    "synthetic": {"const": true},
+    "real_provider": {"const": false},
+    "execution": {"enum": ["succeeded", "failed", "blocked"]},
+    "verification": {"enum": ["passed", "failed", "pending"]},
+    "disposition": {"enum": ["completed", "open"]},
+    "steps": {"type": "array", "items": {"type": "object"}},
+    "partial": {"type": ["object", "null"]},
+    "limitations": {"type": "array", "items": {"type": "string"}, "minItems": 1}
+  }
+}

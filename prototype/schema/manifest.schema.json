@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "unified-workspace-manifest/v1",
+  "title": "Unified Workspace Manifest",
+  "type": "object",
+  "required": ["schema", "workspace", "repositories", "providers", "simulation", "evaluation"],
+  "properties": {
+    "schema": {"const": "unified-workspace-manifest/v1"},
+    "workspace": {
+      "type": "object",
+      "required": ["id", "portability"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "portability": {
+          "type": "object",
+          "required": ["baseline", "macos", "windows"],
+          "properties": {
+            "baseline": {"enum": ["linux-wsl", "linux", "macos", "windows"]},
+            "macos": {"enum": ["best-effort", "first-class", "documented-limits"]},
+            "windows": {"enum": ["documented-limits", "best-effort", "first-class"]}
+          }
+        }
+      }
+    },
+    "repositories": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "layer", "role", "path_hint", "owner"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "layer": {"type": "string"},
+          "role": {"type": "string"},
+          "path_hint": {"type": "string", "minLength": 1},
+          "owner": {"type": "string"}
+        }
+      }
+    },
+    "providers": {
+      "type": "object",
+      "required": ["mock"],
+      "properties": {
+        "mock": {
+          "type": "object",
+          "required": ["id", "kind", "real"],
+          "properties": {
+            "id": {"type": "string"},
+            "kind": {"const": "mock"},
+            "real": {"const": false}
+          }
+        }
+      }
+    },
+    "simulation": {
+      "type": "object",
+      "required": ["repos"],
+      "properties": {
+        "repos": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "object",
+            "required": ["initial_files"],
+            "properties": {"initial_files": {"type": "object"}}
+          }
+        },
+        "provider": {"type": "string"}
+      }
+    },
+    "evaluation": {
+      "type": "object",
+      "required": ["levels", "live_provider"],
+      "properties": {
+        "levels": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "live_provider": {"const": false}
+      }
+    }
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "schema": "unified-workflow/v1",
+  "id": "pilot-docs-fix",
+  "version": 1,
+  "description": "L1 single-repo pilot: discover, plan, implement, review, integrate, measure, handoff on a synthetic repo.",
+  "on_failure": "preserve",
+  "steps": [
+    {
+      "id": "discover",
+      "type": "discover",
+      "repo": "alpha"
+    },
+    {
+      "id": "plan",
+      "type": "plan",
+      "repo": "alpha",
+      "depends_on": ["discover"]
+    },
+    {
+      "id": "implement",
+      "type": "implement",
+      "repo": "alpha",
+      "depends_on": ["plan"],
+      "idempotency_key": "implement:alpha:marker",
+      "change": {
+        "path": "docs/marker.txt",
+        "content": "unified-workspace\n"
+      }
+    },
+    {
+      "id": "review",
+      "type": "review",
+      "repo": "alpha",
+      "depends_on": ["implement"]
+    },
+    {
+      "id": "integrate",
+      "type": "integrate",
+      "repo": "alpha",
+      "depends_on": ["review"]
+    },
+    {
+      "id": "measure",
+      "type": "measure",
+      "repo": "alpha",
+      "depends_on": ["integrate"],
+      "test_command": "python3 -c \"from pathlib import Path; assert Path('docs/marker.txt').read_text().strip() == 'unified-workspace'\""
+    },
+    {
+      "id": "handoff",
+      "type": "handoff",
+      "repo": "alpha",
+      "depends_on": ["measure"]
+    }
+  ]
+}
