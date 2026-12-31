@@ -402,7 +402,8 @@ class Context:
         self.run_id = run_id
         self.fault = fault
         self.l2b_prep = "L2b-prep-schema-gates" in manifest.get("evaluation", {}).get("levels", [])
-        self.l2b_live = "L2b-live-dry-run" in manifest.get("evaluation", {}).get("levels", [])
+        self.l2b_live = "L2b-live-dry-run" in manifest.get("evaluation", {}).get("levels", []) or "L2c-isolated-writes" in manifest.get("evaluation", {}).get("levels", [])
+        self.l2c = "L2c-isolated-writes" in manifest.get("evaluation", {}).get("levels", [])
         self.report_schema = manifest.get("report_schema", REPORT_SCHEMA)
         self.dry_run = bool(workflow.get("dry_run") or manifest.get("policy", {}).get("dry_run", False))
         self.telemetry: dict[str, Any] = {"tokens": 0, "usd": 0.0, "calls": 0}
@@ -641,9 +642,13 @@ def _execute_step(ctx: Context, step: dict[str, Any]) -> dict[str, Any]:
         diff = repo.diff(branch)
         if ctx.l2b_prep:
             l2b_gates.assert_provider_budget(ctx, "review")
+        if ctx.l2b_live:
+            l2b_live_gates.assert_live_budget(ctx, "review")
         result = ctx.provider.review(repo_id, step)
         if ctx.l2b_prep:
             l2b_gates.record_provider_call(ctx, "review", result)
+        if ctx.l2b_live:
+            l2b_live_gates.record_live_provider_call(ctx, "review", result)
         if result.get("status") != "approved":
             raise WorkflowFailure(
                 "review_rejected",
@@ -718,7 +723,7 @@ def run_workflow(
     workflow_path = Path(workflow_path)
     manifest = _load_json(manifest_path)
     workflow = _load_json(workflow_path)
-    is_live = "L2b-live-dry-run" in manifest.get("evaluation", {}).get("levels", [])
+    is_live = "L2b-live-dry-run" in manifest.get("evaluation", {}).get("levels", []) or "L2c-isolated-writes" in manifest.get("evaluation", {}).get("levels", [])
     if not is_live:
         validate_manifest(manifest)
         validate_workflow(workflow)

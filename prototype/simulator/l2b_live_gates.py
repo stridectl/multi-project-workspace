@@ -289,9 +289,10 @@ def preflight_l2b_live(manifest: dict[str, Any], workflow: dict[str, Any]) -> di
     """Preflight the L2b live gate, including the OpenRouter keystore (read-only)."""
     if "L2b-live-dry-run" not in manifest.get("evaluation", {}).get("levels", []):
         raise l2b_gates.GateError("invalid_contract", "L2b-live-dry-run evaluation level is required")
-    if not (workflow.get("dry_run") is True or manifest.get("policy", {}).get("dry_run") is True):
+    is_l2c = "L2c-isolated-writes" in manifest.get("evaluation", {}).get("levels", [])
+    if not is_l2c and not (workflow.get("dry_run") is True or manifest.get("policy", {}).get("dry_run") is True):
         raise l2b_gates.GateError("invalid_contract", "live dry-run requires workflow/policy dry_run=true")
-    if not (
+    if not is_l2c and not (
         workflow.get("writes_disabled") is True
         or manifest.get("writes_disabled") is True
         or manifest.get("policy", {}).get("writes_disabled") is True
@@ -385,9 +386,10 @@ def _base_live_report(
     report["schema"] = REAL_SCHEMA
     report["synthetic"] = False
     report["real_provider"] = provider_real
-    report["level"] = "L2b-live-dry-run"
-    report["dry_run"] = True
-    report["writes_disabled"] = True
+    report["level"] = "L2c-isolated-writes" if "L2c-isolated-writes" in ctx.manifest.get("evaluation", {}).get("levels", []) else "L2b-live-dry-run"
+    report["dry_run"] = bool(ctx.dry_run)
+    report["writes_disabled"] = bool(ctx.dry_run or ctx.manifest.get("writes_disabled", False))
+    report["synthetic_worktrees"] = bool(ctx.l2c)
     report["policy_version"] = preflight["policy_version"]
     report["authorization"] = {
         "authorization_ref": preflight["authorization_ref"],
@@ -419,6 +421,29 @@ def _base_live_report(
             "evidence": policy.get("worktree", {}).get("evidence"),
         }
     )
+    if ctx.l2c:
+        changed = []
+        for result in getattr(ctx, "implemented_results", {}).values():
+            for path in result.get("changed_paths", []):
+                if path not in changed:
+                    changed.append(path)
+        evidence = getattr(ctx, "worktree_evidence", None) or {}
+        worktree.update(
+            {
+                "isolation": "isolated-synthetic",
+                "synthetic_worktrees": True,
+                "allowlist": policy.get("worktree", {}).get("allowlist", worktree.get("allowlist")),
+                "allowlist_sha256": policy.get("worktree", {}).get(
+                    "allowlist_sha256", worktree.get("allowlist_sha256")
+                ),
+                "before_status": evidence.get("before_status") or "clean",
+                "after_status": evidence.get("after_status") or "clean",
+                "changed_paths": changed,
+                "base_HEAD": evidence.get("base_head")
+                or policy.get("worktree", {}).get("base_HEAD", "pinned-at-lease"),
+                "local_merge": bool(getattr(ctx, "local_merge", False)),
+            }
+        )
     report["worktree"] = worktree
     report["provider"] = {
         "provider": provider_cfg.get("provider", PROVIDER),
