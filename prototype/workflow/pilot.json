@@ -21,6 +21,7 @@
       "type": "implement",
       "repo": "alpha",
       "depends_on": ["plan"],
+      "branch": "prototype-implement",
       "idempotency_key": "implement:alpha:marker",
       "change": {
         "path": "docs/marker.txt",

@@ -1,0 +1,23 @@
+{
+  "schema": "unified-workflow/v1",
+  "id": "l2a-cross-repo",
+  "version": 1,
+  "description": "L2a deterministic multi-repo validation for co-cli + stridectl; zero live providers, zero spend, zero production writes.",
+  "on_failure": "preserve",
+  "steps": [
+    {"id": "co-cli-discover", "type": "discover", "repo": "co-cli"},
+    {"id": "co-cli-plan", "type": "plan", "repo": "co-cli", "depends_on": ["co-cli-discover"]},
+    {"id": "co-cli-implement", "type": "implement", "repo": "co-cli", "depends_on": ["co-cli-plan"], "idempotency_key": "l2a:co-cli:marker", "change": {"path": "docs/marker.txt", "content": "l2a-co-cli\n"}, "lease_repos": ["co-cli"]},
+    {"id": "co-cli-review", "type": "review", "repo": "co-cli", "depends_on": ["co-cli-implement"]},
+    {"id": "co-cli-integrate", "type": "integrate", "repo": "co-cli", "depends_on": ["co-cli-review"]},
+    {"id": "co-cli-measure", "type": "measure", "repo": "co-cli", "depends_on": ["co-cli-integrate"], "test_command": "python3 -c \"from pathlib import Path; assert Path('docs/marker.txt').read_text().strip() == 'l2a-co-cli'\""},
+    {"id": "co-cli-handoff", "type": "handoff", "repo": "co-cli", "depends_on": ["co-cli-measure"]},
+    {"id": "stridectl-discover", "type": "discover", "repo": "stridectl"},
+    {"id": "stridectl-plan", "type": "plan", "repo": "stridectl", "depends_on": ["co-cli-implement", "stridectl-discover"]},
+    {"id": "stridectl-implement", "type": "implement", "repo": "stridectl", "depends_on": ["stridectl-plan", "co-cli-implement"], "idempotency_key": "l2a:stridectl:marker", "change": {"path": "runtime/marker.txt", "content": "l2a-stridectl\n"}, "lease_repos": ["co-cli", "stridectl"]},
+    {"id": "stridectl-review", "type": "review", "repo": "stridectl", "depends_on": ["stridectl-implement"]},
+    {"id": "stridectl-integrate", "type": "integrate", "repo": "stridectl", "depends_on": ["stridectl-review"]},
+    {"id": "stridectl-measure", "type": "measure", "repo": "stridectl", "depends_on": ["stridectl-integrate"], "test_command": "python3 -c \"from pathlib import Path; assert Path('runtime/marker.txt').read_text().strip() == 'l2a-stridectl'\""},
+    {"id": "stridectl-handoff", "type": "handoff", "repo": "stridectl", "depends_on": ["stridectl-measure"]}
+  ]
+}

@@ -183,6 +183,7 @@ def validate_workflow(workflow: Any) -> None:
 
 class FakeRepo:
     def __init__(self, root: Path, name: str, files: dict[str, str]) -> None:
+        self.name = name
         self.root = root / name
         self.root.mkdir(parents=True, exist_ok=True)
         self._git("init", "-q")
@@ -199,6 +200,7 @@ class FakeRepo:
     @classmethod
     def open(cls, root: Path, name: str) -> "FakeRepo":
         repo = object.__new__(cls)
+        repo.name = name
         repo.root = root / name
         repo.branch = repo._git("symbolic-ref", "--short", "HEAD").stdout.strip()
         return repo
@@ -339,7 +341,12 @@ class Context:
         self.leases = LeaseStore(run_dir)
         self.idempotency = IdempotencyStore(run_dir)
         self.provider = FakeProvider(fault)
+        self.implemented_branches: dict[str, str] = {}
         self.started = time.time()
+
+
+def _branch_exists(repo: FakeRepo, branch: str) -> bool:
+    return repo._git("show-ref", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode == 0
 
 
 def _implement(ctx: Context, step: dict[str, Any]) -> dict[str, Any]:
@@ -351,15 +358,31 @@ def _implement(ctx: Context, step: dict[str, Any]) -> dict[str, Any]:
 
     existing = ctx.idempotency.get(key, request_hash)
     if existing is not None:
+        branch = existing.get("branch")
+        if branch:
+            ctx.implemented_branches[repo_id] = branch
         return {**existing, "idempotent_replay": True}
 
     if (ctx.run_dir / ".kill-switch").exists():
         raise WorkflowFailure("kill_switch_active", "kill-switch active; refusing implement", {"step": step["id"]})
 
-    ctx.leases.acquire(repo_id, ctx.run_id)
+    lease_repos = step.get("lease_repos") or [repo_id]
+    branch = step.get("branch") or f"prototype-implement-{hashlib.sha256(key.encode()).hexdigest()[:12]}"
+    wt_path = repo.root.parent / f"{repo.name}-{branch}"
+
+    # Retry after a partial worktree: clean the uncommitted branch before re-execution.
+    if not ctx.idempotency.get(key, request_hash) and (wt_path.exists() or _branch_exists(repo, branch)):
+        repo._git("worktree", "remove", "-f", str(wt_path), check=False)
+        repo._git("branch", "-D", branch, check=False)
+
+    acquired: list[str] = []
     try:
+        for lease_repo in lease_repos:
+            ctx.leases.acquire(lease_repo, ctx.run_id)
+            acquired.append(lease_repo)
+
         if ctx.fault == "partial_failure":
-            wt = repo.worktree("prototype-implement")
+            wt = repo.worktree(branch)
             wt.write(change["path"], change["content"])
             raise WorkflowFailure(
                 "partial_failure",
@@ -372,7 +395,7 @@ def _implement(ctx: Context, step: dict[str, Any]) -> dict[str, Any]:
                 },
             )
 
-        wt = repo.worktree("prototype-implement")
+        wt = repo.worktree(branch)
         wt.write(change["path"], change["content"])
         wt.commit("implement pilot marker")
         result = {
@@ -383,9 +406,11 @@ def _implement(ctx: Context, step: dict[str, Any]) -> dict[str, Any]:
             "commit": wt.head(),
         }
         ctx.idempotency.put(key, request_hash, result)
+        ctx.implemented_branches[repo_id] = branch
         return result
     finally:
-        ctx.leases.release(repo_id, ctx.run_id)
+        for lease_repo in acquired:
+            ctx.leases.release(lease_repo, ctx.run_id)
 
 
 def _execute_step(ctx: Context, step: dict[str, Any]) -> dict[str, Any]:
@@ -409,18 +434,24 @@ def _execute_step(ctx: Context, step: dict[str, Any]) -> dict[str, Any]:
     if step_type == "implement":
         return _implement(ctx, step)
     if step_type == "review":
-        diff = repo.diff("prototype-implement")
+        branch = ctx.implemented_branches.get(repo_id)
+        if not branch:
+            raise WorkflowFailure("missing_implementation", f"no implemented branch for {repo_id}", {"step": step["id"]})
+        diff = repo.diff(branch)
         result = ctx.provider.review(repo_id, step)
         if result.get("status") != "approved":
             raise WorkflowFailure(
                 "review_rejected",
                 str(result.get("notes", "review rejected")),
-                {"step": step["id"], "diff": diff[:2000]},
+                {"step": step["id"], "branch": branch, "diff": diff[:2000]},
             )
-        return {**result, "diff_bytes": len(diff)}
+        return {**result, "diff_bytes": len(diff), "branch": branch}
     if step_type == "integrate":
-        repo.merge("prototype-implement")
-        return {"status": "ok", "merged_branch": "prototype-implement", "head": repo.head()}
+        branch = ctx.implemented_branches.get(repo_id)
+        if not branch:
+            raise WorkflowFailure("missing_implementation", f"no implemented branch for {repo_id}", {"step": step["id"]})
+        repo.merge(branch)
+        return {"status": "ok", "merged_branch": branch, "head": repo.head()}
     if step_type == "measure":
         if ctx.fault == "test_fail":
             raise WorkflowFailure("test_failed", "synthetic test failure", {"step": step["id"]})
@@ -472,7 +503,8 @@ def run_workflow(
             ctx.repos[rid] = FakeRepo(run_dir / "repos", rid, spec["initial_files"])
 
     if fault == "lease_conflict":
-        (ctx.leases.dir / "alpha.lease").write_text("other-run")
+        conflict_repo = manifest.get("simulation", {}).get("lease_conflict_repo") or "alpha"
+        (ctx.leases.dir / f"{conflict_repo}.lease").write_text("other-run")
     if fault == "kill_switch":
         (run_dir / ".kill-switch").write_text("active")
 
@@ -484,15 +516,21 @@ def run_workflow(
         "fault": fault,
         "synthetic": True,
         "real_provider": False,
-        "level": "L0/L1",
+        "level": "L2a-mock-multi-repo" if "L2a-mock-multi-repo" in manifest.get("evaluation", {}).get("levels", []) else "L0/L1",
+        "scope": {
+            "target_pair": manifest.get("simulation", {}).get("target_pair", []),
+            "live_provider": False,
+            "production_writes": False,
+            "lease_scope": "run-scope simulation",
+        },
         "execution": "not_started",
         "verification": "pending",
         "disposition": "open",
         "steps": [],
         "partial": None,
         "limitations": [
-            "Synthetic repositories/worktrees and a fake provider; no real provider, quota, spend, or overnight execution.",
-            "L0 contract/mock and L1 single-repo/local only; L2 multi-repo/worktrees and L3 live/overnight are not evaluated.",
+            "Mock/simulation only; no real provider, quota, spend, or overnight execution.",
+            "Deterministic L0/L1/L2a mock scope; L2 live/multi-repo production and L3 live/overnight are not evaluated.",
             "The portability smoke test covers copied-tree/cwd/HOME for the prototype, not full cross-OS production portability.",
             "The run lease is a run-scope execution guard, not a production role-lock or authorization grant.",
         ],
