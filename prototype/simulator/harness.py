@@ -206,7 +206,8 @@ class FakeRepo:
         repo = object.__new__(cls)
         repo.name = name
         repo.root = root / name
-        repo.branch = repo._git("symbolic-ref", "--short", "HEAD").stdout.strip()
+        branch = repo._git("symbolic-ref", "--short", "HEAD", check=False).stdout.strip()
+        repo.branch = branch or repo._git("rev-parse", "--short", "HEAD").stdout.strip()
         return repo
 
     def _git(self, *args: str, check: bool = True, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:

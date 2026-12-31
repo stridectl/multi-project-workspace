@@ -1,0 +1,1380 @@
+{
+  "schema": "unified-workspace-run-report/v2-real",
+  "run_id": "l2e-real-20261231T211358Z",
+  "manifest_sha256": "c08e11c011a542fcbf4bc455094cb0f19ee5267605556c2de8ce4538ab75e9f7",
+  "workflow_sha256": "d1446611e45faa282098699b6f5b94c34121dd7e0b03dd165be19873b6c36349",
+  "fault": "none",
+  "synthetic": false,
+  "real_provider": true,
+  "level": "L2e-real-repo-dry-run",
+  "scope": {
+    "target_pair": [
+      "co-cli",
+      "stridectl"
+    ],
+    "live_provider": true,
+    "production_writes": false,
+    "lease_scope": "run-scope simulation"
+  },
+  "execution": "succeeded",
+  "verification": "passed",
+  "disposition": "dry_run",
+  "steps": [
+    {
+      "id": "co-cli-discover",
+      "type": "discover",
+      "status": "ok",
+      "duration_s": 0.00298,
+      "result": {
+        "status": "ok",
+        "files": [
+          ".gitignore",
+          "AGENTS.md",
+          "HUI.md",
+          "README.md",
+          "ai-auto-sync.sh",
+          "ai-checkpoint.sh",
+          "ai-configure.sh",
+          "ai-customize.sh",
+          "ai-guard.sh",
+          "ai-permission.sh",
+          "ai-reconcile.sh",
+          "ai-restore.sh",
+          "ai-setup.sh",
+          "ai-verify.sh",
+          "backend/co_backend.py",
+          "backend/co_paths.py",
+          "backend/co_ports.sh",
+          "backend/co_sessions.py",
+          "backend/providers/__init__.py",
+          "backend/providers/base.py",
+          "backend/providers/oneshot.py",
+          "backend/providers/openai_compat.py",
+          "backend/providers/opencode_serve.py",
+          "backend/quota_evidence.py",
+          "backend/requirements.txt",
+          "backend/session_core.py",
+          "backend/session_inventory_core.py",
+          "backend/session_pools.py",
+          "backend/state_context_validator.py",
+          "backend/swarm_control.py",
+          "backend/swarm_core.py",
+          "backend/swarm_steering.py",
+          "backend/test_co_paths.py",
+          "backend/test_co_sessions.py",
+          "backend/test_providers.py",
+          "backend/test_state_context_validator.py",
+          "backend/test_swarm_control.py",
+          "backend/test_swarm_core_purity.py",
+          "backend/test_swarm_core_simulation.py",
+          "checkpoint.sh",
+          "co-env.sh",
+          "co.py",
+          "desktop/index.html",
+          "desktop/package-lock.json",
+          "desktop/package.json",
+          "desktop/src-tauri/Cargo.lock",
+          "desktop/src-tauri/Cargo.toml",
+          "desktop/src-tauri/build.rs",
+          "desktop/src-tauri/gen/schemas/acl-manifests.json",
+          "desktop/src-tauri/gen/schemas/capabilities.json"
+        ]
+      }
+    },
+    {
+      "id": "co-cli-plan",
+      "type": "plan",
+      "status": "ok",
+      "duration_s": 3.962049,
+      "result": {
+        "status": "ok",
+        "http_status": 200,
+        "latency_ms": 3960.621834,
+        "usage": {
+          "prompt_tokens": 14,
+          "completion_tokens": 82,
+          "total_tokens": 96
+        },
+        "cost_usd": 0.0,
+        "response_id": "gen-1798751639-fs95Dp98pLLT357nYwye",
+        "provider": "openrouter",
+        "model": "openrouter/free",
+        "attempt": 1
+      }
+    },
+    {
+      "id": "co-cli-implement",
+      "type": "implement",
+      "status": "ok",
+      "duration_s": 0.025483,
+      "result": {
+        "status": "dry_run",
+        "repo": "co-cli",
+        "branch": "prototype-implement-26953d311c70",
+        "worktree": null,
+        "commit": null,
+        "base_head": "c21b051",
+        "before_status": "clean",
+        "after_status": "clean",
+        "changed_paths": [],
+        "lease": {
+          "lease_id": "l2e-real-20261231T211358Z:co-cli",
+          "project_id": "~/Code",
+          "task_id": "L2e-TASK",
+          "run_id": "l2e-real-20261231T211358Z",
+          "worker_id": "prototype",
+          "owner_id": "l2e-real-20261231T211358Z",
+          "repositories": [
+            "co-cli"
+          ],
+          "allowlist": [
+            "co-cli",
+            "stridectl"
+          ],
+          "allowlist_sha256": "2b2d88bc289eb32b565371941b2b010863dd4a4ef2c9666c522ade661a1abf85",
+          "binding_sha256": "L2b-prep/lease-binding-v1",
+          "authorization_ref": "L2e/operator/2027-01-01",
+          "fencing_generation": 1,
+          "acquired_at": 1798751642.77205,
+          "heartbeat_at": 1798751642.77205,
+          "expires_at": 1798751942.77205,
+          "status": "active",
+          "permitted_write_roots": [
+            "docs"
+          ],
+          "pin_base_HEAD": true,
+          "base_head": "c21b051",
+          "heartbeat_s": 30.0,
+          "expires_s": 300.0,
+          "ai_guard": true,
+          "ask_first": true
+        },
+        "leases": {
+          "co-cli": {
+            "lease_id": "l2e-real-20261231T211358Z:co-cli",
+            "project_id": "~/Code",
+            "task_id": "L2e-TASK",
+            "run_id": "l2e-real-20261231T211358Z",
+            "worker_id": "prototype",
+            "owner_id": "l2e-real-20261231T211358Z",
+            "repositories": [
+              "co-cli"
+            ],
+            "allowlist": [
+              "co-cli",
+              "stridectl"
+            ],
+            "allowlist_sha256": "2b2d88bc289eb32b565371941b2b010863dd4a4ef2c9666c522ade661a1abf85",
+            "binding_sha256": "L2b-prep/lease-binding-v1",
+            "authorization_ref": "L2e/operator/2027-01-01",
+            "fencing_generation": 1,
+            "acquired_at": 1798751642.77205,
+            "heartbeat_at": 1798751642.77205,
+            "expires_at": 1798751942.77205,
+            "status": "active",
+            "permitted_write_roots": [
+              "docs"
+            ],
+            "pin_base_HEAD": true,
+            "base_head": "c21b051",
+            "heartbeat_s": 30.0,
+            "expires_s": 300.0,
+            "ai_guard": true,
+            "ask_first": true
+          }
+        },
+        "dry_run": true,
+        "writes_disabled": true,
+        "policy_version": "L2b-prep/1",
+        "planned_change": {
+          "path": "docs/marker.txt",
+          "content": "l2b-prep-co-cli\n"
+        }
+      }
+    },
+    {
+      "id": "co-cli-review",
+      "type": "review",
+      "status": "ok",
+      "duration_s": 1.67696,
+      "result": {
+        "status": "dry_run",
+        "repo": "co-cli",
+        "review": {
+          "status": "approved",
+          "http_status": 200,
+          "latency_ms": 1674.255371,
+          "usage": {
+            "prompt_tokens": 29,
+            "completion_tokens": 128,
+            "total_tokens": 157
+          },
+          "cost_usd": 0.0,
+          "response_id": "gen-1798751643-WySnvzZVfBhVsA8whnnS",
+          "provider": "openrouter",
+          "model": "openrouter/free",
+          "attempt": 1,
+          "notes": "live dry-run review approved"
+        },
+        "dry_run": true,
+        "writes_disabled": true
+      }
+    },
+    {
+      "id": "co-cli-integrate",
+      "type": "integrate",
+      "status": "ok",
+      "duration_s": 0.010704,
+      "result": {
+        "status": "dry_run",
+        "repo": "co-cli",
+        "merged_branch": null,
+        "dry_run": true,
+        "writes_disabled": true,
+        "worktree": {
+          "repo": "co-cli",
+          "step": "co-cli-integrate",
+          "branch": "prototype-implement-26953d311c70",
+          "base_head": "c21b051",
+          "before_status": "clean",
+          "after_status": "clean",
+          "changed_paths": [
+            "docs/marker.txt"
+          ],
+          "allowlist": [
+            "docs",
+            "runtime"
+          ],
+          "allowlist_sha256": "c7578b00d4e657b78c080d1c968f1251a073c364c1baf7d2dbb0aa83626fa367",
+          "integration_authorization": {
+            "approved": true,
+            "approver": "operator",
+            "policy_version": "L2b-prep/1",
+            "authorization_ref": "L2e/operator/2027-01-01",
+            "grant_id": "L2e/operator/2027-01-01"
+          },
+          "commit_push_merge": "separate",
+          "push": false,
+          "remote_merge": false,
+          "local_merge": true,
+          "evidence": "run-report.json + .audit/events.jsonl"
+        }
+      }
+    },
+    {
+      "id": "co-cli-measure",
+      "type": "measure",
+      "status": "ok",
+      "duration_s": 0.000238,
+      "result": {
+        "status": "dry_run",
+        "dry_run": true,
+        "writes_disabled": true,
+        "skipped": true
+      }
+    },
+    {
+      "id": "co-cli-handoff",
+      "type": "handoff",
+      "status": "ok",
+      "duration_s": 5e-06,
+      "result": {
+        "status": "ok",
+        "artifact": "run-report.json"
+      }
+    },
+    {
+      "id": "stridectl-discover",
+      "type": "discover",
+      "status": "ok",
+      "duration_s": 0.012242,
+      "result": {
+        "status": "ok",
+        "files": [
+          ".github/ISSUE_TEMPLATE/backend_integration.yml",
+          ".github/ISSUE_TEMPLATE/bug_report.yml",
+          ".github/ISSUE_TEMPLATE/config.yml",
+          ".github/ISSUE_TEMPLATE/feature_request.yml",
+          ".github/PULL_REQUEST_TEMPLATE.md",
+          ".github/workflows/ci.yml",
+          ".github/workflows/release.yml",
+          ".gitignore",
+          "CHANGELOG.md",
+          "CODE_OF_CONDUCT.md",
+          "CONTRIBUTING.md",
+          "LICENSE",
+          "README.md",
+          "ROADMAP.md",
+          "SECURITY.md",
+          "docs/CO_CLI_ARCHITECTURE.md",
+          "docs/EFFICIENCY-POLICY-001.md",
+          "docs/MULTI_AGENT_HEADLESS_GAP_MATRIX.md",
+          "docs/NATIVE-CLI-OWNERSHIP.md",
+          "docs/RELEASING.md",
+          "package-lock.json",
+          "package.json",
+          "packages/config/.env.example",
+          "packages/config/README.md",
+          "packages/config/package.json",
+          "packages/config/src/index.mjs",
+          "packages/config/src/node.mjs",
+          "packages/config/src/stridectl.mjs",
+          "packages/config/test/config.test.mjs",
+          "packages/config/test/stridectl-adoption.test.mjs",
+          "plan-M03-ADAPTER-VERIFY.md",
+          "src/adapters/backends-core.ts",
+          "src/adapters/backends.ts",
+          "src/adapters/codex.ts",
+          "src/adapters/contract.ts",
+          "src/adapters/errors.ts",
+          "src/adapters/goose.ts",
+          "src/adapters/opencode.ts",
+          "src/adapters/schema.ts",
+          "src/adapters/verify.ts",
+          "src/index.tsx",
+          "src/runtime/agent-lifecycle-core.ts",
+          "src/runtime/agent-lifecycle.ts",
+          "src/runtime/bus.ts",
+          "src/runtime/compaction-envelope.ts",
+          "src/runtime/context-core.ts",
+          "src/runtime/context.ts",
+          "src/runtime/discover.ts",
+          "src/runtime/fleet.ts",
+          "src/runtime/installer.ts"
+        ]
+      }
+    },
+    {
+      "id": "stridectl-plan",
+      "type": "plan",
+      "status": "ok",
+      "duration_s": 1.885112,
+      "result": {
+        "status": "ok",
+        "http_status": 200,
+        "latency_ms": 1882.511854,
+        "usage": {
+          "prompt_tokens": 29,
+          "completion_tokens": 45,
+          "total_tokens": 74
+        },
+        "cost_usd": 0.0,
+        "response_id": "gen-1798751645-qqC65UazgiUxnhiYHQZQ",
+        "provider": "openrouter",
+        "model": "openrouter/free",
+        "attempt": 1
+      }
+    },
+    {
+      "id": "stridectl-implement",
+      "type": "implement",
+      "status": "ok",
+      "duration_s": 0.039694,
+      "result": {
+        "status": "dry_run",
+        "repo": "stridectl",
+        "branch": "prototype-implement-8b8b37da4626",
+        "worktree": null,
+        "commit": null,
+        "base_head": "8268066",
+        "before_status": "clean",
+        "after_status": "clean",
+        "changed_paths": [],
+        "lease": {
+          "lease_id": "l2e-real-20261231T211358Z:stridectl",
+          "project_id": "~/Code",
+          "task_id": "L2e-TASK",
+          "run_id": "l2e-real-20261231T211358Z",
+          "worker_id": "prototype",
+          "owner_id": "l2e-real-20261231T211358Z",
+          "repositories": [
+            "stridectl"
+          ],
+          "allowlist": [
+            "co-cli",
+            "stridectl"
+          ],
+          "allowlist_sha256": "2b2d88bc289eb32b565371941b2b010863dd4a4ef2c9666c522ade661a1abf85",
+          "binding_sha256": "L2b-prep/lease-binding-v1",
+          "authorization_ref": "L2e/operator/2027-01-01",
+          "fencing_generation": 1,
+          "acquired_at": 1798751646.397905,
+          "heartbeat_at": 1798751646.397905,
+          "expires_at": 1798751946.397905,
+          "status": "active",
+          "permitted_write_roots": [
+            "runtime"
+          ],
+          "pin_base_HEAD": true,
+          "base_head": "8268066",
+          "heartbeat_s": 30.0,
+          "expires_s": 300.0,
+          "ai_guard": true,
+          "ask_first": true
+        },
+        "leases": {
+          "co-cli": {
+            "lease_id": "l2e-real-20261231T211358Z:co-cli",
+            "project_id": "~/Code",
+            "task_id": "L2e-TASK",
+            "run_id": "l2e-real-20261231T211358Z",
+            "worker_id": "prototype",
+            "owner_id": "l2e-real-20261231T211358Z",
+            "repositories": [
+              "co-cli"
+            ],
+            "allowlist": [
+              "co-cli",
+              "stridectl"
+            ],
+            "allowlist_sha256": "2b2d88bc289eb32b565371941b2b010863dd4a4ef2c9666c522ade661a1abf85",
+            "binding_sha256": "L2b-prep/lease-binding-v1",
+            "authorization_ref": "L2e/operator/2027-01-01",
+            "fencing_generation": 1,
+            "acquired_at": 1798751646.3820593,
+            "heartbeat_at": 1798751646.3820593,
+            "expires_at": 1798751946.3820593,
+            "status": "active",
+            "permitted_write_roots": [
+              "runtime"
+            ],
+            "pin_base_HEAD": true,
+            "base_head": "c21b051",
+            "heartbeat_s": 30.0,
+            "expires_s": 300.0,
+            "ai_guard": true,
+            "ask_first": true
+          },
+          "stridectl": {
+            "lease_id": "l2e-real-20261231T211358Z:stridectl",
+            "project_id": "~/Code",
+            "task_id": "L2e-TASK",
+            "run_id": "l2e-real-20261231T211358Z",
+            "worker_id": "prototype",
+            "owner_id": "l2e-real-20261231T211358Z",
+            "repositories": [
+              "stridectl"
+            ],
+            "allowlist": [
+              "co-cli",
+              "stridectl"
+            ],
+            "allowlist_sha256": "2b2d88bc289eb32b565371941b2b010863dd4a4ef2c9666c522ade661a1abf85",
+            "binding_sha256": "L2b-prep/lease-binding-v1",
+            "authorization_ref": "L2e/operator/2027-01-01",
+            "fencing_generation": 1,
+            "acquired_at": 1798751646.397905,
+            "heartbeat_at": 1798751646.397905,
+            "expires_at": 1798751946.397905,
+            "status": "active",
+            "permitted_write_roots": [
+              "runtime"
+            ],
+            "pin_base_HEAD": true,
+            "base_head": "8268066",
+            "heartbeat_s": 30.0,
+            "expires_s": 300.0,
+            "ai_guard": true,
+            "ask_first": true
+          }
+        },
+        "dry_run": true,
+        "writes_disabled": true,
+        "policy_version": "L2b-prep/1",
+        "planned_change": {
+          "path": "runtime/marker.txt",
+          "content": "l2b-prep-stridectl\n"
+        }
+      }
+    },
+    {
+      "id": "stridectl-review",
+      "type": "review",
+      "status": "ok",
+      "duration_s": 1.069563,
+      "result": {
+        "status": "dry_run",
+        "repo": "stridectl",
+        "review": {
+          "status": "approved",
+          "http_status": 200,
+          "latency_ms": 1067.745924,
+          "usage": {
+            "prompt_tokens": 29,
+            "completion_tokens": 37,
+            "total_tokens": 66
+          },
+          "cost_usd": 0.0,
+          "response_id": "gen-1798751646-3l3zLbihGUem4AfTI44X",
+          "provider": "openrouter",
+          "model": "openrouter/free",
+          "attempt": 1,
+          "notes": "live dry-run review approved"
+        },
+        "dry_run": true,
+        "writes_disabled": true
+      }
+    },
+    {
+      "id": "stridectl-integrate",
+      "type": "integrate",
+      "status": "ok",
+      "duration_s": 0.00883,
+      "result": {
+        "status": "dry_run",
+        "repo": "stridectl",
+        "merged_branch": null,
+        "dry_run": true,
+        "writes_disabled": true,
+        "worktree": {
+          "repo": "stridectl",
+          "step": "stridectl-integrate",
+          "branch": "prototype-implement-8b8b37da4626",
+          "base_head": "8268066",
+          "before_status": "clean",
+          "after_status": "clean",
+          "changed_paths": [
+            "runtime/marker.txt"
+          ],
+          "allowlist": [
+            "docs",
+            "runtime"
+          ],
+          "allowlist_sha256": "c7578b00d4e657b78c080d1c968f1251a073c364c1baf7d2dbb0aa83626fa367",
+          "integration_authorization": {
+            "approved": true,
+            "approver": "operator",
+            "policy_version": "L2b-prep/1",
+            "authorization_ref": "L2e/operator/2027-01-01",
+            "grant_id": "L2e/operator/2027-01-01"
+          },
+          "commit_push_merge": "separate",
+          "push": false,
+          "remote_merge": false,
+          "local_merge": true,
+          "evidence": "run-report.json + .audit/events.jsonl"
+        }
+      }
+    },
+    {
+      "id": "stridectl-measure",
+      "type": "measure",
+      "status": "ok",
+      "duration_s": 0.000255,
+      "result": {
+        "status": "dry_run",
+        "dry_run": true,
+        "writes_disabled": true,
+        "skipped": true
+      }
+    },
+    {
+      "id": "stridectl-handoff",
+      "type": "handoff",
+      "status": "ok",
+      "duration_s": 7e-06,
+      "result": {
+        "status": "ok",
+        "artifact": "run-report.json"
+      }
+    }
+  ],
+  "partial": null,
+  "limitations": [
+    "L2b live dry-run uses the real OpenRouter adapter and read-only keystore lookup.",
+    "No target-repo writes, commits, pushes, merges, or L3; dry_run/writes_disabled are true.",
+    "Actual usage/cost/latency/HTTP telemetry is recorded when provider calls succeed; a blocked preflight has zero tokens/spend and no call.",
+    "The run lease is a run-scope execution guard, not a production role-lock or authorization grant.",
+    "L2b live dry-run uses the real OpenRouter adapter and keystore read-only lookup; no target-repo writes, pushes, merges, or L3.",
+    "Actual usage/cost/latency/HTTP telemetry is reported when a provider call succeeds; a blocked preflight has zero tokens/spend and no call.",
+    "OpenRouter free pricing is treated as $0.00 per the manifest; if the provider changes pricing, the manifest must be revised.",
+    "L3 live/overnight execution remains held; this is a bounded dry-run only.",
+    "L2e real-repo dry-run used detached disposable worktrees from pinned production HEADs.",
+    "No target-repo writes, commits, pushes, merges, board CLI/API mutations, or L3; disposable worktrees removed after the run.",
+    "stridectl pre-existing untracked .aider.chat.history.md is not a new change."
+  ],
+  "next_steps": [
+    "L3 live/overnight only with separate explicit authorization, quota/spend guards, rollback/demotion, and worktree writes.",
+    "Formal role-lock for direct burn/relay paths remains a separate design."
+  ],
+  "dry_run": true,
+  "writes_disabled": true,
+  "synthetic_worktrees": false,
+  "policy_version": "L2b-prep/1",
+  "authorization": {
+    "authorization_ref": "L2e/operator/2027-01-01",
+    "grants_execution_authority": false,
+    "permission_class": "MUTATE",
+    "mutation_class": "MUTATE",
+    "reversibility": "SOFT",
+    "step_approvals": [
+      {
+        "step": "co-cli-implement",
+        "grant_id": "L2e/operator/2027-01-01",
+        "policy_version": "L2b-prep/1"
+      },
+      {
+        "step": "stridectl-implement",
+        "grant_id": "L2e/operator/2027-01-01",
+        "policy_version": "L2b-prep/1"
+      }
+    ],
+    "lease_is_not_authorization": true,
+    "case_association_is_not_authorization": true
+  },
+  "lease": {
+    "allowlist": [
+      "co-cli",
+      "stridectl"
+    ],
+    "allowlist_sha256": "2b2d88bc289eb32b565371941b2b010863dd4a4ef2c9666c522ade661a1abf85",
+    "binding_sha256": "L2b-prep/lease-binding-v1",
+    "fencing_generation": 1,
+    "permitted_write_roots": [
+      "docs",
+      "runtime"
+    ],
+    "pin_base_HEAD": true,
+    "heartbeat_s": 30,
+    "expires_s": 300,
+    "status": "active",
+    "ai_guard": true,
+    "ask_first": true,
+    "authorization_ref": "L2e/operator/2027-01-01",
+    "scope": "run-scope simulation",
+    "lease_is_not_authorization": true,
+    "case_association_is_not_authorization": true
+  },
+  "worktree": {
+    "allowlist": [
+      "docs",
+      "runtime"
+    ],
+    "allowlist_sha256": "c7578b00d4e657b78c080d1c968f1251a073c364c1baf7d2dbb0aa83626fa367",
+    "base_HEAD": "co-cli@c21b051; stridectl@8268066",
+    "before_status": "clean",
+    "after_status": "clean",
+    "changed_paths": [],
+    "evidence": "run-report.json + .audit/events.jsonl",
+    "commit_push_merge": "separate",
+    "push": false,
+    "remote_merge": false,
+    "local_merge": false,
+    "real_base_HEADs": {
+      "co-cli": "c21b051",
+      "stridectl": "8268066"
+    },
+    "real_paths": {
+      "co-cli": "/home/sunilkr/.local/state/curl-ai-bridge/l2e/real-run/repos/co-cli",
+      "stridectl": "/home/sunilkr/.local/state/curl-ai-bridge/l2e/real-run/repos/stridectl"
+    },
+    "real_repo_inspection": {
+      "co-cli": {
+        "production_path": "/home/sunilkr/Code/co-cli",
+        "worktree_path": "/home/sunilkr/.local/state/curl-ai-bridge/l2e/real-run/repos/co-cli",
+        "base_HEAD": "c21b051",
+        "clean": true,
+        "detached": true,
+        "disposable": true
+      },
+      "stridectl": {
+        "production_path": "/home/sunilkr/Code/stridectl",
+        "worktree_path": "/home/sunilkr/.local/state/curl-ai-bridge/l2e/real-run/repos/stridectl",
+        "base_HEAD": "8268066",
+        "clean": true,
+        "detached": true,
+        "disposable": true
+      }
+    },
+    "workspace_policy_parsing": {
+      "workspace_root": "/home/sunilkr/Code",
+      "checked_at": 1798751638.7802205,
+      "stridectl_workspace_yaml": {
+        "path": "/home/sunilkr/.local/state/curl-ai-bridge/l2e/real-run/repos/stridectl/workspace.yaml",
+        "present": true,
+        "parsed": true,
+        "parser": "minimal-yaml",
+        "keys": [
+          "mcp",
+          "model",
+          "name",
+          "rules"
+        ],
+        "name": "my-team-project",
+        "model": "anthropic/claude-sonnet-4-5"
+      },
+      "co_cli_workspace_yaml": {
+        "path": "/home/sunilkr/.local/state/curl-ai-bridge/l2e/real-run/repos/co-cli/workspace.yaml",
+        "present": false
+      },
+      "swarm_policy": {
+        "markdown_path": "/home/sunilkr/Code/.swarm-policy/WORKSPACE-POLICY.md",
+        "present": true,
+        "core_rule_present": true,
+        "defaults_json_path": "/home/sunilkr/Code/.swarm-policy/defaults.json",
+        "defaults_present": true,
+        "defaults_keys": [
+          "ctx_refresh",
+          "execution",
+          "paths",
+          "repo_clusters",
+          "resource_gate",
+          "schema_version",
+          "sync_remote"
+        ]
+      }
+    },
+    "cleanup": {
+      "disposable_worktrees_removed": 2,
+      "removed_paths": [
+        "/home/sunilkr/.local/state/curl-ai-bridge/l2e/real-run/repos/co-cli",
+        "/home/sunilkr/.local/state/curl-ai-bridge/l2e/real-run/repos/stridectl"
+      ],
+      "worktree_prune": true,
+      "production_status_lines": {
+        "multi-project-workspace": 0,
+        "co-cli": 0,
+        "stridectl": 1,
+        "docs": 0,
+        "entry": 0
+      },
+      "production_untouched": true,
+      "stridectl_pre_existing_untracked": true
+    }
+  },
+  "provider": {
+    "provider": "openrouter",
+    "model": "openrouter/free",
+    "real": true,
+    "provider_mode": "live",
+    "zero_auto_spawn": true,
+    "billing_allowed": true,
+    "base_url": "https://openrouter.ai/api/v1",
+    "keystore_path": "/home/sunilkr/.stridectl/keys.json",
+    "keystore_read_only": true,
+    "keystore_key_present": true
+  },
+  "telemetry": {
+    "tokens": 393,
+    "usd": 0.0,
+    "calls": 4,
+    "latency_ms": 8585.134983,
+    "prompt_tokens": 101,
+    "completion_tokens": 292,
+    "total_tokens": 393,
+    "cost_usd": 0.0,
+    "http_status": 200,
+    "provider": "openrouter",
+    "model": "openrouter/free",
+    "keystore_path": "/home/sunilkr/.stridectl/keys.json",
+    "keystore_read_only": true,
+    "keystore_key_present": true,
+    "keystore": {
+      "path": "/home/sunilkr/.stridectl/keys.json",
+      "exists": true,
+      "mode": "0600",
+      "key_present": true,
+      "read_only": true,
+      "authorized": true
+    },
+    "quota": {
+      "window": "session",
+      "hard_limit": 50000,
+      "reserve": 0,
+      "unknown": "fail_closed"
+    },
+    "billing_allowed": true,
+    "spend_cap_usd": 0.5,
+    "run_cap_usd": 0.15,
+    "token_cap_total": 50000,
+    "token_cap_run": 15000,
+    "max_retries": 1,
+    "step_timeout_s": 120,
+    "run_timeout_s": 300,
+    "zero_auto_spawn": true
+  },
+  "audit": {
+    "path": "/home/sunilkr/.local/state/curl-ai-bridge/l2e/real-run/.audit/events.jsonl",
+    "event_count": 31,
+    "events": [
+      {
+        "ts": 1798751638.793922,
+        "event": "provider_budget_check",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "action": "plan",
+        "provider": "openrouter",
+        "model": "openrouter/free",
+        "projected_usd": 0.0,
+        "projected_tokens": 256,
+        "telemetry_usd": 0.0,
+        "telemetry_tokens": 0,
+        "caps": {
+          "total_cap_usd": 0.5,
+          "run_cap_usd": 0.15,
+          "token_cap_total": 50000,
+          "token_cap_run": 15000
+        }
+      },
+      {
+        "ts": 1798751638.7940927,
+        "event": "provider_budget_check",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "action": "plan",
+        "provider": "openrouter",
+        "model": "openrouter/free",
+        "projected_usd": 0.0,
+        "projected_tokens": 256,
+        "telemetry_usd": 0.0,
+        "telemetry_tokens": 0,
+        "caps": {
+          "total_cap_usd": 0.5,
+          "run_cap_usd": 0.15,
+          "token_cap_total": 50000,
+          "token_cap_run": 15000
+        }
+      },
+      {
+        "ts": 1798751642.7550771,
+        "event": "provider_attempt",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "action": "plan",
+        "attempt": 1,
+        "http_status": 200,
+        "latency_ms": 3960.621834,
+        "error": null,
+        "provider": "openrouter",
+        "model": "openrouter/free"
+      },
+      {
+        "ts": 1798751642.7556272,
+        "event": "provider_call",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "action": "plan",
+        "provider": "openrouter",
+        "model": "openrouter/free",
+        "http_status": 200,
+        "latency_ms": 3960.621834,
+        "prompt_tokens": 14,
+        "completion_tokens": 82,
+        "total_tokens": 96,
+        "cost_usd": 0.0,
+        "attempts": 1,
+        "keystore_path": "/home/sunilkr/.stridectl/keys.json",
+        "keystore_read_only": true,
+        "keystore_key_present": true
+      },
+      {
+        "ts": 1798751642.7639914,
+        "event": "console_check",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "step": "co-cli-implement",
+        "action": "implement",
+        "allowed_actions": [
+          "implement",
+          "integrate"
+        ],
+        "write_roots": [
+          "docs"
+        ]
+      },
+      {
+        "ts": 1798751642.7800944,
+        "event": "lease_checked",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "repo_id": "co-cli",
+        "lease_id": "l2e-real-20261231T211358Z:co-cli",
+        "base_head": "c21b051",
+        "permitted_write_roots": [
+          "docs"
+        ],
+        "expires_at": 1798751942.77205,
+        "fencing_generation": 1,
+        "step": "co-cli-implement"
+      },
+      {
+        "ts": 1798751642.7804847,
+        "event": "dry_run_implement",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "repo": "co-cli",
+        "branch": "prototype-implement-26953d311c70",
+        "leases": [
+          "co-cli"
+        ]
+      },
+      {
+        "ts": 1798751642.781535,
+        "event": "provider_budget_check",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "action": "review",
+        "provider": "openrouter",
+        "model": "openrouter/free",
+        "projected_usd": 0.0,
+        "projected_tokens": 256,
+        "telemetry_usd": 0.0,
+        "telemetry_tokens": 96,
+        "caps": {
+          "total_cap_usd": 0.5,
+          "run_cap_usd": 0.15,
+          "token_cap_total": 50000,
+          "token_cap_run": 15000
+        }
+      },
+      {
+        "ts": 1798751642.7820396,
+        "event": "provider_budget_check",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "action": "review",
+        "provider": "openrouter",
+        "model": "openrouter/free",
+        "projected_usd": 0.0,
+        "projected_tokens": 256,
+        "telemetry_usd": 0.0,
+        "telemetry_tokens": 96,
+        "caps": {
+          "total_cap_usd": 0.5,
+          "run_cap_usd": 0.15,
+          "token_cap_total": 50000,
+          "token_cap_run": 15000
+        }
+      },
+      {
+        "ts": 1798751644.457208,
+        "event": "provider_attempt",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "action": "review",
+        "attempt": 1,
+        "http_status": 200,
+        "latency_ms": 1674.255371,
+        "error": null,
+        "provider": "openrouter",
+        "model": "openrouter/free"
+      },
+      {
+        "ts": 1798751644.4580216,
+        "event": "provider_call",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "action": "review",
+        "provider": "openrouter",
+        "model": "openrouter/free",
+        "http_status": 200,
+        "latency_ms": 1674.255371,
+        "prompt_tokens": 29,
+        "completion_tokens": 128,
+        "total_tokens": 157,
+        "cost_usd": 0.0,
+        "attempts": 1,
+        "keystore_path": "/home/sunilkr/.stridectl/keys.json",
+        "keystore_read_only": true,
+        "keystore_key_present": true
+      },
+      {
+        "ts": 1798751644.458528,
+        "event": "console_check",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "step": "co-cli-integrate",
+        "action": "integrate",
+        "allowed_actions": [
+          "implement",
+          "integrate"
+        ],
+        "write_roots": [
+          "docs"
+        ]
+      },
+      {
+        "ts": 1798751644.468458,
+        "event": "worktree_integration_check",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "repo_id": "co-cli",
+        "step": "co-cli-integrate",
+        "base_head": "c21b051",
+        "changed_paths": [
+          "docs/marker.txt"
+        ],
+        "allowlist": [
+          "docs",
+          "runtime"
+        ]
+      },
+      {
+        "ts": 1798751644.4689415,
+        "event": "dry_run_integrate",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "repo": "co-cli",
+        "branch": "prototype-implement-26953d311c70",
+        "changed_paths": [
+          "docs/marker.txt"
+        ]
+      },
+      {
+        "ts": 1798751644.4691987,
+        "event": "dry_run_measure_skipped",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "step": "co-cli-measure"
+      },
+      {
+        "ts": 1798751644.4818065,
+        "event": "provider_budget_check",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "action": "plan",
+        "provider": "openrouter",
+        "model": "openrouter/free",
+        "projected_usd": 0.0,
+        "projected_tokens": 256,
+        "telemetry_usd": 0.0,
+        "telemetry_tokens": 253,
+        "caps": {
+          "total_cap_usd": 0.5,
+          "run_cap_usd": 0.15,
+          "token_cap_total": 50000,
+          "token_cap_run": 15000
+        }
+      },
+      {
+        "ts": 1798751644.4822721,
+        "event": "provider_budget_check",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "action": "plan",
+        "provider": "openrouter",
+        "model": "openrouter/free",
+        "projected_usd": 0.0,
+        "projected_tokens": 256,
+        "telemetry_usd": 0.0,
+        "telemetry_tokens": 253,
+        "caps": {
+          "total_cap_usd": 0.5,
+          "run_cap_usd": 0.15,
+          "token_cap_total": 50000,
+          "token_cap_run": 15000
+        }
+      },
+      {
+        "ts": 1798751646.3656883,
+        "event": "provider_attempt",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "action": "plan",
+        "attempt": 1,
+        "http_status": 200,
+        "latency_ms": 1882.511854,
+        "error": null,
+        "provider": "openrouter",
+        "model": "openrouter/free"
+      },
+      {
+        "ts": 1798751646.3664188,
+        "event": "provider_call",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "action": "plan",
+        "provider": "openrouter",
+        "model": "openrouter/free",
+        "http_status": 200,
+        "latency_ms": 1882.511854,
+        "prompt_tokens": 29,
+        "completion_tokens": 45,
+        "total_tokens": 74,
+        "cost_usd": 0.0,
+        "attempts": 1,
+        "keystore_path": "/home/sunilkr/.stridectl/keys.json",
+        "keystore_read_only": true,
+        "keystore_key_present": true
+      },
+      {
+        "ts": 1798751646.3747532,
+        "event": "console_check",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "step": "stridectl-implement",
+        "action": "implement",
+        "allowed_actions": [
+          "implement",
+          "integrate"
+        ],
+        "write_roots": [
+          "runtime"
+        ]
+      },
+      {
+        "ts": 1798751646.3906066,
+        "event": "lease_checked",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "repo_id": "co-cli",
+        "lease_id": "l2e-real-20261231T211358Z:co-cli",
+        "base_head": "c21b051",
+        "permitted_write_roots": [
+          "runtime"
+        ],
+        "expires_at": 1798751946.3820593,
+        "fencing_generation": 1,
+        "step": "stridectl-implement"
+      },
+      {
+        "ts": 1798751646.4052205,
+        "event": "lease_checked",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "repo_id": "stridectl",
+        "lease_id": "l2e-real-20261231T211358Z:stridectl",
+        "base_head": "8268066",
+        "permitted_write_roots": [
+          "runtime"
+        ],
+        "expires_at": 1798751946.397905,
+        "fencing_generation": 1,
+        "step": "stridectl-implement"
+      },
+      {
+        "ts": 1798751646.405547,
+        "event": "dry_run_implement",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "repo": "stridectl",
+        "branch": "prototype-implement-8b8b37da4626",
+        "leases": [
+          "co-cli",
+          "stridectl"
+        ]
+      },
+      {
+        "ts": 1798751646.4066596,
+        "event": "provider_budget_check",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "action": "review",
+        "provider": "openrouter",
+        "model": "openrouter/free",
+        "projected_usd": 0.0,
+        "projected_tokens": 256,
+        "telemetry_usd": 0.0,
+        "telemetry_tokens": 327,
+        "caps": {
+          "total_cap_usd": 0.5,
+          "run_cap_usd": 0.15,
+          "token_cap_total": 50000,
+          "token_cap_run": 15000
+        }
+      },
+      {
+        "ts": 1798751646.4069908,
+        "event": "provider_budget_check",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "action": "review",
+        "provider": "openrouter",
+        "model": "openrouter/free",
+        "projected_usd": 0.0,
+        "projected_tokens": 256,
+        "telemetry_usd": 0.0,
+        "telemetry_tokens": 327,
+        "caps": {
+          "total_cap_usd": 0.5,
+          "run_cap_usd": 0.15,
+          "token_cap_total": 50000,
+          "token_cap_run": 15000
+        }
+      },
+      {
+        "ts": 1798751647.475273,
+        "event": "provider_attempt",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "action": "review",
+        "attempt": 1,
+        "http_status": 200,
+        "latency_ms": 1067.745924,
+        "error": null,
+        "provider": "openrouter",
+        "model": "openrouter/free"
+      },
+      {
+        "ts": 1798751647.4758573,
+        "event": "provider_call",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "action": "review",
+        "provider": "openrouter",
+        "model": "openrouter/free",
+        "http_status": 200,
+        "latency_ms": 1067.745924,
+        "prompt_tokens": 29,
+        "completion_tokens": 37,
+        "total_tokens": 66,
+        "cost_usd": 0.0,
+        "attempts": 1,
+        "keystore_path": "/home/sunilkr/.stridectl/keys.json",
+        "keystore_read_only": true,
+        "keystore_key_present": true
+      },
+      {
+        "ts": 1798751647.4762547,
+        "event": "console_check",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "step": "stridectl-integrate",
+        "action": "integrate",
+        "allowed_actions": [
+          "implement",
+          "integrate"
+        ],
+        "write_roots": [
+          "runtime"
+        ]
+      },
+      {
+        "ts": 1798751647.484329,
+        "event": "worktree_integration_check",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "repo_id": "stridectl",
+        "step": "stridectl-integrate",
+        "base_head": "8268066",
+        "changed_paths": [
+          "runtime/marker.txt"
+        ],
+        "allowlist": [
+          "docs",
+          "runtime"
+        ]
+      },
+      {
+        "ts": 1798751647.4847758,
+        "event": "dry_run_integrate",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "repo": "stridectl",
+        "branch": "prototype-implement-8b8b37da4626",
+        "changed_paths": [
+          "runtime/marker.txt"
+        ]
+      },
+      {
+        "ts": 1798751647.4850876,
+        "event": "dry_run_measure_skipped",
+        "run_id": "l2e-real-20261231T211358Z",
+        "policy_version": "L2b-prep/1",
+        "step": "stridectl-measure"
+      }
+    ],
+    "provenance": {
+      "run_id": "l2e-real-20261231T211358Z",
+      "policy_version": "L2b-prep/1",
+      "manifest_sha256": "c08e11c011a542fcbf4bc455094cb0f19ee5267605556c2de8ce4538ab75e9f7",
+      "workflow_sha256": "d1446611e45faa282098699b6f5b94c34121dd7e0b03dd165be19873b6c36349"
+    }
+  },
+  "rollback": {
+    "enabled": true,
+    "state": "available",
+    "plan": "remove disposable L2e worktrees; verify production repos untouched"
+  },
+  "demotion": {
+    "enabled": true,
+    "state": "available",
+    "plan": "demote to L2b live dry-run or mock if any L2e gate fails"
+  },
+  "evidence_refs": [
+    "run-report.json",
+    ".audit/events.jsonl",
+    "worktree status/lease metadata"
+  ],
+  "real_repos": {
+    "co-cli": {
+      "production_path": "/home/sunilkr/Code/co-cli",
+      "worktree_path": "/home/sunilkr/.local/state/curl-ai-bridge/l2e/real-run/repos/co-cli",
+      "base_HEAD": "c21b051",
+      "disposable": true,
+      "detached": true,
+      "clean": true,
+      "removed_in_cleanup": true
+    },
+    "stridectl": {
+      "production_path": "/home/sunilkr/Code/stridectl",
+      "worktree_path": "/home/sunilkr/.local/state/curl-ai-bridge/l2e/real-run/repos/stridectl",
+      "base_HEAD": "8268066",
+      "disposable": true,
+      "detached": true,
+      "clean": true,
+      "removed_in_cleanup": true
+    }
+  },
+  "workspace_policy_parsing": {
+    "workspace_root": "/home/sunilkr/Code",
+    "checked_at": 1798751638.7802205,
+    "stridectl_workspace_yaml": {
+      "path": "/home/sunilkr/.local/state/curl-ai-bridge/l2e/real-run/repos/stridectl/workspace.yaml",
+      "present": true,
+      "parsed": true,
+      "parser": "minimal-yaml",
+      "keys": [
+        "mcp",
+        "model",
+        "name",
+        "rules"
+      ],
+      "name": "my-team-project",
+      "model": "anthropic/claude-sonnet-4-5"
+    },
+    "co_cli_workspace_yaml": {
+      "path": "/home/sunilkr/.local/state/curl-ai-bridge/l2e/real-run/repos/co-cli/workspace.yaml",
+      "present": false
+    },
+    "swarm_policy": {
+      "markdown_path": "/home/sunilkr/Code/.swarm-policy/WORKSPACE-POLICY.md",
+      "present": true,
+      "core_rule_present": true,
+      "defaults_json_path": "/home/sunilkr/Code/.swarm-policy/defaults.json",
+      "defaults_present": true,
+      "defaults_keys": [
+        "ctx_refresh",
+        "execution",
+        "paths",
+        "repo_clusters",
+        "resource_gate",
+        "schema_version",
+        "sync_remote"
+      ]
+    }
+  },
+  "co_cli_read_only_inspection": {
+    "path": "/home/sunilkr/.local/state/curl-ai-bridge/l2e/real-run/repos/co-cli",
+    "clean": true,
+    "base_HEAD": "c21b051",
+    "writes": []
+  },
+  "cleanup": {
+    "disposable_worktrees_removed": 2,
+    "removed_paths": [
+      "/home/sunilkr/.local/state/curl-ai-bridge/l2e/real-run/repos/co-cli",
+      "/home/sunilkr/.local/state/curl-ai-bridge/l2e/real-run/repos/stridectl"
+    ],
+    "worktree_prune": true,
+    "production_status_lines": {
+      "multi-project-workspace": 0,
+      "co-cli": 0,
+      "stridectl": 1,
+      "docs": 0,
+      "entry": 0
+    },
+    "production_untouched": true,
+    "stridectl_pre_existing_untracked": true
+  }
+}
