@@ -43,6 +43,37 @@ export function isPoolDeferredTick(childJson, exitCode) {
     || childJson?.status === 'pool_deferred'
     || childJson?.reason === 'pool_deferred'
 }
+
+/** Readiness check ids that are scoped to a single quota pool/CLI and can be
+ *  excluded for this tick without failing the whole run. Task/session/workspace
+ *  and global kill-switch/authority checks deliberately stay hard failures. */
+export const READINESS_POOL_BLOCK_IDS = new Set([
+  'cli_runtime',
+  'model_fallback_policy',
+  'authentication',
+  'provider_model_health',
+  'quota_freshness'
+])
+
+/** Classify a `readiness_blocked` child result as a pool-level exclusion. */
+export function classifyReadinessPoolBlock(childJson) {
+  if (!childJson || childJson.tick !== 'readiness_blocked' || childJson.reason !== 'readiness_gate_blocked') {
+    return { poolBlocked: false, causes: [], hardChecks: [], pool: null }
+  }
+  const checks = Array.isArray(childJson.readiness?.checks) ? childJson.readiness.checks : []
+  const blocked = checks.filter((check) => check && check.state === 'BLOCKED')
+  if (blocked.length === 0) {
+    return { poolBlocked: false, causes: [], hardChecks: [], pool: childJson.pool || childJson.readiness?.target?.quotaPool || null }
+  }
+  const causes = blocked.map((check) => check.id).filter((id) => READINESS_POOL_BLOCK_IDS.has(id))
+  const hardChecks = blocked.filter((check) => !READINESS_POOL_BLOCK_IDS.has(check.id)).map((check) => check.id)
+  return {
+    poolBlocked: causes.length > 0 && hardChecks.length === 0,
+    causes,
+    hardChecks,
+    pool: childJson.pool || childJson.readiness?.target?.quotaPool || null
+  }
+}
 const SELF_IMPROVEMENT_FAILURE_STATUSES = TICK_FAILURE_STATUSES
 
 /** Append idempotent, evidence-bearing lessons for unattended run failures. */

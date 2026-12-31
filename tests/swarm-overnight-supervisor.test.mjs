@@ -46,7 +46,8 @@ import {
   recordPoolCall,
   resolveTaskQuotaPool,
   spawnWithGroupTimeout,
-  writeOvernightReport
+  writeOvernightReport,
+  classifyReadinessPoolBlock
 } from '../apps/api/src/toolchain/dispatch/overnight-supervisor.js'
 import {
   DEFAULT_GATE_CONFIG,
@@ -792,6 +793,47 @@ describe('evaluateChildExit', () => {
   test('fails when the process was signalled with no status', () => {
     const result = evaluateChildExit({ status: null, stdout: '' })
     assert.equal(result.ok, false)
+  })
+})
+
+describe('classifyReadinessPoolBlock', () => {
+  const readinessBlocked = (checkIds, pool = 'cline-pi') => ({
+    tick: 'readiness_blocked',
+    reason: 'readiness_gate_blocked',
+    pool,
+    readiness: {
+      dispatchEligible: false,
+      verdict: 'BLOCKED',
+      target: { quotaPool: pool },
+      checks: checkIds.map((id) => ({ id, state: 'BLOCKED', critical: true, detail: id }))
+    }
+  })
+
+  test('treats pool/CLI/evidence checks as a pool exclusion', () => {
+    const result = classifyReadinessPoolBlock(readinessBlocked([
+      'model_fallback_policy',
+      'authentication',
+      'provider_model_health',
+      'quota_freshness'
+    ]))
+    assert.equal(result.poolBlocked, true)
+    assert.deepEqual(result.causes.sort(), ['authentication', 'model_fallback_policy', 'provider_model_health', 'quota_freshness'])
+    assert.deepEqual(result.hardChecks, [])
+    assert.equal(result.pool, 'cline-pi')
+  })
+
+  test('does not treat task/session/workspace/global blockers as pool exclusions', () => {
+    const result = classifyReadinessPoolBlock(readinessBlocked(['provider_model_health', 'workspace_identity']))
+    assert.equal(result.poolBlocked, false)
+    assert.deepEqual(result.hardChecks, ['workspace_identity'])
+  })
+
+  test('requires at least one blocked check', () => {
+    assert.equal(classifyReadinessPoolBlock({ tick: 'readiness_blocked', reason: 'readiness_gate_blocked', readiness: { checks: [] } }).poolBlocked, false)
+  })
+
+  test('ignores non-readiness-blocked children', () => {
+    assert.equal(classifyReadinessPoolBlock({ tick: 'failed', reason: 'worker_timeout', readiness: { checks: [] } }).poolBlocked, false)
   })
 })
 

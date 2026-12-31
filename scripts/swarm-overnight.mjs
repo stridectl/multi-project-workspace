@@ -30,7 +30,8 @@ import {
   spawnWithGroupTimeout,
   writeOvernightReport,
   RUN_FAILED_TICK_STATUSES,
-  isPoolDeferredTick
+  isPoolDeferredTick,
+  classifyReadinessPoolBlock
 } from '../apps/api/src/toolchain/dispatch/overnight-supervisor.js'
 import { scanAndCompactLocalSessions } from '../apps/api/src/toolchain/dispatch/session-compactor.js'
 import { createLeaseStore, resolveDispatchStateDir } from '../apps/api/src/toolchain/dispatch/lease-store.js'
@@ -188,6 +189,8 @@ const handoffDelayMs = Number(process.env.SWARM_POOL_HANDOFF_MS ?? (opts.tickInt
 const maxDurationMs = opts.maxMinutes * 60 * 1000
 const ticks = []
 const deferredPools = new Set()
+const blockedPools = new Set()
+let runBlocked = false
 let consecutiveFailures = 0
 let lastFailureMs = 0
 let discoveryRuns = 0
@@ -385,7 +388,7 @@ while (true) {
   } catch {}
   const poolResolution = resolveTaskQuotaPool(nextTask, {
     registry: registryObj,
-    excludePools: ['local-llama-cpp', ...deferredPools],
+    excludePools: ['local-llama-cpp', ...deferredPools, ...blockedPools],
     allowBillablePools: Boolean(opts['allow-billable-pools']),
     rotationIndex: ticks.length,
     lastPool: [...ticks].reverse().find((tick) => typeof tick.pool === 'string')?.pool || null
@@ -401,8 +404,12 @@ while (true) {
       status: poolResolution.decision,
       reason: poolResolution.reason
     })
-    stopReason = poolResolution.decision
-    consecutiveFailures++
+    stopReason = (blockedPools.size > 0 || deferredPools.size > 0) ? 'all_pools_blocked' : poolResolution.decision
+    if (blockedPools.size > 0 || deferredPools.size > 0) {
+      runBlocked = true
+    } else {
+      consecutiveFailures++
+    }
     lastFailureMs = Date.now()
     break
   }
@@ -469,6 +476,7 @@ while (true) {
     {
       cwd: resolve(new URL('..', import.meta.url).pathname),
       timeoutMs: 15 * 60_000,
+      maxOutputChars: 64_000,
       env: { ...process.env, SWARM_STATE_DIR: stateRoot, ...(dispatchPolicy ? { SWARM_GLOBAL_DISPATCH: '1', SWARM_WORKSPACE_ROOT: dispatchPolicy.workspaceRoot, SWARM_DISPATCH_POLICY_FILE: dispatchPolicy.path } : {}), SWARM_ORCHESTRATOR_LEASE_PARENT: overnightLeaseRunId, SWARM_QUOTA_LEDGER_LEASE_PARENT: ledgerRunId, SWARM_QUOTA_LEDGER_LEASE_GENERATION: String(ledgerLease.lock.generation), SWARM_QUOTA_LEDGER_LEASE_PID: String(ledgerLease.lock.pid) }
     }
   )
@@ -485,6 +493,21 @@ while (true) {
     pid: ledgerLease.lock.pid, resource: 'quota-ledger'
   })
   const poolDeferred = !ok && isPoolDeferredTick(childJson, res.status)
+  const poolBlock = classifyReadinessPoolBlock(childJson)
+  if (poolBlock.poolBlocked) {
+    blockedPools.add(pool)
+    ticks.push({
+      tick: ticks.length + 1,
+      taskId: nextTask.taskId,
+      pool,
+      ...routingEvidence,
+      status: 'excluded_pool',
+      exitCode: res.status,
+      reason: 'readiness_gate_blocked',
+      causes: poolBlock.causes
+    })
+    continue
+  }
   if (poolDeferred && pool) deferredPools.add(pool)
   const childStatus = ok
     ? 'ok'
@@ -620,7 +643,10 @@ if (mergeCheckEnabled) {
 }
 
 const discoveryFailed = stopReason === 'discovery_failed'
+const runHadSuccess = ticks.some((tick) => tick.status === 'ok')
+if (!runHadSuccess && (blockedPools.size > 0 || deferredPools.size > 0)) runBlocked = true
 const runFailed = discoveryFailed
+  || runBlocked
   || ticks.some((tick) => RUN_FAILED_TICK_STATUSES.has(tick.status))
   || selfImproveErrors.length > 0
   || Boolean(todoDrift?.error)
@@ -629,6 +655,7 @@ const report = {
   mode: opts.execute ? 'execute' : 'dry-run',
   mergeReadiness: mergeReadinessSummary,
   stopReason,
+  runBlocked,
   ticksExecuted: ticks.length,
   consecutiveFailures,
   autoDiscover: opts.autoDiscover,
