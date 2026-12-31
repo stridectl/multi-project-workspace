@@ -1,0 +1,202 @@
+{
+  "schema": "unified-workspace-run-report/v2",
+  "run_id": "l2b-dryrun-blocked-925acb2",
+  "manifest_sha256": "1952af9b268f0adcd369fe076fba2d84e5b09bad0c5909a8b6b31ff497b21db6",
+  "workflow_sha256": "f20cab6386b341d570fceaff6409ab035233835cadffdd8d5f9bca5c28c0adae",
+  "base_commit": "925acb2",
+  "fault": "keystore_unavailable",
+  "synthetic": true,
+  "real_provider": false,
+  "execution": "blocked",
+  "verification": "pending",
+  "disposition": "dry_run",
+  "dry_run": true,
+  "writes_disabled": true,
+  "policy_version": "L2b-prep/1",
+  "authorization": {
+    "authorization_ref": "L2b-dryrun/operator/925acb2",
+    "grants_execution_authority": false,
+    "permission_class": "READ_ONLY_DRY_RUN",
+    "mutation_class": "NONE",
+    "reversibility": "N/A",
+    "step_approvals": []
+  },
+  "lease": {
+    "scope": "run-scope simulation",
+    "allowlist": [
+      "co-cli",
+      "stridectl"
+    ],
+    "allowlist_sha256": "2b2d88bc289eb32b565371941b2b010863dd4a4ef2c9666c522ade661a1abf85",
+    "binding_sha256": "L2b-prep/lease-binding-v1",
+    "fencing_generation": 1,
+    "permitted_write_roots": [
+      "docs",
+      "runtime"
+    ],
+    "pin_base_HEAD": true,
+    "heartbeat_s": 30,
+    "expires_s": 300,
+    "status": "blocked-before-acquire",
+    "ai_guard": true,
+    "ask_first": true,
+    "authorization_ref": "L2b-dryrun/operator/925acb2"
+  },
+  "worktree": {
+    "allowlist": [
+      "docs",
+      "runtime"
+    ],
+    "allowlist_sha256": "c7578b00d4e657b78c080d1c968f1251a073c364c1baf7d2dbb0aa83626fa367",
+    "base_HEAD": "pinned-at-lease",
+    "before_status": "clean",
+    "after_status": "clean",
+    "changed_paths": [],
+    "evidence": "BLOCKED-REPORT.v2.json; no writes",
+    "commit_push_merge": "separate",
+    "push": false,
+    "remote_merge": false,
+    "local_merge": false
+  },
+  "provider": {
+    "provider": "none",
+    "model": "none",
+    "real": false,
+    "zero_auto_spawn": true,
+    "billing_allowed": false,
+    "live_provider": false,
+    "keystore_available": false
+  },
+  "telemetry": {
+    "tokens": 0,
+    "usd": 0.0,
+    "calls": 0,
+    "latency_ms": 0,
+    "zero_auto_spawn": true,
+    "keystore": {
+      "path": "~/.stridectl/keys.json",
+      "exists": false,
+      "read_only": true,
+      "providers_unset": [
+        "openai",
+        "anthropic",
+        "gemini",
+        "openrouter",
+        "groq"
+      ]
+    },
+    "quota": {
+      "window": "session",
+      "fail_closed": true,
+      "status": "blocked",
+      "reason": "keystore_unavailable"
+    },
+    "billing_allowed": false,
+    "spend_cap_usd": 0.5,
+    "run_cap_usd": 0.15,
+    "token_cap_total": 50000,
+    "token_cap_run": 15000,
+    "max_retries": 1,
+    "step_timeout_s": 120,
+    "run_timeout_s": 300
+  },
+  "audit": {
+    "path": "l2b-dryrun/BLOCKED-REPORT.v2.json",
+    "event_count": 4,
+    "events": [
+      {
+        "event": "environment_check",
+        "keystore_path": "~/.stridectl/keys.json",
+        "keystore_exists": false,
+        "providers_unset": [
+          "openai",
+          "anthropic",
+          "gemini",
+          "openrouter",
+          "groq"
+        ]
+      },
+      {
+        "event": "preflight_block",
+        "code": "keystore_unavailable",
+        "message": "~/.stridectl/keys.json is absent; provider keys are unset; refusing live provider call"
+      },
+      {
+        "event": "git_status",
+        "before": "clean",
+        "after_commit": "clean",
+        "worktree": "unified-workspace-l2b-dryrun"
+      },
+      {
+        "event": "caps_recorded",
+        "dry_run": true,
+        "writes_disabled": true,
+        "tokens": 0,
+        "usd": 0.0
+      }
+    ],
+    "provenance": {
+      "base_commit": "925acb2",
+      "manifest_sha256": "1952af9b268f0adcd369fe076fba2d84e5b09bad0c5909a8b6b31ff497b21db6",
+      "workflow_sha256": "f20cab6386b341d570fceaff6409ab035233835cadffdd8d5f9bca5c28c0adae",
+      "keystore_path": "~/.stridectl/keys.json",
+      "providers_unset": [
+        "openai",
+        "anthropic",
+        "gemini",
+        "openrouter",
+        "groq"
+      ],
+      "git_status_before": "clean",
+      "git_status_after_commit": "clean",
+      "caps": {
+        "session_usd": 0.5,
+        "session_tokens": 50000,
+        "run_usd": 0.15,
+        "run_tokens": 15000,
+        "max_retries": 1,
+        "step_timeout_s": 120,
+        "run_timeout_s": 300
+      }
+    }
+  },
+  "rollback": {
+    "enabled": true,
+    "state": "available",
+    "plan": "no writes occurred; no rollback needed"
+  },
+  "demotion": {
+    "enabled": true,
+    "state": "available",
+    "plan": "demote to L2a mock if any gate fails"
+  },
+  "evidence_refs": [
+    "l2b-dryrun/BLOCKED-REPORT.v2.json",
+    "l2b-dryrun/BLOCKED-REPORT.v2.md",
+    "l2b-prep/manifest.json",
+    "l2b-prep/workflow/cross-repo.json",
+    "~/.stridectl/keys.json"
+  ],
+  "steps": [
+    {
+      "id": "preflight",
+      "type": "preflight",
+      "status": "blocked",
+      "duration_s": 0,
+      "error": {
+        "code": "keystore_unavailable",
+        "message": "~/.stridectl/keys.json is absent; provider keys are unset; refusing live provider call"
+      },
+      "partial": null
+    }
+  ],
+  "partial": null,
+  "limitations": [
+    "No live provider call was attempted; ~/.stridectl/keys.json is absent and all provider keys are unset.",
+    "Zero tokens and zero USD spend were recorded; no provider usage, latency, or cost data exists.",
+    "L2b live execution remains held until an operator provisions a read-only keystore credential out-of-band.",
+    "This is a blocked fail-closed Report v2 artifact, not successful live-provider telemetry.",
+    "No writes, commits, pushes, merges, or L3 execution occurred.",
+    "The report schema v2 is mock/no-call schema; a successful live-provider report would require a separate real-provider schema/gate."
+  ]
+}
