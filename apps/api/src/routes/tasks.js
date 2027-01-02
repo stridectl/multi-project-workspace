@@ -20,6 +20,36 @@ import { refreshGitWorktreeRows } from './gitWorktrees.js'
 export function createTasksRouter({ database, jobStore, getTaskWorktrees }) {
   const router = Router()
 
+  function resolveWorktreeRepository(body) {
+    const selectors = ['repository_id', 'repository_root', 'repository']
+      .filter((field) => Object.hasOwn(body, field))
+    if (selectors.length > 1) {
+      return { error: 'Provide only one repository selector.', status: 400 }
+    }
+    if (selectors.length === 0) return { repository: null, selectorSupplied: false }
+
+    const [selector] = selectors
+    let repository
+    if (selector === 'repository_id') {
+      const id = body.repository_id
+      if (!(Number.isSafeInteger(id) && id > 0) &&
+          !(typeof id === 'string' && /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id)))) {
+        return { error: 'Repository ID must be a positive integer.', status: 400 }
+      }
+      repository = database.getRepository(Number(id))
+    } else {
+      const value = body[selector]
+      if (typeof value !== 'string' || !value.trim()) {
+        return { error: `${selector === 'repository_root' ? 'Repository root' : 'Repository'} must be a non-empty string.`, status: 400 }
+      }
+      repository = selector === 'repository_root'
+        ? database.getRepositoryByRoot(value.trim())
+        : database.getRepositoryByName(value.trim())
+    }
+    if (!repository) return { error: 'Repository not found.', status: 404 }
+    return { repository, selectorSupplied: true }
+  }
+
   router.get('/api/tasks', (request, response) => {
     const filters = Object.fromEntries(
       ['project', 'status', 'priority', 'task_type', 'search']
@@ -159,16 +189,33 @@ export function createTasksRouter({ database, jobStore, getTaskWorktrees }) {
     if (!task) {
       return response.status(404).json({ error: 'Task not found.' })
     }
+    const body = request.body && typeof request.body === 'object' && !Array.isArray(request.body)
+      ? request.body
+      : {}
+    const selectedRepository = resolveWorktreeRepository(body)
+    if (selectedRepository.error) {
+      return response.status(selectedRepository.status).json({ error: selectedRepository.error })
+    }
+    const repository = selectedRepository.repository
+    if (
+      repository &&
+      task.project !== 'workspace' &&
+      task.project !== repository.name
+    ) {
+      return response.status(409).json({
+        error: `Task project "${task.project}" does not match repository "${repository.name}".`
+      })
+    }
+
     let worktrees
     try {
-      worktrees = getTaskWorktrees()
+      worktrees = getTaskWorktrees(repository, {
+        selectorSupplied: selectedRepository.selectorSupplied
+      })
     } catch (error) {
       return response.status(500).json({ error: 'Could not resolve the repository for task worktrees.' })
     }
 
-    const body = request.body && typeof request.body === 'object' && !Array.isArray(request.body)
-      ? request.body
-      : {}
     const branch = typeof body.branch === 'string' && body.branch.trim()
       ? body.branch.trim()
       : undefined
@@ -225,9 +272,20 @@ export function createTasksRouter({ database, jobStore, getTaskWorktrees }) {
     if (!task.worktree_path) {
       return response.status(404).json({ error: 'This task has no worktree linked.' })
     }
+    const worktreeRow = database.listGitWorktrees()
+      .find((entry) => entry.worktreePath === task.worktree_path)
+    if (!worktreeRow) {
+      return response.status(409).json({
+        error: 'The task worktree ownership row is missing; refresh repository worktree tracking before removing it.',
+        worktreePath: task.worktree_path
+      })
+    }
+    const repository = worktreeRow
+      ? database.getRepository(worktreeRow.repositoryId)
+      : null
     let worktrees
     try {
-      worktrees = getTaskWorktrees()
+      worktrees = getTaskWorktrees(repository, { selectorSupplied: Boolean(repository) })
     } catch (error) {
       return response.status(500).json({ error: 'Could not resolve the repository for task worktrees.' })
     }

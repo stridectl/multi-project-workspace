@@ -148,11 +148,22 @@ export function createApp(database, {
     return resolvedVerifier
   }
 
-  // Task worktrees resolve the repository root on first use as well; tests
-  // inject a manager bound to a temporary repository instead.
+  // Task worktree managers are repository-specific; selector-less calls keep
+  // using the injected/default manager for compatibility with existing tests.
   let resolvedTaskWorktrees = null
-  const getTaskWorktrees = () => {
-    if (taskWorktrees) return taskWorktrees
+  const taskWorktreesByRepository = new Map()
+  const getTaskWorktrees = (repository, { selectorSupplied = false } = {}) => {
+    if (taskWorktrees && !selectorSupplied) return taskWorktrees
+    if (repository) {
+      if (!taskWorktreesByRepository.has(repository.id)) {
+        const injectedRoot = taskWorktrees?.repoRoot
+        const worktrees = injectedRoot && injectedRoot === repository.rootPath
+          ? taskWorktrees
+          : createTaskWorktrees({ repoRoot: repository.rootPath })
+        taskWorktreesByRepository.set(repository.id, worktrees)
+      }
+      return taskWorktreesByRepository.get(repository.id)
+    }
     if (resolvedTaskWorktrees === null) {
       const root = execFileSync('git', safeGitArgs(process.cwd(), ['rev-parse', '--show-toplevel']), {
         cwd: process.cwd(),
