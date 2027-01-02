@@ -229,6 +229,60 @@ test('projectWriterLeaseCli: end-to-end acquire maps repo ID 4 paths and fails c
     ], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, SWARM_STATE_DIR: stateDir } }))
     assert.equal(unblockLease.taskId, blockedTaskId)
     assert.deepEqual(unblockLease.allowlist.files, [])
+
+    // Bootstrap-link rejects already-linked tasks, and grants no file-write authority for unlinked tasks.
+    assert.throws(() => execFileSync(process.execPath, [
+      cliPath, 'acquire',
+      '--db', dbPath,
+      '--task', String(readyTaskId),
+      '--run-id', 'run-5',
+      '--worker-id', 'worker-1',
+      '--auth-ref', 'AUTH-TEST-5',
+      '--bootstrap-link'
+    ], { encoding: 'utf8', stdio: 'pipe' }), /writer_bootstrap_link_already_linked/)
+
+    const unlinkedDb = createDatabase(dbPath)
+    unlinkedDb.db.prepare("UPDATE tasks SET worktree_path='' WHERE id=?").run(readyTaskId)
+    unlinkedDb.close()
+    execFileSync(process.execPath, [
+      cliPath, 'release',
+      '--db', dbPath,
+      '--lease', unblockLease.leaseId,
+      '--generation', String(unblockLease.fencingGeneration),
+      '--owner', 'worker-1'
+    ], { encoding: 'utf8', stdio: 'pipe' })
+
+    const bootstrapLease = JSON.parse(execFileSync(process.execPath, [
+      cliPath, 'acquire',
+      '--db', dbPath,
+      '--task', String(readyTaskId),
+      '--run-id', 'run-6',
+      '--worker-id', 'worker-1',
+      '--auth-ref', 'AUTH-TEST-6',
+      '--bootstrap-link'
+    ], { encoding: 'utf8', stdio: 'pipe' }))
+    assert.equal(bootstrapLease.taskId, readyTaskId)
+    assert.deepEqual(bootstrapLease.allowlist.files, [])
+    assert.deepEqual(bootstrapLease.allowlist.mutations, ['tasks', 'task_events'])
+
+    const guardDb = createDatabase(dbPath)
+    try {
+      assert.throws(() => guardDb.writerLeaseGuard.withFencedMutation(
+        bootstrapLease.leaseId,
+        bootstrapLease.fencingGeneration,
+        { repositoryId: 4, path: 'README.md', operation: 'MODIFY' },
+        'blocked',
+        { taskId: readyTaskId, projectId: 'curl-ai-bridge', ownerId: 'worker-1' }
+      ), /writer_task_worktree_mismatch|writer_path_not_allowlisted/)
+      assert.throws(() => guardDb.writerLeaseGuard.assertCurrentWriterLease(
+        bootstrapLease.leaseId,
+        bootstrapLease.fencingGeneration - 1,
+        [],
+        { taskId: readyTaskId, projectId: 'curl-ai-bridge', ownerId: 'worker-1' }
+      ), /writer_lease_stale_generation/)
+    } finally {
+      guardDb.close()
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

@@ -190,8 +190,8 @@ export function createTasksRouter({ database, jobStore, getTaskWorktrees }) {
       } catch {
         // Pruning is best-effort; the link is stale either way.
       }
-      database.deleteGitWorktree(task.worktree_path)
       database.unlinkTaskWorktree(id)
+      database.deleteGitWorktree(task.worktree_path)
     }
 
     const location = worktrees.resolveWorktree({ taskId: id, title: task.title, name, branch })
@@ -234,10 +234,12 @@ export function createTasksRouter({ database, jobStore, getTaskWorktrees }) {
     const force = ['1', 'true', 'yes'].includes(String(request.query.force ?? '').toLowerCase())
     const path = task.worktree_path
 
+    const unlinked = database.unlinkTaskWorktree(id)
     if (existsSync(path)) {
       try {
         await worktrees.remove({ path, force })
       } catch (error) {
+        database.linkTaskWorktree(id, path)
         return response.status(409).json({
           error: force
             ? `Could not remove the task worktree: ${error.message}`
@@ -253,7 +255,6 @@ export function createTasksRouter({ database, jobStore, getTaskWorktrees }) {
       }
     }
     database.deleteGitWorktree(path)
-    const unlinked = database.unlinkTaskWorktree(id)
     response.json({ task: unlinked, removedPath: path })
   })
 

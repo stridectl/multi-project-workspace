@@ -183,9 +183,12 @@ async function runCli() {
         branch: execFileSync('git', safeGitArgs(r.rootPath, ['branch', '--show-current']), { encoding: 'utf8' }).trim(),
         headCommit: execFileSync('git', safeGitArgs(r.rootPath, ['rev-parse', 'HEAD']), { encoding: 'utf8' }).trim()
       }))
+      const bootstrapLink = process.argv.includes('--bootstrap-link')
       if (opt('project', task.project) !== task.project) throw Error('writer_lease_project_mismatch')
-      const files = unblocked ? [] : parseTaskAllowlistLines(task.relevant_files, repositories, { taskId })
-      if (!unblocked) {
+      const files = (unblocked || bootstrapLink) ? [] : parseTaskAllowlistLines(task.relevant_files, repositories, { taskId })
+      if (bootstrapLink) {
+        if (task.worktree_path) throw Error('writer_bootstrap_link_already_linked')
+      } else if (!unblocked) {
         const registration = db.db.prepare(
           'SELECT repository_id, branch, head_commit FROM git_worktrees WHERE worktree_path=?'
         ).get(task.worktree_path)
