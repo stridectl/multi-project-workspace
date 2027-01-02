@@ -37,8 +37,8 @@ Run from the workspace root:
 - `node scripts/project-writer-lease.mjs renew --lease <id> --generation <n> --owner <owner>`
 - `node scripts/project-writer-lease.mjs release --lease <id> --generation <n> --owner <owner>`
 - `node scripts/project-writer-lease.mjs reclaim-expired`
-- `node scripts/project-writer-lease.mjs assert --lease <id> --generation <n>`
-- `node scripts/project-writer-lease.mjs write --lease <id> --generation <n> --repository-id 1 --path <relative-path> --operation CREATE|MODIFY --content-file <staged-content>`
+- `node scripts/project-writer-lease.mjs assert --lease <id> --generation <n> --task <id> --project <project> --owner <owner>`
+- `node scripts/project-writer-lease.mjs write --lease <id> --generation <n> --task <id> --project <project> --owner <owner> --repository-id 1 --path <relative-path> --operation CREATE|MODIFY --content-file <staged-content>`
 
 `acquire` derives the exact file allowlist from the selected task's `relevant_files` and pins both registered repositories to their current branch and HEAD. Keep the returned lease ID, generation and owner in the controlled execution environment; never log secrets (the lease contains no credentials).
 

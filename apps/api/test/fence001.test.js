@@ -26,6 +26,8 @@ function fixture(dir, repo, wt, wtBranch, wtHead) {
   db.prepare('INSERT INTO repositories(id,name,root_path,created_at,updated_at) VALUES(1,?,?,?,?)').run('multi-project-workspace', repo, 'x', 'x')
   db.prepare('INSERT INTO repositories(id,name,root_path,created_at,updated_at) VALUES(4,?,?,?,?)').run('curl-ai-bridge', join(dir, 'repo4'), 'x', 'x')
   db.prepare('INSERT INTO git_worktrees(repository_id,repository_root,worktree_path,branch,head_commit,remote_url,created_at,updated_at) VALUES(1,?,?,?,?,?,?,?)').run(repo, wt, wtBranch, wtHead, '', 'x', 'x')
+  db.exec('CREATE TABLE tasks(id INTEGER PRIMARY KEY, project TEXT, worktree_path TEXT)')
+  db.prepare('INSERT INTO tasks VALUES(152, ?, ?)').run('curl-ai-bridge', wt)
   return db
 }
 function acquire(store, repo, repo4, wt, wtBranch, wtHead, branch, head, branch4, head4, key) {
