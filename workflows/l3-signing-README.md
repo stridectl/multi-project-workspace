@@ -41,7 +41,11 @@ The JSON workflow is explicitly marked `registered: true` for repository
 fallback discovery. It can be dry-run from any working directory:
 
 ```sh
+# From repository checkout
 node scripts/swarm-workflow.mjs run l3-signing-preflight
+
+# From portable bundle
+node workflows/swarm-workflow.mjs run l3-signing-preflight
 ```
 
 Workflows may opt into the repository root with `"cwd": "."` (the preflight JSON

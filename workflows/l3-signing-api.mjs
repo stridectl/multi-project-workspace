@@ -762,6 +762,7 @@ export async function createSigningApi({
       .filter((name) => /^[0-9a-f]{64}\.json$/.test(name) && !indexed.has(name.slice(0, -5)))
       .sort();
 
+    const pending = [];
     for (const name of candidates) {
       const receiptId = name.slice(0, -5);
       if (indexed.has(receiptId)) continue;
@@ -797,13 +798,15 @@ export async function createSigningApi({
         continue;
       }
 
+      pending.push({ receiptId, receiptPath, receipt });
+    }
+
+    let remaining = pending;
+    while (remaining.length > 0) {
       const tip = index.length > 0 ? index[index.length - 1].receiptHash : "genesis";
-      if (receipt.prevReceiptHash !== tip) {
-        // A receipt from another branch is preserved for audit but is never
-        // allowed to become a valid chain tip implicitly.
-        await quarantineOrphan(receiptPath);
-        continue;
-      }
+      const matchIdx = remaining.findIndex((item) => item.receipt.prevReceiptHash === tip);
+      if (matchIdx === -1) break;
+      const [{ receiptId, receiptPath, receipt }] = remaining.splice(matchIdx, 1);
 
       const nextIndex = [...index, indexEntryForReceipt(receipt)];
       try {
@@ -821,6 +824,12 @@ export async function createSigningApi({
       await writeIndexAtomic(nextIndex);
       index = nextIndex;
       indexed.add(receiptId);
+    }
+
+    for (const { receiptPath } of remaining) {
+      // Receipts from another branch that cannot extend the chain are
+      // preserved in orphans/ for audit.
+      await quarantineOrphan(receiptPath);
     }
   }
 
