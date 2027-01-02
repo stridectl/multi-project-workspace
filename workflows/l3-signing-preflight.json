@@ -1,0 +1,19 @@
+{
+  "schema": "workflow/v1",
+  "id": "l3-signing-preflight",
+  "registered": true,
+  "cwd": ".",
+  "title": "L3 signing preflight (read-only; no execution)",
+  "steps": [
+    {
+      "id": "preflight",
+      "action": "command",
+      "command": [
+        "python3",
+        "workflows/l3-signing-preflight.py"
+      ],
+      "when": "any",
+      "evidence": "ledger"
+    }
+  ]
+}

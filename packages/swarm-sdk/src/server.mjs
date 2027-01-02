@@ -436,7 +436,7 @@ export function createSwarmServer({
         if (execute && resolved.killSwitch === 'ARMED') {
           return sendJson(res, 423, err('workflow', 'kill_switch_armed', 'STOP_SWARM is armed', { recoverable: true }))
         }
-        const result = runWorkflow(loaded.def, { execute, stateDir: resolved.SWARM_STATE_DIR })
+        const result = runWorkflow(loaded.def, { execute, stateDir: resolved.SWARM_STATE_DIR, env })
         emitEvent('workflow.run', { id: wfId, execute, ok: result.ok })
         return sendJson(res, result.ok ? 200 : 400, result.ok ? ok('workflow', result) : err('workflow', 'run_failed', result.reason || 'workflow failed'))
       }

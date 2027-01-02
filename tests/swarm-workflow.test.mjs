@@ -12,6 +12,7 @@ import {
   listWorkflows,
   loadWorkflow,
   runWorkflow,
+  resolveCommandForPlatform,
   validateWorkflow
 } from '../scripts/swarm-workflow.mjs';
 
@@ -47,6 +48,17 @@ describe('swarm-workflow validateWorkflow', () => {
     );
     assert.equal(validateWorkflow(custom).ok, true);
     assert.deepEqual(validateWorkflow(custom), { ok: true });
+  });
+
+  test('resolves Python commands for POSIX, Windows, and PYTHON overrides', () => {
+    const command = { bin: 'python3', args: ['script.py'] };
+    assert.equal(resolveCommandForPlatform(command, { platform: 'linux', env: {} }).bin, 'python3');
+    assert.equal(resolveCommandForPlatform(command, { platform: 'win32', env: {} }).bin, 'py');
+    assert.equal(
+      resolveCommandForPlatform(command, { platform: 'win32', env: { PYTHON: 'C:/Python/python.exe' } }).bin,
+      'C:/Python/python.exe'
+    );
+    assert.equal(resolveCommandForPlatform({ bin: 'node', args: [] }, { platform: 'win32', env: {} }).bin, 'node');
   });
 
   test('rejects malformed definitions with specific reasons', () => {
@@ -260,6 +272,93 @@ describe('swarm-workflow runWorkflow', () => {
     assert.deepEqual(res.steps[1], { stepId: 'b', status: 'skipped_by_gate' },
       'skipped steps carry no command and no exit code');
   });
+
+  test('execute uses repository cwd and derives a ledger for evidence steps', () => {
+    const dir = tempDir();
+    try {
+      const def = workflow([
+        { id: 'preflight', action: 'command', command: safeCommand(0), evidence: 'ledger' }
+      ], { cwd: '.' });
+      let spawnOptions;
+      const res = runWorkflow(def, {
+        execute: true,
+        stateDir: dir,
+        spawnFn: (bin, args, options) => {
+          spawnOptions = options;
+          return { status: 0 };
+        }
+      });
+
+      assert.equal(res.ok, true);
+      assert.equal(spawnOptions.cwd, resolve(SCRIPTS, '..'));
+      const ledgerPath = join(dir, 'workflows', 'run-ledger.jsonl');
+      assert.equal(existsSync(ledgerPath), true);
+      const rows = readFileSync(ledgerPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].stepId, 'preflight');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('command steps preserve caller cwd by default', () => {
+    const def = workflow([{ id: 'raw', action: 'command', command: safeCommand(0) }]);
+    let options = 'not-called';
+    const res = runWorkflow(def, {
+      execute: true,
+      spawnFn: (bin, args, spawnOptions) => {
+        options = spawnOptions;
+        return { status: 0 };
+      }
+    });
+    assert.equal(res.ok, true);
+    assert.equal(options, undefined);
+  });
+
+  test('child processes receive the supplied state environment', () => {
+    const dir = tempDir();
+    try {
+      const env = { ...process.env, SWARM_STATE_DIR: dir };
+      let options;
+      const def = workflow([{ id: 'raw', action: 'command', command: safeCommand(0) }]);
+      const res = runWorkflow(def, {
+        execute: true,
+        stateDir: dir,
+        env,
+        spawnFn: (bin, args, spawnOptions) => {
+          options = spawnOptions;
+          return { status: 0 };
+        }
+      });
+      assert.equal(res.ok, true);
+      assert.equal(options.env.SWARM_STATE_DIR, dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('ledger derivation preserves canonical state layout', () => {
+    const dir = tempDir();
+    try {
+      const def = workflow([{ id: 'measure', action: 'measure', evidence: 'ledger' }]);
+      const env = {
+        ...process.env,
+        SWARM_STATE_DIR: dir,
+        SWARM_STATE_LAYOUT: 'canonical',
+        SWARM_MIGRATION_GENERATION: '2'
+      };
+      const res = runWorkflow(def, {
+        execute: true,
+        stateDir: dir,
+        env,
+        spawnFn: () => ({ status: 0 })
+      });
+      assert.equal(res.ok, true);
+      assert.equal(existsSync(join(dir, 'active', 'workflows', 'run-ledger.jsonl')), true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('swarm-workflow registry (load/list)', () => {
@@ -333,6 +432,37 @@ describe('swarm-workflow registry (load/list)', () => {
   });
 });
 
+describe('swarm-workflow repository registration', () => {
+  test('loads only explicitly registered repository workflows', () => {
+    const dir = tempDir();
+    const env = { ...process.env, SWARM_STATE_DIR: join(dir, 'state') };
+    try {
+      const loaded = loadWorkflow('l3-signing-preflight', { env });
+      assert.equal(loaded.ok, true);
+      assert.equal(loaded.source, 'file');
+      assert.equal(loaded.def.registered, true);
+      assert.equal(loadWorkflow('cadence-review-cycle', { env }).ok, false);
+
+      const listed = listWorkflows({ env });
+      assert.ok(listed.some((w) => w.id === 'l3-signing-preflight' && w.source === 'file'));
+      assert.ok(!listed.some((w) => w.id === 'cadence-review-cycle'));
+
+      const aliasDir = join(dir, 'alias-workflows');
+      mkdirSync(aliasDir, { recursive: true });
+      writeFileSync(join(aliasDir, 'alias.json'), JSON.stringify({
+        schema: WORKFLOW_SCHEMA,
+        id: 'actual-id',
+        registered: true,
+        steps: [{ id: 'a', action: 'measure' }]
+      }));
+      assert.equal(loadWorkflow('actual-id', { workflowsDir: aliasDir }).ok, false);
+      assert.ok(!listWorkflows({ workflowsDir: aliasDir }).some((w) => w.id === 'actual-id'));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('swarm-workflow CLI', () => {
   test('list --json, run dry-run, and error exits behave as specified', () => {
     const dir = tempDir();
@@ -344,7 +474,7 @@ describe('swarm-workflow CLI', () => {
       const parsed = JSON.parse(listed.stdout);
       assert.equal(parsed.ok, true);
       assert.deepEqual(parsed.workflows.map((w) => w.id),
-        ['full-cycle', 'decide-measure', 'governed-cycle']);
+        ['full-cycle', 'decide-measure', 'governed-cycle', 'l3-signing-preflight']);
 
       const run = spawnSync(process.execPath, [script, 'run', 'full-cycle', '--state-dir', join(dir, 'state')], { env, encoding: 'utf8' });
       assert.equal(run.status, 0, run.stderr);
@@ -363,6 +493,25 @@ describe('swarm-workflow CLI', () => {
       const badSub = spawnSync(process.execPath, [script, 'frobnicate'], { env, encoding: 'utf8' });
       assert.equal(badSub.status, 1);
       assert.match(badSub.stderr, /unknown subcommand 'frobnicate'/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('registered repository workflow dry-runs outside the repository cwd', () => {
+    const dir = tempDir();
+    const script = resolve(SCRIPTS, 'swarm-workflow.mjs');
+    const stateDir = join(dir, 'state');
+    try {
+      const result = spawnSync(
+        process.execPath,
+        [script, 'run', 'l3-signing-preflight', '--state-dir', stateDir, '--json'],
+        { cwd: dir, env: { ...process.env, SWARM_STATE_DIR: stateDir }, encoding: 'utf8' }
+      );
+      assert.equal(result.status, 0, result.stderr);
+      const parsed = JSON.parse(result.stdout);
+      assert.equal(parsed.workflowId, 'l3-signing-preflight');
+      assert.equal(parsed.mode, 'dry-run');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

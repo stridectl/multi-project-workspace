@@ -33,9 +33,16 @@ export function commandStepRisk(step) {
   return classifyMutationRisk((step.command || []).join(' '))
 }
 
+export function resolveCommandForPlatform(command, { platform = process.platform, env = process.env } = {}) {
+  if (command.bin !== 'python3') return command
+  return { ...command, bin: env.PYTHON || (platform === 'win32' ? 'py' : 'python3') }
+}
+
 export const WORKFLOW_SCHEMA = 'workflow/v1'
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = resolve(SCRIPTS_DIR, '..')
+const REPO_WORKFLOWS_DIR = join(REPO_ROOT, 'workflows')
 
 /** action -> entrypoint script. Every action is an existing, gated CLI. */
 export const WORKFLOW_ACTIONS = Object.freeze({
@@ -89,6 +96,7 @@ export const BUILTIN_WORKFLOWS = Object.freeze([
 
 export function validateWorkflow(def) {
   if (!def || typeof def !== 'object') return { ok: false, reason: 'workflow_not_an_object' }
+  if (def.cwd !== undefined && def.cwd !== '.') return { ok: false, reason: 'invalid_workflow_cwd' }
   if (def.schema !== WORKFLOW_SCHEMA) return { ok: false, reason: `invalid_schema:${def.schema || 'missing'}` }
   if (!def.id || !/^[a-z0-9][a-z0-9-]*$/.test(String(def.id))) return { ok: false, reason: 'invalid_workflow_id' }
   const steps = def.steps
@@ -114,10 +122,10 @@ export function validateWorkflow(def) {
  * A step defaults to `when: 'ok'` (skip when the previous step failed) — steps
  * that want unconditional chaining set `when: 'any'`.
  */
-export function buildWorkflowPlan(def, { stateDir = null } = {}) {
+export function buildWorkflowPlan(def, { stateDir = null, env = process.env } = {}) {
   const check = validateWorkflow(def)
   if (!check.ok) return { ok: false, reason: check.reason }
-  const paths = statePaths(stateDir ? { SWARM_STATE_DIR: stateDir } : undefined)
+  const paths = statePaths(stateDir ? { ...env, SWARM_STATE_DIR: stateDir } : env)
   const plan = []
   let prevOk = true
   for (const s of def.steps) {
@@ -143,28 +151,45 @@ export function buildWorkflowPlan(def, { stateDir = null } = {}) {
   return { ok: true, workflowId: def.id, steps: plan }
 }
 
-/** Load a workflow by id: <workflowsDir>/<id>.json overrides built-ins. */
-export function loadWorkflow(id, { workflowsDir = null, env = process.env } = {}) {
-  const dir = workflowsDir || statePaths(env).workflowsDir
+function workflowDirectories({ workflowsDir = null, env = process.env } = {}, reverse = false) {
+  if (workflowsDir) return [workflowsDir]
+  const dirs = [statePaths(env).workflowsDir, REPO_WORKFLOWS_DIR]
+    .filter((dir, index, all) => all.indexOf(dir) === index)
+  return reverse ? dirs.reverse() : dirs
+}
+
+function readWorkflowFile(dir, id) {
   const file = join(dir, `${id}.json`)
-  let fileDef = null
-  if (existsSync(file)) {
-    try { fileDef = JSON.parse(readFileSync(file, 'utf8')) } catch { fileDef = null }
+  if (!existsSync(file)) return null
+  try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return null }
+}
+
+/** Load a workflow by id: state files override repository files and built-ins. */
+export function loadWorkflow(id, { workflowsDir = null, env = process.env } = {}) {
+  for (const dir of workflowDirectories({ workflowsDir, env })) {
+    const fileDef = readWorkflowFile(dir, id)
+    const repositoryFallback = !workflowsDir && dir === REPO_WORKFLOWS_DIR
+    if (fileDef && (!repositoryFallback || fileDef.registered === true)) {
+      return { ok: true, def: fileDef, source: 'file' }
+    }
   }
-  const def = fileDef || BUILTIN_WORKFLOWS.find((w) => w.id === id) || null
+  const def = BUILTIN_WORKFLOWS.find((w) => w.id === id) || null
   if (!def) return { ok: false, reason: `workflow_not_found:${id}` }
-  return { ok: true, def, source: fileDef ? 'file' : 'builtin' }
+  return { ok: true, def, source: 'builtin' }
 }
 
 /** List available workflows (built-ins + registered files). */
 export function listWorkflows({ workflowsDir = null, env = process.env } = {}) {
-  const dir = workflowsDir || statePaths(env).workflowsDir
   const items = BUILTIN_WORKFLOWS.map((w) => ({ id: w.id, title: w.title, source: 'builtin', steps: w.steps.length }))
-  if (dir && existsSync(dir)) {
+  // Repository files are loaded first; state files then take precedence.
+  for (const dir of workflowDirectories({ workflowsDir, env }, true)) {
+    if (!dir || !existsSync(dir)) continue
     for (const f of readdirSync(dir).filter((x) => x.endsWith('.json')).sort()) {
       try {
         const def = JSON.parse(readFileSync(join(dir, f), 'utf8'))
         if (!validateWorkflow(def).ok) continue
+        if (f !== `${def.id}.json`) continue
+        if (!workflowsDir && dir === REPO_WORKFLOWS_DIR && def.registered !== true) continue
         // A file with a built-in's id overrides it (loadWorkflow prefers the file) —
         // reflect that here instead of silently listing the stale built-in.
         const idx = items.findIndex((i) => i.id === def.id)
@@ -181,9 +206,13 @@ export function listWorkflows({ workflowsDir = null, env = process.env } = {}) {
  * Execute a plan. Dry-run by default (no spawn). --execute runs each non-skipped
  * step sequentially and appends a run-ledger row per step (runId, stepId, status).
  */
-export function runWorkflow(def, { execute = false, stateDir = null, runLedgerPath = null, spawnFn = null, now = () => new Date().toISOString() } = {}) {
-  const plan = buildWorkflowPlan(def, { stateDir })
+export function runWorkflow(def, { execute = false, stateDir = null, runLedgerPath = null, spawnFn = null, now = () => new Date().toISOString(), cwd, env = process.env } = {}) {
+  const plan = buildWorkflowPlan(def, { stateDir, env })
   if (!plan.ok) return plan
+  const effectiveCwd = cwd === undefined && def.cwd === '.' ? REPO_ROOT : cwd
+  const ledgerPath = runLedgerPath || (execute && plan.steps.some((step) => step.evidence === 'ledger')
+    ? join(statePaths(stateDir ? { ...env, SWARM_STATE_DIR: stateDir } : env).workflowsDir, 'run-ledger.jsonl')
+    : null)
   const runId = `wf-${def.id}-${Date.now()}`
   const steps = []
   let failed = false
@@ -197,13 +226,21 @@ export function runWorkflow(def, { execute = false, stateDir = null, runLedgerPa
       continue
     }
     const spawn = spawnFn || spawnSync
-    const res = spawn(step.command.bin, step.command.args)
+    const command = resolveCommandForPlatform(step.command, { env })
+    const childEnv = stateDir ? { ...env, SWARM_STATE_DIR: stateDir } : env
+    const spawnOptions = {
+      ...(effectiveCwd ? { cwd: effectiveCwd } : {}),
+      ...(childEnv !== process.env ? { env: childEnv } : {})
+    }
+    const res = Object.keys(spawnOptions).length > 0
+      ? spawn(command.bin, command.args, spawnOptions)
+      : spawn(command.bin, command.args)
     const ok = res.status === 0
     steps.push({ stepId: step.stepId, status: ok ? 'done' : 'failed', exitCode: res.status })
     if (!ok) failed = true
-    if (runLedgerPath) {
-      mkdirSync(dirname(runLedgerPath), { recursive: true, mode: 0o700 })
-      appendFileSync(runLedgerPath, `${JSON.stringify({ runId, workflowId: def.id, stepId: step.stepId, status: ok ? 'done' : 'failed', exitCode: res.status, at: now() })}\n`, { mode: 0o600 })
+    if (ledgerPath) {
+      mkdirSync(dirname(ledgerPath), { recursive: true, mode: 0o700 })
+      appendFileSync(ledgerPath, `${JSON.stringify({ runId, workflowId: def.id, stepId: step.stepId, status: ok ? 'done' : 'failed', exitCode: res.status, at: now() })}\n`, { mode: 0o600 })
     }
   }
   return { ok: !failed, runId, workflowId: def.id, mode: execute ? 'execute' : 'dry-run', steps }
@@ -231,7 +268,7 @@ if (isMain) {
   if (sub === 'run') {
     const loaded = loadWorkflow(argv[1], { env })
     if (!loaded.ok) { process.stderr.write(`swarm workflow: ${loaded.reason}\n`); process.exit(2) }
-    const res = runWorkflow(loaded.def, { execute, stateDir: stateDirFlag ? resolve(stateDirFlag) : null })
+    const res = runWorkflow(loaded.def, { execute, stateDir: stateDirFlag ? resolve(stateDirFlag) : null, env })
     if (json) process.stdout.write(`${JSON.stringify(res, null, 2)}\n`)
     else process.stdout.write(`workflow ${res.workflowId} (${res.mode}): ${res.steps.map((s) => `${s.stepId}=${s.status}`).join(' ')}\n`)
     process.exit(res.ok ? 0 : 1)
