@@ -62,7 +62,7 @@ export function createDatabase(
   const taskBootstrap = createTaskBootstrapStore(connection)
   const currentGenerationTaskBootstrap = createCurrentGenerationTaskBootstrapStore(connection)
   const taskReadiness = createTaskReadinessStore(connection)
-  const writerLeaseGuard = createProjectWriterLeaseGuard({ connection, leaseStore: writerLeases, repositories: repositoryScopes, worktrees: gitWorktrees.listGitWorktrees() })
+  const writerLeaseGuard = createProjectWriterLeaseGuard({ connection, leaseStore: writerLeases, repositories: repositoryScopes, worktrees: () => gitWorktrees.listGitWorktrees() })
   const toolRuns = createToolRunsStore(connection)
   const tasks = createTasksStore(connection, { toolRuns, writerLeaseGuard })
   const proposals = createTaskProposalsStore(connection, { tasks })

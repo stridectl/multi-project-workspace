@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, readdirSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -119,12 +119,17 @@ test('projectWriterLeaseCli: end-to-end acquire maps repo ID 4 paths and fails c
       ) VALUES (?, '', 0, 'curl-ai-bridge', 'in_progress', 'high', 'feature', ?, ?, '', ?, ?)
     `).run(
       'CAB Repo 4 Task',
-      'CREATE curl-ai-bridge/server/cases/case-register.mjs\nMODIFY apps/api/src/database.js',
+      'MODIFY curl-ai-bridge/README.md',
       '[swarm-plan-v1] state=complete disposition=ready_for_serialized_implementation',
       now,
       now
     ).lastInsertRowid)
 
+    const wt = join(dir, 'linked')
+    execFileSync('git', ['-C', cabRepo, 'worktree', 'add', '-qb', 'linked', wt])
+    const head = execFileSync('git', ['-C', wt, 'rev-parse', 'HEAD'], {encoding:'utf8'}).trim()
+    db.db.prepare('INSERT INTO git_worktrees(repository_id,repository_root,worktree_path,branch,head_commit,created_at,updated_at) VALUES(4,?,?,?,?,?,?)').run(cabRepo,wt,'linked',head,now,now)
+    db.db.prepare('UPDATE tasks SET worktree_path=? WHERE id=?').run(wt,readyTaskId)
     const blockedTaskId = Number(db.db.prepare(`
       INSERT INTO tasks (
         title, description, completed, project, status, priority, task_type,
@@ -152,9 +157,30 @@ test('projectWriterLeaseCli: end-to-end acquire maps repo ID 4 paths and fails c
     const lease = JSON.parse(out)
     assert.equal(lease.taskId, readyTaskId)
     assert.deepEqual(lease.allowlist.files, [
-      { repositoryId: 4, path: 'server/cases/case-register.mjs', operations: ['CREATE'] },
-      { repositoryId: 1, path: 'apps/api/src/database.js', operations: ['MODIFY'] }
+      { repositoryId: 4, path: 'README.md', operations: ['MODIFY'] }
     ])
+    assert.equal(lease.repositories.find(r => r.repositoryId === 4).worktreePath, wt)
+    const live = createDatabase(dbPath)
+    const peer = createDatabase(dbPath)
+    try {
+      const identity = { taskId: readyTaskId, projectId: 'curl-ai-bridge', ownerId: 'worker-1' }
+      assert.throws(() => live.writerLeaseGuard.withFencedMutation(lease.leaseId, lease.fencingGeneration, {repositoryId:4,path:"README.md",operation:"MODIFY"}, "bad"), /writer_task_identity_required/)
+      const write = (content, opts = identity) => live.writerLeaseGuard.withFencedMutation(
+        lease.leaseId, lease.fencingGeneration, {repositoryId:4,path:'README.md',operation:'MODIFY'}, content, opts)
+      assert.throws(() => write('bad', {...identity, taskId: blockedTaskId}), /task_scope_mismatch/)
+      assert.throws(() => write('bad', {...identity, projectId: 'other'}), /project_mismatch/)
+      write('ok')
+      assert.equal(readFileSync(join(cabRepo, 'README.md'), 'utf8'), '# test\n')
+      const link = peer.db.prepare('UPDATE tasks SET worktree_path=? WHERE id=?')
+      assert.throws(() => write(() => { link.run('other', readyTaskId); return 'bad' }), /task_worktree_mismatch/)
+      link.run(wt, readyTaskId)
+      assert.throws(() => write(() => {
+        peer.db.prepare('DELETE FROM git_worktrees WHERE worktree_path=?').run(wt)
+        return 'bad'
+      }), /worktree_not_registered/)
+      assert.equal(readFileSync(join(wt, 'README.md'), 'utf8'), 'ok')
+      assert.ok(!readdirSync(wt).some(name => name.startsWith('.writer-')))
+    } finally { peer.close(); live.close() }
 
     assert.throws(() => execFileSync(process.execPath, [
       cliPath, 'acquire',
@@ -202,6 +228,7 @@ test('projectWriterLeaseCli: end-to-end acquire maps repo ID 4 paths and fails c
       '--unblock-reason', 'operator-ratified: AUTH-C-308 implementation complete'
     ], { encoding: 'utf8', stdio: 'pipe', env: { ...process.env, SWARM_STATE_DIR: stateDir } }))
     assert.equal(unblockLease.taskId, blockedTaskId)
+    assert.deepEqual(unblockLease.allowlist.files, [])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

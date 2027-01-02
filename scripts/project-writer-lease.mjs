@@ -149,7 +149,7 @@ async function runCli() {
     } else if (command === 'acquire') {
       const taskId = Number(required('task'))
       const task = db.db.prepare(
-        'SELECT id, project, relevant_files, status, work_blocked, important_context FROM tasks WHERE id = ?'
+        'SELECT id, project, worktree_path, relevant_files, status, work_blocked, important_context FROM tasks WHERE id = ?'
       ).get(taskId)
       if (!task) throw new Error('task_not_found')
       // AUTH-C-308: a blocked task is normally un-acquirable, which made
@@ -183,7 +183,19 @@ async function runCli() {
         branch: execFileSync('git', safeGitArgs(r.rootPath, ['branch', '--show-current']), { encoding: 'utf8' }).trim(),
         headCommit: execFileSync('git', safeGitArgs(r.rootPath, ['rev-parse', 'HEAD']), { encoding: 'utf8' }).trim()
       }))
-      const files = parseTaskAllowlistLines(task.relevant_files, repositories, { taskId })
+      if (opt('project', task.project) !== task.project) throw Error('writer_lease_project_mismatch')
+      const files = unblocked ? [] : parseTaskAllowlistLines(task.relevant_files, repositories, { taskId })
+      if (!unblocked) {
+        const registration = db.db.prepare(
+          'SELECT repository_id, branch, head_commit FROM git_worktrees WHERE worktree_path=?'
+        ).get(task.worktree_path)
+        if (!registration) throw Error('writer_worktree_not_registered')
+        const repo = repositories.find(r => r.repositoryId === registration.repository_id)
+        if (!repo) throw Error('writer_worktree_repository_mismatch')
+        repo.worktreePath = task.worktree_path
+        repo.worktreeBranch = registration.branch
+        repo.worktreeHead = registration.head_commit
+      }
       const lease = leases.acquire({
         projectId: opt('project', task.project),
         taskId,
@@ -217,7 +229,7 @@ async function runCli() {
       const operation = required('operation')
       const content = readFileSync(required('content-file'))
       console.log(JSON.stringify(
-        db.writerLeaseGuard.withFencedMutation(id, generation, { repositoryId: repoId, path, operation }, content.toString('utf8')),
+        db.writerLeaseGuard.withFencedMutation(id, generation, { repositoryId: repoId, path, operation }, content.toString('utf8'), { taskId: Number(required('task')), projectId: required('project'), ownerId: required('owner') }),
         null,
         2
       ))
@@ -225,7 +237,7 @@ async function runCli() {
       const id = required('lease')
       const generation = Number(required('generation'))
       console.log(JSON.stringify(
-        db.writerLeaseGuard.assertCurrentWriterLease(id, generation, [], { mutation: opt('mutation') }),
+        db.writerLeaseGuard.assertCurrentWriterLease(id, generation, [], { mutation: opt('mutation'), taskId: Number(required('task')), projectId: required('project'), ownerId: required('owner') }),
         null,
         2
       ))

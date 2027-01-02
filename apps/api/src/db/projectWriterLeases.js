@@ -60,6 +60,13 @@ export function createProjectWriterLeasesStore(db,{clock=()=>Date.now()}={}) {
   for(const f of allow.files){if(!allowedRepoIds.has(f.repositoryId)||typeof f.path!=='string'||f.path.startsWith('/')||f.path.includes('\\')||f.path.split('/').some(x=>!x||x==='.'||x==='..')||!Array.isArray(f.operations)||!f.operations.length||f.operations.some(op=>!['CREATE','MODIFY','DELETE'].includes(op)))throw Error('writer_lease_allowlist_invalid');const key=f.repositoryId+':'+f.path;if(seenPaths.has(key))throw Error('writer_lease_allowlist_duplicate');seenPaths.add(key)}
   if(allow.mutations.some(m=>!['tasks','task_events'].includes(m))||new Set(allow.mutations).size!==allow.mutations.length)throw Error('writer_lease_mutation_allowlist_invalid')
   for(const r of repos){const x=db.prepare('SELECT id,name,root_path FROM repositories WHERE id=?').get(r.repositoryId);if(!x||x.name!==r.name||x.root_path!==r.rootPath)throw Error('writer_lease_repository_not_registered:'+r.name);if(!r.branch||!/^[0-9a-f]{40,64}$/.test(r.headCommit||''))throw Error('writer_lease_repository_anchor_invalid:'+r.name);validateWorktreePin({db,pin:r,repoRow:x})}
+  if (repos.some(repo => repo.worktreePath)) {
+    const task = db.prepare('SELECT project, worktree_path FROM tasks WHERE id=?').get(i.taskId)
+    if (!task || task.project !== project) throw Error('writer_lease_project_mismatch')
+    const pins = repos.filter(repo => repo.worktreePath)
+    if (pins.length !== 1 || pins[0].worktreePath !== task.worktree_path) throw Error('writer_task_worktree_mismatch')
+    if (allow.files.some(file => file.repositoryId !== pins[0].repositoryId)) throw Error('writer_unpinned_repository')
+  }
   const ah=digest(allow),binding={projectId:project,taskId:i.taskId,runId:i.runId,workerId:i.workerId,ownerId:owner,repositories:repos,allowlist:allow,authorizationRef:i.authorizationRef},bh=digest(binding),idem=i.idempotencyKey||randomUUID(),prior=db.prepare('SELECT * FROM project_writer_leases WHERE idempotency_key=?').get(idem)
   if(prior){if(prior.project_id!==project||prior.task_id!==i.taskId||prior.run_id!==i.runId||prior.worker_id!==i.workerId||prior.owner_id!==owner||prior.authorization_ref!==i.authorizationRef||prior.binding_sha256!==bh||prior.allowlist_sha256!==ah)throw Error('writer_lease_idempotency_conflict');return map(prior)}
   const overdue=db.prepare("SELECT * FROM project_writer_leases WHERE project_id=? AND status='active' AND expires_at<=?").all(project,iso(now))
