@@ -25,6 +25,8 @@ let worktreeRoot
 let database
 let server
 let baseUrl
+let secondRepository
+let secondWorktreeRoot
 
 function gitIn(repo, args) {
   execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' })
@@ -42,6 +44,18 @@ before(async () => {
   database = createDatabase(join(repository, 'worktrees.sqlite'))
   const worktrees = createTaskWorktrees({ repoRoot: repository })
   worktreeRoot = worktrees.worktreeRoot
+  database.ensureRepository(repository)
+
+  secondRepository = await mkdtemp(join(tmpdir(), 'workspace-task-repo-b-'))
+  gitIn(secondRepository, ['init', '--initial-branch=main'])
+  gitIn(secondRepository, ['config', 'user.email', 'tests@example.invalid'])
+  gitIn(secondRepository, ['config', 'user.name', 'Workspace Tests'])
+  writeFileSync(join(secondRepository, 'README.md'), '# second fixture\n')
+  gitIn(secondRepository, ['add', '.'])
+  gitIn(secondRepository, ['commit', '-m', 'second fixture'])
+  database.ensureRepository(secondRepository, { name: 'fixture-b' })
+  secondWorktreeRoot = createTaskWorktrees({ repoRoot: secondRepository }).worktreeRoot
+
   server = createApp(database, { taskWorktrees: worktrees }).listen(0, '127.0.0.1')
   await new Promise((resolve, reject) => {
     server.once('listening', resolve)
@@ -53,7 +67,7 @@ before(async () => {
 after(async () => {
   if (server) await new Promise((resolve) => server.close(resolve))
   database?.close()
-  for (const directory of [repository, worktreeRoot]) {
+  for (const directory of [repository, worktreeRoot, secondRepository, secondWorktreeRoot]) {
     if (directory) await rm(directory, { recursive: true, force: true })
   }
 })
@@ -168,6 +182,97 @@ test('a stale link self-heals on the next create', async () => {
 
   const cleanup = await fetch(`${baseUrl}/api/tasks/${task.id}/worktree`, { method: 'DELETE' })
   assert.equal(cleanup.status, 200)
+})
+
+test('unknown repository selectors fail without cwd fallback', async () => {
+  const task = await (await fetch(`${baseUrl}/api/tasks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: 'Unknown repository', project: 'fixture-b' })
+  })).json()
+
+  const unknownId = await fetch(`${baseUrl}/api/tasks/${task.id}/worktree`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repository_id: 999999 })
+  })
+  assert.equal(unknownId.status, 404)
+
+  const unknownName = await fetch(`${baseUrl}/api/tasks/${task.id}/worktree`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repository: 'not-registered' })
+  })
+  assert.equal(unknownName.status, 404)
+})
+
+test('a selected repository must match the task project', async () => {
+  const task = await (await fetch(`${baseUrl}/api/tasks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: 'Wrong repository', project: 'another-project' })
+  })).json()
+  const second = database.getRepositoryByRoot(secondRepository)
+
+  const mismatch = await fetch(`${baseUrl}/api/tasks/${task.id}/worktree`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repository_id: second.id })
+  })
+  assert.equal(mismatch.status, 409)
+})
+
+test('delete refuses a worktree whose ownership row is missing', async () => {
+  const task = await (await fetch(`${baseUrl}/api/tasks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: 'Missing ownership row', project: 'fixture-b' })
+  })).json()
+  const second = database.getRepositoryByRoot(secondRepository)
+
+  const created = await fetch(`${baseUrl}/api/tasks/${task.id}/worktree`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repository_id: second.id })
+  })
+  assert.equal(created.status, 201)
+  const link = await created.json()
+  database.deleteGitWorktree(link.worktreePath)
+
+  const removed = await fetch(`${baseUrl}/api/tasks/${task.id}/worktree`, {
+    method: 'DELETE'
+  })
+  assert.equal(removed.status, 409)
+
+  const secondWorktrees = createTaskWorktrees({ repoRoot: secondRepository })
+  await secondWorktrees.remove({ path: link.worktreePath, force: true })
+  database.unlinkTaskWorktree(task.id)
+})
+
+test('repository selector creates and removes a worktree in that repository', async () => {
+  const task = await (await fetch(`${baseUrl}/api/tasks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: 'Cross repository work', project: 'fixture-b' })
+  })).json()
+  const second = database.getRepositoryByRoot(secondRepository)
+
+  const created = await fetch(`${baseUrl}/api/tasks/${task.id}/worktree`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ repository_id: second.id })
+  })
+  assert.equal(created.status, 201)
+  const link = await created.json()
+  assert.ok(existsSync(link.worktreePath))
+  assert.ok(link.worktreePath.startsWith(secondWorktreeRoot))
+  assert.ok(!link.worktreePath.startsWith(worktreeRoot))
+
+  const removed = await fetch(`${baseUrl}/api/tasks/${task.id}/worktree`, {
+    method: 'DELETE'
+  })
+  assert.equal(removed.status, 200)
+  assert.ok(!existsSync(link.worktreePath))
 })
 
 test('a task-linked OpenCode run executes inside the task worktree', async () => {
