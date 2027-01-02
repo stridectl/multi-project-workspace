@@ -76,7 +76,7 @@ function isSensitiveYamlKey(key, value) {
   return isSensitiveJsonKey(key, value)
 }
 
-const SENSITIVE_KEY_FRAGMENT = /(?:^|[^A-Za-z0-9_])(?:api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization|credentials?)["']?\s*:/i
+const SENSITIVE_KEY_FRAGMENT = /(?:^|[^A-Za-z0-9_])(?:api[_-]?key|api[_-]?token|access[_-]?key|secret[_-]?key|private[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization|credentials?)["']?\s*[:=]/i
 
 function hasSensitiveKeyFragment(text) {
   return SENSITIVE_KEY_FRAGMENT.test(String(text || ''))

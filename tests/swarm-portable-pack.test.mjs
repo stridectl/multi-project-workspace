@@ -884,5 +884,20 @@ describe('swarm-portable-pack.mjs', () => {
       assert.equal(summary.fileCount, 0);
       assert.equal(summary.excludedSecrets, 0);
     });
+
+    test('excludes workflow YAML containing inline credential assignment in scalar value', () => {
+      const repoDir = join(root, 'repo-yaml-assign');
+      const outDir = join(root, 'out-yaml-assign');
+      const wfDir = join(repoDir, 'workflows');
+      mkdirSync(wfDir, { recursive: true });
+      writeFileSync(join(wfDir, 'inline-secret.yaml'), 'note: API_TOKEN=supersecretvalue\n');
+
+      const result = runCli(['--repo', repoDir, '--state', join(root, 'empty-state'), '--out', outDir]);
+
+      assert.equal(result.status, 0);
+      const summary = JSON.parse(result.stdout);
+      assert.equal(summary.excludedSecrets >= 1, true);
+      assert.equal(existsSync(join(outDir, 'workflows/inline-secret.yaml')), false);
+    });
   });
 });
